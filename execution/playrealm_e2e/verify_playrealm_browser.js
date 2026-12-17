@@ -732,6 +732,8 @@ async function suiteRules(browser, base, r) {
   });
   await r.step(page, 'Sanguine Bond: gaining life makes the opponent lose that much', async () => {
     await toMain();
+    // Teferi's Protection earlier in this game locked your life total until your next turn
+    await page.evaluate(() => { const me = Arena._state().players.me; if (me.prot) me.prot = null; });
     const sb = await myCreature('Sanguine Bond', 'Enchantment', 'Whenever you gain life, target opponent loses that much life.', null, null); await wait(page, 300);
     const life0 = await page.evaluate(() => Arena._state().players.p2.life);
     const g = await inject('Test Gain', 'Sorcery', 'You gain 3 life.'); await wait(page, 300);
@@ -830,6 +832,18 @@ async function suiteCombat(browser, base, r) {
     const myDead = await page.evaluate(u => !Arena._state().players.me.zones.battlefield.some(c => c.uid === u), uid);
     assert(after < before || myDead, `no combat outcome (life ${before} -> ${after})`);
   });
+  const putMine = (name, typeLine, oracle, p, t) => page.evaluate(([n, tl, o, pw, tg]) => {
+    const s = Arena._state(); const me = s.players.me; const src = me.zones.library.find(c => /Creature/.test(c.typeLine)) || me.zones.library[0];
+    const c = JSON.parse(JSON.stringify(src)); c.uid = 'mine' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = tl; c.oracle = o; c.oracleText = o; c.oracle_text = o;
+    c.power = pw; c.toughness = tg; c.faces = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.row = tl.includes('Creature') ? 'front' : 'back'; c.owner = 'me';
+    me.zones.battlefield.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid;
+  }, [name, typeLine, oracle, p, t]);
+  const libs = () => page.evaluate(() => { const s = Arena._state(); return { me: s.players.me.zones.library.length, p2: s.players.p2.zones.library.length }; });
+  let mineLibs = null;
+  await r.step(page, 'Howling Mine goes on the battlefield', async () => {
+    await putMine('Howling Mine', 'Artifact', "At the beginning of each player's draw step, if Howling Mine is untapped, that player draws an additional card.", null, null); await wait(page, 300);
+    mineLibs = await libs();
+  });
   await r.step(page, 'AI takes its turn', async () => {
     await clickEndTurn(page); await wait(page, 4000);
     // The AI's spells now go on the stack and resolve one at a time, so its turn takes longer.
@@ -845,6 +859,38 @@ async function suiteCombat(browser, base, r) {
     const st = await page.evaluate(() => { const s = Arena._state(); return { a: s.activeSeat, t: s.turn, phase: s.phase, stack: s.stack.map(x => x.card.name), mode: s.mode2 && s.mode2.kind, busy: !!s.fxBusy, dialog: !!document.querySelector('#dialog-modal.open'), picker: !!document.querySelector('#fx-picker.open'), log: [...document.querySelectorAll('#log-list li, .log-entry')].slice(-6).map(n => n.textContent.slice(0, 80)) }; });
     if (SHOTS && st.a !== 'me') await page.screenshot({ path: `${OUT}/combat-stuck.png` });
     assert(st.a === 'me' && st.t >= 3, `turn did not come back (${JSON.stringify(st)})`);
+  });
+  await r.step(page, "Howling Mine: each player drew an extra card in their draw step", async () => {
+    await wait(page, 1500);
+    for (let i = 0; i < 20; i++) { const st = await page.evaluate(() => ({ n: Arena._state().stack.length, ph: Arena._state().phase })); if (!st.n && st.ph !== 'untap' && st.ph !== 'upkeep' && st.ph !== 'draw') break; const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) await dlg.click(); await wait(page, 500); }
+    const now = await libs();
+    assert(mineLibs.p2 - now.p2 >= 2, `the AI drew ${mineLibs.p2 - now.p2} from its library on its turn, wanted at least 2`);
+    assert(mineLibs.me - now.me === 2, `you drew ${mineLibs.me - now.me} in your draw step, wanted 2`);
+  });
+  await r.step(page, "Adeline's power counts your creatures, and her attack makes a token that's tapped and attacking", async () => {
+    await page.evaluate(() => { const me = Arena._state().players.me; me.zones.battlefield.filter(c => /Howling Mine/.test(c.name)).forEach(c => { c.tapped = true; }); });
+    const ad = await putMine('Adeline, Resplendent Cathar', 'Legendary Creature — Human Knight', "Vigilance\nAdeline's power is equal to the number of creatures you control.\nWhenever you attack, for each opponent, create a 1/1 white Human creature token that's tapped and attacking that player or a planeswalker they control.", '*', '4'); await wait(page, 300);
+    const pw = await page.evaluate(u => { const s = Arena._state(); const c = s.players.me.zones.battlefield.find(x => x.uid === u); const n = s.players.me.zones.battlefield.filter(x => /Creature/.test(x.typeLine)).length; return { p: Arena._pt(c).power, t: Arena._pt(c).toughness, n }; }, ad);
+    assert(pw.p === pw.n && pw.t === 4, `Adeline is ${pw.p}/${pw.t} with ${pw.n} creatures`);
+    for (let i = 0; i < 10; i++) { if ((await zones(page)).phase === 'declareAttackers') break; await page.click('#btn-pass-phase'); await wait(page, 300); }
+    assert((await zones(page)).phase === 'declareAttackers', 'never reached declare attackers');
+    await page.locator(`.seat-me .card[data-uid="${ad}"]`).click(); await wait(page, 300);
+    const humans = () => page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.isToken && /Human/.test(c.name)).map(c => ({ tapped: !!c.tapped })));
+    const h0 = (await humans()).length;
+    let sawAttacking = false;
+    for (let i = 0; i < 12; i++) {
+      const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary');
+      if (await dlg.count()) { await dlg.click(); await wait(page, 300); }
+      if (await page.evaluate(() => [...Arena._state().attackers.keys()].some(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c && c.isToken && /Human/.test(c.name); }))) sawAttacking = true;
+      const ph = (await zones(page)).phase;
+      if (ph === 'main2') break;
+      await page.click('#btn-pass-phase'); await wait(page, 600);
+    }
+    const hs = await humans();
+    assert(hs.length === h0 + 1, `expected one new Human token, got ${hs.length - h0}`);
+    assert(sawAttacking || hs.some(x => x.tapped), 'the Human token never attacked');
+    const logTxt = await page.evaluate(() => [...document.querySelectorAll('#log-list li, .log-entry')].map(n => n.textContent).join(' | '));
+    assert(/tapped and attacking/.test(logTxt), 'the log does not say the token entered attacking');
   });
   if (SHOTS) await page.screenshot({ path: `${OUT}/combat.png` });
   await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));

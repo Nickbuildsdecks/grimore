@@ -578,5 +578,39 @@ card('Sword of Body and Mind: "that player" after a token is the damaged player'
 card('Sword of War and Peace', 'Artifact — Equipment', 'Equipped creature gets +2/+2 and has protection from red and from white.\nWhenever equipped creature deals combat damage to a player, Sword of War and Peace deals damage to that player equal to the number of cards in their hand and you gain 1 life for each card in your hand.\nEquip {2}', a => {
   assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].effect.ops[0].amt, { handOf: { damagedPlayer: true } });
 });
+card('Mirkwood Bats', 'Creature — Bat', 'Flying\nWhenever you create or sacrifice a token, each opponent loses 1 life.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].event, ['etbOther', 'sacrifice']); assert.ok(a.triggers[0].filter.token);
+});
+card('Welcoming Vampire', 'Creature — Vampire', 'Flying\nWhenever one or more other creatures you control with power 2 or less enter, draw a card. This ability triggers only once each turn.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.triggers[0].filter.powMax, 2);
+});
+card('Welcoming Vampire', 'Creature — Vampire', 'Flying\nWhenever one or more other creatures with power 2 or less enter the battlefield under your control, draw a card. This ability triggers only once each turn.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.triggers[0].filter.powMax, 2); assert.ok(a.triggers[0].filter.other);
+});
+card('Adeline, Resplendent Cathar', 'Legendary Creature — Human Knight', "Vigilance\nAdeline's power is equal to the number of creatures you control.\nWhenever you attack, for each opponent, create a 1/1 white Human creature token that's tapped and attacking that player or a planeswalker they control.", a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.statics[0].self.cda && !a.statics[0].self.cda.both); const o = op(a.triggers[0].effect); assert.ok(o.perOpp && o.attacking && o.tapped);
+});
+card('Hero of Bladehold', 'Creature — Human Knight', 'Battle cry\nWhenever Hero of Bladehold attacks, create two 1/1 white Soldier creature tokens that are tapped and attacking.', a => {
+  const o = a.triggers.find(t => t.event && t.event.includes('attack')).effect.ops[0]; assert.ok(o.attacking && o.tapped); assert.equal(o.amt.n, 2);
+});
+card('Howling Mine', 'Artifact', "At the beginning of each player's draw step, if Howling Mine is untapped, that player draws an additional card.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.triggers[0].effect).who, { caster: true }); assert.ok(a.triggers[0].each && a.triggers[0].active);
+});
+card('Mentor of the Meek', 'Creature — Human Soldier', 'Whenever another creature with power 2 or less you control enters, you may pay {1}. If you do, draw a card.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.triggers[0].filter.powMax, 2); assert.equal(op(a.triggers[0].effect).op, 'ifDo');
+});
+card('Tireless Tracker', 'Creature — Human Scout', 'Whenever a land you control enters, investigate.\nWhenever you sacrifice a Clue, put a +1/+1 counter on Tireless Tracker.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.triggers[1].filter.sacKind, 'clue');
+});
+card('Purphoros, God of the Forge', 'Legendary Enchantment Creature — God', "Indestructible\nAs long as your devotion to red is less than five, Purphoros isn't a creature.\nWhenever another creature you control enters, Purphoros deals 2 damage to each opponent.\n{2}{R}: Creatures you control get +1/+0 until end of turn.", a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.statics[0].self.godDevotion, { colors: 'R', n: 5 });
+});
+card('Chasm Skulker', 'Creature — Squid Horror', 'Whenever you draw a card, put a +1/+1 counter on Chasm Skulker.\nWhen Chasm Skulker dies, create X 1/1 blue Squid creature tokens with islandwalk, where X is the number of +1/+1 counters on Chasm Skulker.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.triggers[1].effect).def.oracle, 'Islandwalk');
+});
+card('Islandwalk is not a keyword a spell can grant by pump', 'Instant', 'Target creature gains islandwalk until end of turn.', a => assert.notEqual(a.coverage, 'full'));
+card('Sheoldred, the Apocalypse', 'Legendary Creature — Phyrexian Praetor', 'Deathtouch\nWhenever you draw a card, you gain 2 life.\nWhenever an opponent draws a card, they lose 2 life.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.triggers[1].effect).who, { caster: true });
+});
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

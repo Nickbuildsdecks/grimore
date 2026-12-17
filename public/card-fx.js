@@ -460,9 +460,9 @@
     return out.length ? out : null;
   }
   const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|indestructible|hexproof|shroud|infect|defender|prowess|changeling|ward \\{\\d+\\}|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
-  function kwSplit(s) { s = String(s).replace(/protection from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `protection from ${a}&from `).replace(/&from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `&from ${a}&from `);
+  function kwSplit(s, walk) { s = String(s).replace(/protection from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `protection from ${a}&from `).replace(/&from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `&from ${a}&from `);
   // Strict: every part must be a keyword, so "gains flying and gets +2/+2" never silently drops the pump
-    const parts = s.split(/,? and |, /).map(x => x.trim()).filter(Boolean); const re = new RegExp(`^${KWLIST}$`); return parts.every(x => re.test(x)) ? parts : []; }
+    const parts = s.split(/,? and |, /).map(x => x.trim()).filter(Boolean); const re = new RegExp(`^${KWLIST}$`); const wk = /^(?:island|swamp|forest|mountain|plains)walk$/; return parts.every(x => re.test(x) || (walk && wk.test(x))) ? parts : []; }
 
   // ── One clause → ops ─────────────────────────────────────
   // Every pattern runs on a clause whose targets are already @tN placeholders.
@@ -576,18 +576,20 @@
     [new RegExp(`^(each opponent|each other player|each player|@t\\d+|that player|you) sacrifices? ${NUM} (creatures?|permanents?|artifacts?|enchantments?|lands?|nonland permanents?|creatures? or planeswalkers?|attacking creatures?|nontoken creatures?)(?: (?:they|you) control)?(?: of (?:their|your) choice)?$`), (m, ctx) => { const w = readRef(m[1], ctx); const k = m[3].replace(/s$/, '').replace(/s or /, ' or '); return w ? [{ op: 'sacrifice', who: w, amt: amount(m[2], ctx), kind: k }] : null; }],
     [/^sacrifice ~$/, () => [{ op: 'sacSelf' }]],
     // tokens
-    [/^(?:(its controller|that creature's controller|that permanent's controller|that spell's controller|that land's controller|that player|@t\d+|each opponent|each player|each other player) )?creates? (.+?) tokens?(?: with (.+?))?(?: that (?:are|is) (?:tapped and )?attacking)?$/, (m, ctx) => {
+    [/^(?:(its controller|that creature's controller|that permanent's controller|that spell's controller|that land's controller|that player|@t\d+|each opponent|each player|each other player) )?creates? (.+?) tokens?(?: with (.+?))?(?: that(?:'s| are| is) (?:tapped and )?attacking)?$/, (m, ctx) => {
       const r = readTokens(m[2], m[3]);
       if (!r) return null;
       const who = m[1] ? readRef(m[1], ctx) : null;
       if (m[1] && !who) return null;
-      if (/attacking/.test(m[0])) r.note = 'attacking';
+      if (/attacking$/.test(m[0])) { r.attacking = true; if (/tapped and attacking$/.test(m[0])) r.tapped = true; }
       if (!who) ctx.last = 'created';
       if (r.ptX) ctx.x = true;
       const o = Object.assign({ op: 'tokens' }, r, { amt: r.amt === 'X' ? (ctx.x = true, { x: true }) : { n: r.amt } });
       if (who) o.who = who;
       return [o];
     }],
+    // Adeline: one token per opponent, each attacking that player (CR 508.4)
+    [/^create (.+?) token tapped and attacking each opponent$/, (m, ctx) => { const r = readTokens(m[1]); if (!r || typeof r.amt !== 'number') return null; ctx.last = 'created'; return [Object.assign({ op: 'tokens' }, r, { amt: { n: r.amt }, perOpp: true, attacking: true, tapped: true })]; }],
     [/^investigate$/, () => [{ op: 'tokens', amt: { n: 1 }, named: 'Clue' }]],
     // library search: the table opens a picker with the matching cards
     [/^search your library for (?:up to (one|two|three|four|five|x|\d+) |a |an )?(.+?)(?:,? reveal (?:it|them|those cards))?, (?:and )?put (?:it|that card|them|those cards|(one)) (into your hand|into your graveyard|onto the battlefield(?: tapped)?|on top of your library)( and the other into your hand)?(?:,? then shuffle)?$/, (m, ctx) => {
@@ -605,6 +607,7 @@
     [/^(?:then )?if you control (\w+) or more lands, untap (?:that land|those lands|it)$/, (m) => [{ op: 'untapFound', cond: { count: [{ each: 'land', ctrl: 'you', adj: [] }], min: num(m[1]) } }]],
     [/^(?:then )?shuffle(?: your library)?$/, () => [{ op: 'shuffle' }]],
     [/^pay \{(\d+)\}$/, (m) => [{ op: 'payMana', n: +m[1] }]],
+    [/^pay ((?:\{(?:\d+|[wubrgc])\})+)$/, (m) => { const syms = m[1].match(/\{([^}]+)\}/g).map(x => x.slice(1, -1)); return [{ op: 'payMana', n: syms.reduce((s, x) => s + (/^\d+$/.test(x) ? +x : 1), 0), cost: m[1].toUpperCase() }]; }],
     [/^(its controller|that player|@t\d+|that land's controller|that creature's controller|that permanent's controller) (?:may )?search(?:es)? their library for (?:a|an) (.+?), puts? (?:it|that card) onto the battlefield( tapped)?(?:, then shuffles?)?$/, (m, ctx) => { const w = readRef(m[1], ctx); const f = searchFilter(m[2]); return w && f ? [Object.assign({ op: 'search', who: w, amt: { n: 1 }, dest: 'battlefield', tapped: !!m[3], optional: true }, f)] : null; }],
     // Pyroblast / Red Elemental Blast style: the color check happens on resolution
     [/^(counter|destroy) (@t\d+) if it's (white|blue|black|red|green)$/, (m, ctx) => { const r = readRef(m[2], ctx); return r ? [{ op: m[1], to: r, ifColor: ({ white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' })[m[3]] }] : null; }],
@@ -729,7 +732,7 @@
       const amt = num(amtW);
       const colors = colorW ? colorW.split(/,? and |, /).map(c => COLORS[c.trim()]).filter(Boolean) : [];
       const subtypes = (subW || '').trim();
-      const kws = withText ? kwSplit(withText) : [];
+      const kws = withText ? kwSplit(withText, true) : [];
       if (withText && !kws.length) return null;
       if (!pw && /creature/.test(typeWord)) return null;
       // an X/X token: X is counted as the effect resolves
@@ -748,11 +751,12 @@
   function clauses(s) {
     s = s.replace(/^search your library for a card, put that card into your hand, discard a card at random, then shuffle$/, 'search your library for a card, put it into your hand, then shuffle; discard a card at random');
     s = s.replace(/,? then shuffle and put (?:that card|it|the card) on top(?: of your library)?$/, ' and-top');
+    s = s.replace(/^(that player|you|each player) draws? an additional card$/, (q, w) => `${w} draw${w === 'you' ? '' : 's'} a card`).replace(/^(that player|you|each player) draws? (two|three) additional cards$/, (q, w, n) => `${w} draw${w === 'you' ? '' : 's'} ${n} cards`);
     // Windfall, Wheel of Fortune: discard and draw are one act (the draw count depends on the discard)
     s = s.replace(/^each player discards their hand, then draws (?:cards equal to the greatest number of cards a player discarded this way|(seven|\d+) cards)$/, (q, n) => `wheel ${n ? num(n) : 'greatest'}`);
     // blink: "exile X, then return it to the battlefield ..." is one act (CR 400.7)
     s = s.replace(/^exile ((?:@t\d+|~)(?: and @t\d+)?), then return (?:it|that card|the exiled card|those cards|them|that creature|the exiled cards) to the battlefield under (its owner's|their owners'|their owner's|your) control( tapped)?$/, (m, a, b, c) => `flicker ${a} under ${b === 'your' ? 'your' : 'owner'}${c || ''}`);
-    return s.split(new RegExp(`(?:,? then |; |(?<!gets? [+-][\\dx]+/[+-][\\dx]+),? and (?=${VERB})|,? and (?=(?:put )?the rest\\b)|,? and (?=(?:you|that player|each opponent|each player|its controller) (?:may )?(?:gain|lose|draw|create|untap|mill|discard|return|search|sacrifice|exile|put|scry|surveil)s? ))`)).map(x => x.trim().replace(/^then /, '').replace(/^you (create|investigate|proliferate|surveil|scry|untap) /, '$1 ').replace(/^you (investigate|proliferate)$/, '$1')).filter(Boolean);
+    return s.split(new RegExp(`(?:,? then |; |(?<!gets? [+-][\\dx]+/[+-][\\dx]+),? and (?=${VERB})|,? and (?=(?:put )?the rest\\b)|,? and (?=(?:you|that player|each opponent|each player|its controller) (?:may )?(?:gain|lose|draw|create|untap|mill|discard|return|search|sacrifice|exile|put|scry|surveil)s? ))`)).map(x => x.trim().replace(/^then /, '').replace(/^you (create|investigate|proliferate|surveil|scry|untap) /, '$1 ').replace(/^they (lose|gain|draw|discard|mill|sacrifice|create)\b/, (q, v) => 'that player ' + v + 's').replace(/^you (investigate|proliferate)$/, '$1')).filter(Boolean);
   }
   function clausesOld(s) {
     return s.split(new RegExp(`(?:,? then |; |,? and (?=${VERB}))`)).map(x => x.trim().replace(/^then /, '')).filter(Boolean);
@@ -817,7 +821,7 @@
     if (/^choose an exiled card an opponent owns with a void counter on it\. you may play it this turn without paying its mana cost$/.test(whole)) sents.splice(0, sents.length, 'void play');
     if (/^until your next turn, your life total can't change and you gain protection from everything\. all permanents you control phase out\b/.test(whole)) sents.splice(0, sents.length, 'teferi protection', ...sents.filter(x => /^exile ~$/.test(x.trim())));
     for (let raw of sents) {
-      let s = raw.trim().replace(/^change the target of (target spell or ability) with a single target\.?$/, 'choose new targets for $1');
+      let s = raw.trim().replace(/^change the target of (target spell or ability) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
       if (!s) continue;
       if (/^(?:it|~) can't be countered$/.test(s) || /^this spell can't be countered$/.test(s)) { eff.uncounterable = true; continue; }
       if (/^it's still an? (?:land|artifact|enchantment)$|^if you search your library this way, shuffle$/.test(s)) continue;
@@ -971,6 +975,7 @@
     [/^a land you control enters$|^a land enters(?: the battlefield)? under your control$/, () => ({ event: ['etbOther'], filter: { kind: 'land', ctrl: 'you' } })],
     [/^~ or another (nontoken )?creature( you control)? dies$/, (m) => ({ event: ['dies', 'diesOther'], filter: { kind: 'creature', other: true, nontoken: !!m[1], ctrl: m[2] ? 'you' : null } })],
     [/^(?:a|another) creature (?:you control )?with power (\d+) or greater (?:you control )?enters(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', powMin: +m[1], other: /another/.test(m[0]) } })],
+    [/^(?:a|another) creature (?:you control )?with power (\d+) or less (?:you control )?enters(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', powMax: +m[1], other: /another/.test(m[0]) } })],
     [/^~ becomes tapped$/, () => ({ event: ['tapped'] })],
     [/^one or more other creatures die$/, () => ({ event: ['diesOther'], filter: { kind: 'creature', other: true }, batch: true })],
     [/^one or more (other )?(nontoken )?creatures you control die$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you' }, batch: true })],
@@ -979,9 +984,19 @@
     [/^(?:equipped|enchanted) creature deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], attached: true })],
     [/^(?:equipped|enchanted) creature dies$/, () => ({ event: ['attachedDies'] })],
     [/^the beginning of each opponent's upkeep$/, () => ({ event: ['upkeep'], oppOnly: true })],
+    [/^the beginning of each player's (upkeep|draw step|end step)$/, (m) => ({ event: [m[1] === 'upkeep' ? 'upkeep' : m[1] === 'draw step' ? 'drawStep' : 'endStep'], each: true, active: true })],
+    [/^the beginning of each opponent's (draw step|end step)$/, (m) => ({ event: [m[1] === 'draw step' ? 'drawStep' : 'endStep'], oppOnly: true, active: true })],
+    [/^you sacrifice (?:a|an) (clue|food|treasure|blood|artifact|creature|permanent)$/, (m) => ({ event: ['sacrifice'], filter: { mine: true, sacKind: m[1] } })],
     [/^the beginning of your postcombat main phase$|^the beginning of your second main phase$/, () => ({ event: ['main2'] })],
     [/^(another )?(nontoken )?creature you control dies$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you' } })],
     [/^(another )?creature dies$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', other: !!m[1] } })],
+    // Massacre Wurm, The Meathook Massacre
+    [/^(?:a )?(nontoken )?creature an opponent controls dies$|^(?:a )?(nontoken )?creature your opponents control dies$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', ctrl: 'opp', nontoken: !!(m[1] || m[2]) } })],
+    // Mirkwood Bats: creating a token is it entering under your control
+    [/^you create or sacrifice a token$/, () => ({ event: ['etbOther', 'sacrifice'], filter: { token: true, ctrl: 'you', mine: true } })],
+    [/^you sacrifice a token$/, () => ({ event: ['sacrifice'], filter: { token: true, mine: true } })],
+    // Welcoming Vampire
+    [/^one or more (other )?creatures (?:you control )?with power (\d+) or less (?:you control )?enter(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', other: !!m[1], powMax: +m[2] }, batch: true })],
     [/^you gain life$/, () => ({ event: ['lifeGain'] })],
     [/^an opponent loses life$/, () => ({ event: ['lifeLoss'], filter: { opp: true } })],
     [/^a player sacrifices (?:a|another) permanent$/, () => ({ event: ['sacrifice'] })],
@@ -1024,7 +1039,7 @@
     for (const [re, fn] of TRIGGERS) { const mm = re.exec(cond); if (mm) { trig = fn(mm); break; } }
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
-    const hint = trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('sacrifice') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('combatDamagePlayer') || trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
+    const hint = trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('sacrifice') || (trig.event.includes('diesOther') && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') ? { thatPlayer: 'caster' } : trig.event.includes('combatDamagePlayer') || trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "it" and "that creature" in "whenever a creature you control enters/dies/attacks" mean the one that did
@@ -1138,9 +1153,13 @@
     if ((m = /^~ gets \+(\d+)\/\+(\d+) for each (other )?(artifact|creature|land|enchantment|equipment|aura)s? you control$/.exec(line))) return { kind: 'static', text: line, self: { per: { p: +m[1], t: +m[2], kind: m[4], other: !!m[3] } }, status: 'auto' };
     // Psychosis Crawler, Maro (CR 604.3): a characteristic-defining ability
     if (/^~'s power and toughness are each equal to the number of cards in your hand$/.test(line)) return { kind: 'static', text: line, self: { ptHand: true }, status: 'auto' };
+    // Theros gods (CR 700.5): not a creature while devotion is short
+    if ((m = /^as long as your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))? is less than (\w+), ~ isn't a creature$/.exec(line)) && num(m[3]) != null) return { kind: 'static', text: line, self: { godDevotion: { colors: COLORS[m[1]] + (m[2] ? COLORS[m[2]] : ''), n: num(m[3]) } }, status: 'auto' };
+    // Other characteristic-defining P/T: Adeline, Crusader of Odric, Nighthowler (CR 604.3)
+    if ((m = /^~'s power (and toughness are each|is) equal to (the number of .+)$/.exec(line))) { const cnt = readCount(m[2], {}); if (cnt && cnt.count) return { kind: 'static', text: line, self: { cda: { both: m[1] !== 'is', cnt } }, status: 'auto' }; }
     // Silence-likes on a permanent: Kutzil, Grand Abolisher (CR 101.2)
     if (/^your opponents can't cast spells during your turn$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', status: 'auto' };
-    if (/^during your turn, your opponents can't cast spells or activate abilities of artifacts, creatures, enchantments, or planeswalkers$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', oppAbilityLock: 'yourTurn', status: 'assist' };   // mana abilities are tapped by hand
+    if (/^during your turn, your opponents can't cast spells or activate abilities of artifacts, creatures, (?:or enchantments|enchantments, or planeswalkers)$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', oppAbilityLock: /planeswalkers$/.test(line) ? 'yourTurn' : 'yourTurnNoPw', status: 'assist' };   // mana abilities are tapped by hand
     if (/^~ enters(?: the battlefield)? with a charge counter on it for each time it was kicked$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'kicked', kind: 'charge' }, status: 'auto' };
     if (/^you have no maximum hand size$/.test(line)) return { kind: 'static', text: line, noMaxHand: true, status: 'auto' };
     // Laboratory Maniac, Jace, Wielder of Mysteries (CR 614.1a)
@@ -1168,6 +1187,7 @@
       if (sub && !colorWords.length && sub.split(' ').length > 1) return null;
       return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], subtype: sub && !colorWords.length ? sub : null, color: colorWords.length ? COLORS[colorWords[0]] : null, p: +m[3], t: +m[4], kws }, status: m[5] && !kws.length ? 'assist' : 'auto' };
     }
+    if ((m = /^attacking creatures you control (?:get ([+-]\d+)\/([+-]\d+)(?: and )?)?(?:have (.+))?$/.exec(line)) && (m[1] || m[3])) { const kws = m[3] ? kwSplit(m[3]) : []; return !m[3] || kws.length ? { kind: 'static', text: line, buff: { who: 'mine', attacking: true, p: m[1] ? +m[1] : 0, t: m[2] ? +m[2] : 0, kws }, status: 'auto' } : null; }
     if ((m = /^(other )?creatures you control have (.+)$/.exec(line))) { const kws = kwSplit(m[2]); return kws.length ? { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws }, status: 'auto' } : null; }
     if ((m = /^creatures your opponents control get ([+-]\d+)\/([+-]\d+)$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'theirs', p: +m[1], t: +m[2], kws: [] }, status: 'assist' };
     if (/^~ can't block$/.test(line)) return { kind: 'static', text: line, self: { cantBlock: true }, status: 'auto' };
