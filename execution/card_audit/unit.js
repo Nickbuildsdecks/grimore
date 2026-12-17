@@ -630,5 +630,47 @@ card('Living Death', 'Sorcery', 'Each player exiles all creature cards from thei
 card('Plaguecrafter', 'Creature — Human Shaman', "When Plaguecrafter enters the battlefield, each player sacrifices a creature or planeswalker. Each player who can't discards a card.", a => {
   assert.equal(a.coverage, 'full'); const o = op(a.triggers[0].effect); assert.equal(o.op, 'sacrifice'); assert.ok(o.orDiscard); assert.equal(a.triggers[0].effect.ops.length, 1);
 });
+card('Sheoldred, Whispering One', 'Legendary Creature — Phyrexian Praetor', "Swampwalk\nAt the beginning of your upkeep, return target creature card from your graveyard to the battlefield.\nAt the beginning of each opponent's upkeep, that player sacrifices a creature.", a => {
+  assert.equal(a.coverage, 'full'); const t = a.triggers[1]; assert.ok(t.active); assert.deepEqual(op(t.effect).who, { caster: true }); assert.equal(op(t.effect).kind, 'creature');
+});
+card('Avacyn, Angel of Hope', 'Legendary Creature — Angel', 'Flying, vigilance, indestructible\nAvacyn and other permanents you control have indestructible.', a => {
+  assert.equal(a.coverage, 'full'); const b = a.statics[0].buff; assert.ok(b.perms); assert.deepEqual(b.kws, ['indestructible']);
+});
+card('Imperial Recruiter', 'Creature — Human Advisor', 'When Imperial Recruiter enters the battlefield, search your library for a creature card with power 2 or less, reveal it, put it into your hand, then shuffle.', a => {
+  assert.equal(a.coverage, 'full'); const s = op(a.triggers[0].effect); assert.equal(s.powMax, 2); assert.equal(s.dest, 'hand');
+});
+card('Goreclaw, Terror of Qal Sisma', 'Legendary Creature — Bear', 'Creature spells you cast with power 4 or greater cost {2} less to cast.\nWhenever Goreclaw, Terror of Qal Sisma attacks, each creature you control with power 4 or greater gets +1/+1 and gains trample until end of turn.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.triggers[0].effect).to.group.powMin, 4);
+});
+card('Blind Obedience', 'Enchantment', 'Extort (Whenever you cast a spell, you may pay {W/B}. If you do, each opponent loses 1 life and you gain that much life.)\nArtifacts and creatures your opponents control enter tapped.', a => {
+  assert.equal(a.coverage, 'full'); const t = a.triggers[0]; assert.deepEqual(t.event, ['cast']); const d = op(t.effect); assert.equal(d.op, 'ifDo'); assert.ok(d.optional); assert.equal(d.ops[0].cost, '{W/B}'); assert.deepEqual(d.then[1].amt, { lifeLost: true });
+});
+card('Unnatural Growth', 'Enchantment', 'At the beginning of each combat, double the power and toughness of each creature you control until end of turn.', a => {
+  assert.equal(a.coverage, 'full'); const t = a.triggers[0]; assert.deepEqual(t.event, ['beginCombat']); assert.ok(t.each); assert.equal(op(t.effect).double, 'pt');
+});
+card("Green Sun's Zenith", 'Sorcery', "Search your library for a green creature card with mana value X or less, put it onto the battlefield, then shuffle. Shuffle Green Sun's Zenith into its owner's library.", a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.spell).mvMax, 'X'); assert.equal(a.spell.ops[a.spell.ops.length - 1].op, 'shuffleSelfIn');
+});
+card('Kindred Dominance', 'Sorcery', "Choose a creature type. Destroy all creatures that aren't of the chosen type.", a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.spell).op, 'chooseType'); assert.equal(op(a.spell, 1).to.group.notSubtype, '@chosen');
+});
+card('Distant Melody', 'Sorcery', 'Choose a creature type. Draw a card for each permanent you control of that type.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(op(a.spell, 1).amt.count[0].subtype, '@chosen');
+});
+card('Incubation Druid', 'Creature — Elf Druid', "{T}: Add one mana of any type that a land you control could produce. If Incubation Druid has a +1/+1 counter on it, add three mana of any one type that a land you control could produce instead.\n{3}{G}{G}: Adapt 3. (If this creature has no +1/+1 counters on it, put three +1/+1 counters on it.)", a => {
+  assert.equal(a.coverage, 'full'); const c = op(a.activated.find(x => x.effect && x.effect.ops.length).effect); assert.equal(c.op, 'counters'); assert.ok(c.ifNone); assert.deepEqual(c.amt, { n: 3 });
+});
+card('Ghostly Flicker', 'Instant', 'Exile two target artifacts, creatures, and/or lands you control, then return those cards to the battlefield under your control.', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.spell.targets[0].count, 2); assert.deepEqual(a.spell.targets[0].kinds, ['artifact', 'creature', 'land']); assert.equal(op(a.spell).op, 'flicker');
+});
+card('Whip of Erebos', 'Legendary Enchantment Artifact', "Creatures you control have lifelink.\n{2}{B}{B}, {T}: Return target creature card from your graveyard to the battlefield. It gains haste. Exile it at the beginning of the next end step. If it would leave the battlefield, exile it instead of putting it anywhere else. Activate only as a sorcery.", a => {
+  assert.equal(a.coverage, 'full'); const ops = a.activated[0].effect.ops.map(o => o.op); assert.deepEqual(ops, ['reanimate', 'pump', 'delayed', 'exileOnLeave']);
+});
+card("Chandra's Ignition", 'Sorcery', "Target creature you control deals damage equal to its power to each other creature and each opponent.", a => {
+  assert.equal(a.coverage, 'full'); const d = op(a.spell); assert.equal(d.to.group.notT, 0); assert.deepEqual(d.src, { t: 0 }); assert.equal(op(a.spell, 1).to.group.each, 'opponent');
+});
+card('Hellspark Elemental', 'Creature — Elemental', 'Trample, haste\nAt the beginning of the end step, sacrifice Hellspark Elemental.\nUnearth {1}{R} ({1}{R}: Return this card from your graveyard to the battlefield. It gains haste. Exile it at the beginning of the next end step or if it would leave the battlefield. Unearth only as a sorcery.)', a => {
+  assert.equal(a.coverage, 'full'); assert.ok(a.triggers[0].each); assert.ok(a.keywords.some(k => /unearth/.test(k.name || k.text || k)));
+});
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

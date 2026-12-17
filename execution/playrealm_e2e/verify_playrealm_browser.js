@@ -733,7 +733,7 @@ async function suiteRules(browser, base, r) {
   await r.step(page, 'Sanguine Bond: gaining life makes the opponent lose that much', async () => {
     await toMain();
     // Teferi's Protection earlier in this game locked your life total until your next turn
-    await page.evaluate(() => { const me = Arena._state().players.me; if (me.prot) me.prot = null; });
+    await page.evaluate(() => { const ps = Arena._state().players; for (const k of ['me', 'p2']) if (ps[k] && ps[k].prot) ps[k].prot = null; });
     const sb = await myCreature('Sanguine Bond', 'Enchantment', 'Whenever you gain life, target opponent loses that much life.', null, null); await wait(page, 300);
     const life0 = await page.evaluate(() => Arena._state().players.p2.life);
     const g = await inject('Test Gain', 'Sorcery', 'You gain 3 life.'); await wait(page, 300);
@@ -745,7 +745,8 @@ async function suiteRules(browser, base, r) {
     }
     await settle(); await wait(page, 400);
     const life1 = await page.evaluate(() => Arena._state().players.p2.life);
-    assert(life1 === life0 - 3, `the opponent went from ${life0} to ${life1}, wanted ${life0 - 3}`);
+    const why = life1 === life0 - 3 ? '' : await page.evaluate(() => { const s = Arena._state(); return JSON.stringify({ meLife: s.players.me.life, meProt: s.players.me.prot, p2Prot: s.players.p2.prot, stack: s.stack.length, phase: s.phase, log: [...document.querySelectorAll('#advisor-rules-feed .rules-message')].slice(-8).map(x => x.textContent.slice(0, 120)) }); });
+    assert(life1 === life0 - 3, `the opponent went from ${life0} to ${life1}, wanted ${life0 - 3} ${why}`);
     await dropMine('Sanguine Bond');
   });
   const redShock = () => inject('Test Shock', 'Instant', 'Test Shock deals 2 damage to any target.').then(async u => { await page.evaluate(x => { const c = Arena._state().players.me.zones.hand.find(y => y.uid === x); c.colors = 'R'; c.manaCost = '{R}'; c.cmc = 1; }, u); await wait(page, 200); return u; });
@@ -808,6 +809,27 @@ async function suiteRules(browser, base, r) {
     assert((await where(bear)) === 'p2:graveyard', `the opponent's creature is in ${await where(bear)}`);
     for (const u of setup.onBf) { const w = await where(u); assert(w !== 'me:battlefield', `a creature you had before Living Death is still on the battlefield`); }
     assert((await where(ld)) === 'me:graveyard', `Living Death is in ${await where(ld)}`);
+  });
+  await r.step(page, "Kindred Dominance: you name a creature type and every creature that isn't one is destroyed", async () => {
+    await toMain();
+    const elf = await myCreature('Test Elf', 'Creature — Elf Druid', '', '1', '1');
+    const gob = await myCreature('Test Goblin', 'Creature — Goblin', '', '1', '1');
+    const bear = await oppBear(); await wait(page, 300);
+    const kd = await inject('Kindred Dominance', 'Sorcery', "Choose a creature type. Destroy all creatures that aren't of the chosen type."); await wait(page, 300);
+    await handCard(kd).click(); await wait(page, 500);
+    let asked = false;
+    for (let i = 0; i < 20; i++) {
+      const inp = page.locator('#dialog-modal.open #dialog-body input');
+      if (await inp.count()) { asked = true; await inp.first().fill('Elf'); await page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary').click(); await wait(page, 300); }
+      if (!(await page.evaluate(() => Arena._state().stack.length))) break;
+      await wait(page, 400);
+    }
+    await settle(); await wait(page, 400);
+    assert(asked, 'you were not asked to choose a creature type');
+    assert((await where(elf)) === 'me:battlefield', `the Elf is in ${await where(elf)}`);
+    assert((await where(gob)) === 'me:graveyard', `the Goblin is in ${await where(gob)}`);
+    assert((await where(bear)) === 'p2:graveyard', `the opponent's Bear is in ${await where(bear)}`);
+    await dropMine('Test Elf');
   });
   await r.step(page, "Thassa's Oracle wins the game when your devotion to blue covers your library", async () => {
     await toMain();
