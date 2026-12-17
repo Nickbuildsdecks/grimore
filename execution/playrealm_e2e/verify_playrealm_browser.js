@@ -97,13 +97,17 @@ async function suiteTable(browser, base, r) {
     assert(after.bf === before.bf + 1 && after.hand === before.hand - 1, `land not played ${JSON.stringify([before, after])}`);
   });
   await r.step(page, 'drag card from hand to battlefield', async () => {
+    // Drag a creature (no targets to choose); it goes on the stack, then resolves.
+    const cuid = await page.evaluate(() => { const me = Arena._state().players.me; const i = me.zones.library.findIndex(c => /Creature/.test(c.typeLine)); const c = me.zones.library.splice(i, 1)[0]; me.zones.hand.push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; });
+    await wait(page, 300);
     const before = await zones(page);
-    const card = page.locator('#arena-hand .hand-card').first();
+    const card = page.locator(`#arena-hand .hand-card[data-uid="${cuid}"]`);
     const from = await card.boundingBox(); const to = await page.locator('.seat-me .bf').boundingBox();
     await page.mouse.move(from.x + from.width / 2, from.y + 20); await page.mouse.down();
     await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 }); await page.mouse.up(); await wait(page, 600);
+    for (let i = 0; i < 15 && (await zones(page)).stack; i++) await wait(page, 400);
     const after = await zones(page);
-    assert(after.hand === before.hand - 1, `drag did not move card ${JSON.stringify([before, after])}`);
+    assert(after.hand === before.hand - 1 && after.bf === before.bf + 1, `drag did not move card ${JSON.stringify([before, after])}`);
   });
   const creatureUid = await putOnBattlefield(page, 'Creature');
   await wait(page, 300);

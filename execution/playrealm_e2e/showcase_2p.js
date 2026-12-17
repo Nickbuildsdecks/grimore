@@ -54,6 +54,9 @@ async function playFromHand(x, nameRe) {
   // A spell may open a target or stack prompt; resolve it so the board settles.
   const ok = x.page.locator('#dialog-foot .arena-btn-primary');
   if (await ok.count() && await ok.first().isVisible()) { await ok.first().click(); await wait(x.page, 500); }
+  if (await x.page.locator('body.fx-choosing').count()) { await x.page.locator('.seat-opp .plate .plate-name').first().click(); await wait(x.page, 500); }
+  // Spells and creatures wait on the stack for the other player's pass window.
+  for (let i = 0; i < 30 && await x.page.evaluate(() => Arena._state().stack.length); i++) await wait(x.page, 400);
   void card;
   return true;
 }
@@ -155,7 +158,15 @@ async function run(base) {
         await shot(atk, 'spell-cast'); await shot(def, 'sees-spell');
         const dlg = atk.page.locator('#dialog-modal.open');
         if (await dlg.count()) { note('casting opened a dialog'); await shot(atk, 'spell-dialog'); }
-        const res = atk.page.locator('#btn-pass-phase'); await res.click(); await wait(atk.page, 1200);
+        // Removal asks for a target: pick the opponent's first creature (or the opponent).
+        if (await atk.page.locator('body.fx-choosing').count()) {
+          await shot(atk, 'choosing-target');
+          const tgt = atk.page.locator('.seat-opp .card.fx-legal');
+          if (await tgt.count()) await tgt.first().click(); else await atk.page.locator('.seat-opp .plate .plate-name').first().click();
+          await wait(atk.page, 700);
+          await shot(atk, 'spell-on-stack'); await shot(def, 'sees-spell-on-stack');
+        }
+        for (let i = 0; i < 30 && await atk.page.evaluate(() => Arena._state().stack.length); i++) await wait(atk.page, 400);
         await shot(atk, 'spell-resolved');
       }
     }
