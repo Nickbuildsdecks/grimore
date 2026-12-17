@@ -215,5 +215,47 @@ card('Smothering Tithe', 'Enchantment', "Whenever an opponent draws a card, that
   assert.equal(o.op, 'unlessPay'); assert.deepEqual(o.payer, { caster: true }); assert.equal(o.mana.n, 2); assert.equal(o.ops[0].named, 'Treasure');
 });
 
+// round 5: Commander lands, doublers, landfall, equipment triggers, extra land drops, wheels
+card('Morphic Pool', 'Land — Island Swamp', '({T}: Add {U} or {B}.)\nMorphic Pool enters tapped unless you have two or more opponents.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.statics[0].entersTapped, { oppsMin: 2 });
+});
+card('Mystic Sanctuary', 'Land — Island', '({T}: Add {U}.)\nMystic Sanctuary enters tapped unless you control three or more other Islands.\nWhen Mystic Sanctuary enters untapped, you may put target instant or sorcery card from your graveyard on top of your library.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.statics[0].entersTapped, { typeMin: 3, type: 'island' }); assert.deepEqual(a.triggers[0].ifCond, { selfTapped: false }); assert.equal(op(a.triggers[0].effect).op, 'tuck');
+});
+card('Doubling Season', 'Enchantment', 'If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.\nIf an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.statics.map(s => s.repl), [{ tokenMult: 2 }, { counterMult: 2 }]);
+});
+card('Hardened Scales', 'Enchantment', 'If one or more +1/+1 counters would be put on a creature you control, that many plus one +1/+1 counters are put on it instead.', a => assert.deepEqual(a.statics[0].repl, { plusOneAdd: 1 }));
+card('Morbid Opportunist', 'Creature — Human Rogue', 'Whenever one or more other creatures die, draw a card. This ability triggers only once each turn.', a => {
+  assert.equal(a.coverage, 'full'); const t = a.triggers[0]; assert.ok(t.once); assert.ok(t.batch); assert.deepEqual(t.event, ['diesOther']); assert.equal(op(t.effect).op, 'draw');
+});
+card('Professional Face-Breaker', 'Creature — Human Warrior', 'Menace\nWhenever one or more creatures you control deal combat damage to a player, create a Treasure token.\nSacrifice a Treasure: Exile the top card of your library. You may play that card this turn.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.triggers[0].event, ['youCombatDamage']); assert.equal(op(a.activated[0].effect, 1).op, 'playExiled');
+});
+card('Tireless Provisioner', 'Creature — Elf Scout', 'Landfall — Whenever a land you control enters, create a Food token or a Treasure token.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.triggers[0].effect), { op: 'tokenChoice', names: ['Food', 'Treasure'] });
+});
+card('Explore', 'Sorcery', 'You may play an additional land this turn.\nDraw a card.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.spell), { op: 'extraLand', n: 1 }); assert.ok(!op(a.spell).optional);
+});
+card('Azusa, Lost but Seeking', 'Legendary Creature — Human Monk', 'You may play two additional lands on each of your turns.', a => assert.equal(a.statics[0].extraLands, 2));
+card('Windfall', 'Sorcery', 'Each player discards their hand, then draws cards equal to the greatest number of cards a player discarded this way.', a => assert.deepEqual(a.spell.ops, [{ op: 'wheel', n: 'greatest' }]));
+card('Storm-Kiln Artist', 'Creature — Dwarf Shaman', 'Storm-Kiln Artist gets +1/+0 for each artifact you control.\nMagecraft — Whenever you cast or copy an instant or sorcery spell, create a Treasure token.', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(a.statics[0].self.per, { p: 1, t: 0, kind: 'artifact', other: false });
+});
+card('The Great Henge', 'Legendary Artifact', 'This spell costs {X} less to cast, where X is the greatest power among creatures you control.\n{T}: Add {G}{G}. You gain 2 life.\nWhenever a nontoken creature you control enters, put a +1/+1 counter on it and draw a card.', a => {
+  const t = a.triggers[0]; assert.equal(t.status, 'auto'); assert.deepEqual(op(t.effect).to, { ev: true });
+});
+card('Sword of Fire and Ice', 'Artifact — Equipment', "Equipped creature gets +2/+2 and has protection from red and from blue.\nWhenever equipped creature deals combat damage to a player, Sword of Fire and Ice deals 2 damage to any target and you draw a card.\nEquip {2}", a => {
+  const t = a.triggers[0]; assert.ok(t.attached); assert.deepEqual(t.event, ['combatDamagePlayer']); assert.equal(t.status, 'auto');
+});
+card('Mithril Coat', 'Legendary Artifact — Equipment', 'Indestructible\nFlash\nWhen Mithril Coat enters, attach it to target legendary creature you control.\nEquipped creature has indestructible.\nEquip {3}', a => {
+  assert.equal(a.coverage, 'full'); assert.deepEqual(op(a.triggers[0].effect), { op: 'attach', src: { self: true }, to: { t: 0 } });
+});
+card('Ash Barrens', 'Land', '{T}: Add {C}.\nBasic landcycling {1} ({1}, Discard this card: Search your library for a basic land card, reveal it, put it into your hand, then shuffle.)', a => {
+  assert.equal(a.coverage, 'full'); assert.equal(a.keywords[0].find, 'basic land');
+});
+card('Bloom Tender', 'Creature — Elf Druid', '{T}: For each color among permanents you control, add one mana of that color.', a => assert.equal(a.coverage, 'full'));
+
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);

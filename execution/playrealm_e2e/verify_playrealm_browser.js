@@ -547,6 +547,55 @@ async function suiteRules(browser, base, r) {
     await settle(); await wait(page, 400);
     assert(await page.evaluate(() => Arena._state().fogTurn === Arena._state().turn), 'Fog did not take effect this turn');
   });
+  const drop = (u) => page.evaluate(x => { const me = Arena._state().players.me; const i = me.zones.battlefield.findIndex(c => c.uid === x); if (i >= 0) me.zones.graveyard.push(...me.zones.battlefield.splice(i, 1)); }, u);
+  await r.step(page, 'Doubling Season doubles tokens and counters', async () => {
+    const ds = await myCreature('Doubling Season', 'Enchantment', 'If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.\nIf an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead.', null, null);
+    const soldiers = () => page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.isToken && /Soldier/.test(c.name)).length);
+    const n0 = await soldiers();
+    const ra = await inject('Raise the Alarm', 'Instant', 'Create two 1/1 white Soldier creature tokens.'); await wait(page, 300);
+    await handCard(ra).click(); await wait(page, 400);
+    await settle(); await wait(page, 500);
+    assert((await soldiers()) === n0 + 4, `expected 4 new Soldiers, got ${(await soldiers()) - n0}`);
+    const b = await myCreature('Grizzly Bears', 'Creature — Bear', '', '2', '2'); await wait(page, 200);
+    const bg = await inject('Battlegrowth', 'Instant', 'Put a +1/+1 counter on target creature.'); await wait(page, 300);
+    await handCard(bg).click(); await wait(page, 400);
+    assert(await choosing(), 'no target prompt');
+    await page.locator(`.seat-me .card[data-uid="${b}"]`).click(); await wait(page, 300);
+    await settle(); await wait(page, 500);
+    const cn = await page.evaluate(u => Arena._state().players.me.zones.battlefield.find(x => x.uid === u).counters['+1/+1'], b);
+    assert(cn === 2, `expected 2 counters, got ${cn}`);
+    await drop(ds);
+  });
+  await r.step(page, 'a creature entering under a "put a +1/+1 counter on it" trigger gets the counter', async () => {
+    const hg = await myCreature('Henge Test', 'Artifact', 'Whenever a nontoken creature you control enters, put a +1/+1 counter on it.', null, null); await wait(page, 200);
+    const bear = await inject('Grizzly Bears', 'Creature — Bear', '');
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = '2'; c.toughness = '2'; }, bear); await wait(page, 300);
+    await handCard(bear).click(); await wait(page, 500);
+    await settle(); await wait(page, 600);
+    assert((await where(bear)) === 'me:battlefield', `the bear is in ${await where(bear)}`);
+    const cn = await page.evaluate(u => Arena._state().players.me.zones.battlefield.find(x => x.uid === u).counters['+1/+1'], bear);
+    assert(cn === 1, `expected 1 counter on the entering bear, got ${cn}`);
+    await drop(hg);
+  });
+  await r.step(page, 'Explore gives an extra land drop and draws', async () => {
+    const before = await page.evaluate(() => Arena._state().players.me.landsThisTurn || 0);
+    const ex = await inject('Explore', 'Sorcery', 'You may play an additional land this turn.\nDraw a card.'); await wait(page, 300);
+    const h0 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    await handCard(ex).click(); await wait(page, 400);
+    await settle(); await wait(page, 500);
+    const after = await page.evaluate(() => ({ l: Arena._state().players.me.landsThisTurn, h: Arena._state().players.me.zones.hand.length }));
+    assert(after.l === before - 1, `lands this turn went from ${before} to ${after.l}`);
+    assert(after.h === h0, `hand went from ${h0} to ${after.h} (Explore leaves, one card comes in)`);
+  });
+  await r.step(page, 'Windfall: everyone discards and draws the biggest hand size', async () => {
+    const wf = await inject('Windfall', 'Sorcery', 'Each player discards their hand, then draws cards equal to the greatest number of cards a player discarded this way.'); await wait(page, 300);
+    const sizes = await page.evaluate(u => { const s = Arena._state(); return { me: s.players.me.zones.hand.filter(c => c.uid !== u).length, p2: s.players.p2.zones.hand.length }; }, wf);
+    await handCard(wf).click(); await wait(page, 400);
+    await settle(); await wait(page, 600);
+    const want = Math.max(sizes.me, sizes.p2);
+    const got = await page.evaluate(() => { const s = Arena._state(); return { me: s.players.me.zones.hand.length, p2: s.players.p2.zones.hand.length }; });
+    assert(got.me === want && got.p2 === want, `expected both hands at ${want}, got ${JSON.stringify(got)}`);
+  });
   if (SHOTS) await page.screenshot({ path: `${OUT}/rules.png` });
   await r.step(page, 'no script errors', async () => assert(!errs.length, errs.join(' | ')));
   await ctx.close();
