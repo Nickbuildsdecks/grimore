@@ -40,7 +40,7 @@
     mentor: 'manual', riot: 'auto', evolve: 'auto', exploit: 'manual', fabricate: 'manual',
     afterlife: 'auto', training: 'assist', decayed: 'assist', backup: 'manual', bargain: 'manual',
     craft: 'manual', offspring: 'manual', saddle: 'manual', partner: 'none', companion: 'none',
-    'umbra armor': 'assist', 'totem armor': 'assist', overload: 'manual', buyback: 'manual', retrace: 'manual',
+    'umbra armor': 'assist', 'totem armor': 'assist', overload: 'manual', buyback: 'manual', retrace: 'auto',
     jumpstart: 'manual', aftermath: 'manual', entwine: 'manual', replicate: 'manual', splice: 'manual',
     spectacle: 'none', surge: 'none', prowl: 'none', emerge: 'assist', foretell: 'manual',
     plot: 'manual', disturb: 'manual', blitz: 'manual', casualty: 'manual', squad: 'manual', encore: 'manual',
@@ -422,6 +422,7 @@
     t = String(t || '').trim();
     let m;
     if (/^it was a creature$/.test(t)) return { evWasCreature: true };
+    if ((m = /^you put an? ([a-z]+) onto the battlefield this way$/.exec(t))) return { foundIs: m[1] };
     if (/^it's the first combat phase of the turn$/.test(t)) return { firstCombat: true };
     if (/^it's your main phase$/.test(t)) return { yourMain: true };
     // Mechanized Production
@@ -1715,6 +1716,8 @@
     if (/^~ enters(?: the battlefield)? tapped unless it's your first, second, or third turn of the game$/.test(line)) return { kind: 'static', text: line, entersTapped: { firstTurns: 3 }, status: 'auto' };
     // Castle Garenbrig (2023 wording): "if you control a forest, ~ enters untapped. otherwise, it enters tapped"
     if ((m = /^if you control an? (\w+)(?: or an? (\w+))?, ~ enters(?: the battlefield)? untapped\. otherwise, (?:it|~) enters(?: the battlefield)? tapped$/.exec(line))) return { kind: 'static', text: line, entersTapped: { unless: [m[1], m[2]].filter(Boolean) }, status: 'auto' };
+    if (/^during your turn, nonland permanent cards in your graveyard have retrace$/.test(line)) return { kind: 'static', text: line, grantRetrace: true, status: 'auto' };
+    if (/^lands you control enter(?: the battlefield)? untapped$/.test(line)) return { kind: 'static', text: line, landsEnterUntapped: true, status: 'auto' };
     if (/^~ enters(?: the battlefield)? tapped unless /.test(line)) return { kind: 'static', text: line, entersTapped: 'ask', status: 'assist' };
     // token and counter doublers (CR 614.1): applied by the table when the effect happens
     if (/^if an effect would create one or more tokens under your control, it creates twice that many of those tokens instead$|^if one or more tokens would be created under your control, twice that many of those tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { tokenMult: 2 }, status: 'auto' };
@@ -1736,6 +1739,9 @@
     if ((m = /^if an ability of a creature you control with power (\d+) or less triggers, that ability triggers an additional time$/.exec(line))) return { kind: 'static', text: line, trigDouble: { powMax: +m[1] }, status: 'auto' };
     if ((m = /^creatures you control with power (\d+) or less can't be blocked by creatures with power (\d+) or greater$/.exec(line))) return { kind: 'static', text: line, evadeBigBlockers: { max: +m[1], min: +m[2] }, status: 'auto' };
     if (/^if a triggered ability of a legendary creature you control triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { legendary: true }, status: 'auto' };
+    // Veyran, Voice of Duality and Ancient Greenwarden: triggers caused by one kind of event happen twice (CR 603.2d)
+    if (/^if you casting or copying an instant or sorcery spell causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDoubleEv: { spell: true }, status: 'auto' };
+    if (/^if a land entering(?: the battlefield)? (?:under your control )?causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDoubleEv: { land: true }, status: 'auto' };
     if (/^if an ability of a shaman or another wizard you control triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { types: ['shaman', 'wizard'], otherOf: 'wizard' }, status: 'auto' };
     // Alhammarret's Archive, Boon Reflection, Rhox Faithmender: life you gain is doubled (CR 614.1a)
     if (/^if you would gain life, you gain twice that much life instead$/.test(line)) return { kind: 'static', text: line, lifeGainMult: 2, status: 'auto' };
@@ -1892,7 +1898,7 @@
     if ((m = /^(enchanted|equipped) creature can't be blocked(?: and has (.+))?$/.exec(line))) { const kws = m[2] ? kwSplit(m[2]) : []; return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws }, restrict: { who: 'attached', unblockable: true }, status: m[2] && !kws.length ? 'assist' : 'auto' }; }
     if ((m = /^(?:equipped|enchanted) creature gets \+(\d+)\/\+(\d+) for each (land|artifact|creature|enchantment|artifact and\/or enchantment|artifact and enchantment) you control$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws: [], per: { kind: / and/.test(m[3]) ? 'artifact|enchantment' : m[3], p: +m[1], t: +m[2] } }, status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, choose artifact, creature, enchantment, instant, or sorcery$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: 'card type', status: 'auto' };
-    if (/^as long as ~ is in your graveyard and you control an? (?:mountain|forest|plains|island|swamp), creatures you control have haste$/.test(line)) return { kind: 'static', text: line, graveHaste: /an? (\w+), creatures/.exec(line)[1], status: 'auto' };
+    if ((m = /^as long as ~ is in your graveyard and you control an? (mountain|forest|plains|island|swamp), creatures you control have ([a-z ]+)$/.exec(line)) && kwSplit(m[2]).length) return { kind: 'static', text: line, graveHaste: m[1], graveKws: kwSplit(m[2]), status: 'auto' };
     if (/^lands you control are every basic land type in addition to their other types$/.test(line)) return { kind: 'static', text: line, allBasicTypes: true, status: 'none' };
     if (/^treasures you control have "/.test(line)) return { kind: 'static', text: line, status: 'none' };
     if (/^~ can't be blocked except by two or more creatures$/.test(line)) return { kind: 'static', text: line, self: { menace: true }, status: 'auto' };

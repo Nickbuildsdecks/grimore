@@ -1318,6 +1318,52 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 54: Veyran doubles spell triggers, Wonder gives flying from the graveyard, Spelunking untaps lands, Six gives retrace', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const pickMany = async (uids) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; for (const u of uids) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); } await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r54' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); if (z === 'libtop') s.players[st].zones.library.unshift(c); else s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const cast = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 500); return u; };
+    // Veyran: casting an instant makes prowess trigger twice
+    const vey = await perm('me', 'Veyran, Voice of Duality', 'Legendary Creature — Efreet Wizard', "Magecraft — Whenever you cast or copy an instant or sorcery spell, Veyran gets +1/+1 until end of turn.\nIf you casting or copying an instant or sorcery spell causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.", { power: '2', toughness: '2' });
+    const monk = await perm('me', 'Test Monk', 'Creature — Human Monk', 'Prowess', { power: '1', toughness: '2' });
+    await cast('Test Spark', 'Instant', 'You gain 1 life.'); await drain();
+    const mp = await page.evaluate(u => Arena._types(u).pt.power, monk);
+    assert(mp === 3, `prowess should trigger twice with Veyran out, making the Monk 3 power, it has ${mp}`);
+    const vp = await page.evaluate(u => Arena._types(u).pt.power, vey);
+    assert(vp === 4, `Veyran's own magecraft should trigger twice, making it 4 power, it has ${vp}`);
+    await tidy([vey, monk]);
+    // Wonder: from your graveyard, with an Island, your creatures fly
+    const wb = await perm('me', 'Test Walker', 'Creature — Bear', '', { power: '2', toughness: '2' });
+    assert(!(await page.evaluate(u => Arena._types(u).flying, wb)), 'the test creature should not fly to start with');
+    const won = await mk('graveyard', 'me', 'Wonder', 'Creature — Incarnation', "Flying\nAs long as Wonder is in your graveyard and you control an Island, creatures you control have flying.");
+    const isl = await perm('me', 'Island', 'Basic Land — Island', '({T}: Add {U}.)');
+    assert(await page.evaluate(u => Arena._types(u).flying, wb), 'with Wonder in your graveyard and an Island, your creature should fly');
+    await tidy([wb, won, isl]);
+    // Spelunking: a land that enters tapped enters untapped instead
+    const spl = await perm('me', 'Spelunking', 'Enchantment', "When Spelunking enters, draw a card, then you may put a land card from your hand onto the battlefield. If you put a Cave onto the battlefield this way, you gain 4 life.\nLands you control enter untapped.");
+    await page.evaluate(() => { Arena._state().players.me.landsThisTurn = 0; });
+    const tap = await inject('Test Tapland', 'Land', 'Test Tapland enters tapped.\n{T}: Add {G}.'); await wait(page, 300);
+    await handCard(tap).click(); await wait(page, 600); await drain();
+    const tt = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? !!c.tapped : null; }, tap);
+    assert(tt === false, 'with Spelunking out, the land should enter untapped: ' + tt);
+    await tidy([spl, tap]);
+    // Six: during your turn a creature card in your graveyard can be cast by discarding a land card
+    const six = await perm('me', 'Six', 'Legendary Creature — Treefolk', "Reach\nWhenever Six attacks, mill three cards. You may put a land card from among them into your hand.\nDuring your turn, nonland permanent cards in your graveyard have retrace.", { power: '2', toughness: '4' });
+    const gyc = await mk('graveyard', 'me', 'Test Grave Bear', 'Creature — Bear', '', { power: '2', toughness: '2', cmc: 2, manaCost: '{1}{G}' });
+    const hl = await mk('hand', 'me', 'Test Forest', 'Basic Land — Forest', '({T}: Add {G}.)');
+    await page.locator('.seat-me .pile-graveyard').click({ button: 'right' }); await wait(page, 300);
+    assert(await page.locator('#card-ctx-menu .ctx-item', { hasText: 'retrace' }).count(), 'the graveyard creature should offer retrace with Six out');
+    await menuClick(page, 'retrace'); await wait(page, 500);
+    assert(await pickOne(hl), 'retrace should ask for a land card to discard');
+    await drain();
+    assert((await where(hl)) === 'me:graveyard', `the land should be discarded, it is in ${await where(hl)}`);
+    assert((await where(gyc)) === 'me:battlefield', `the creature should be cast from the graveyard, it is in ${await where(gyc)}`);
+    await tidy([six, gyc, hl]);
+  });
   await r.step(page, 'Round 53: Raise the Palisade keeps the named type, protection from Humans, Peregrin Took sacrifices three Foods, flying until your next turn', async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
@@ -1393,6 +1439,7 @@ async function suiteRules(browser, base, r) {
     assert(p2 === 4, `after attacking twice this turn the creature should have 4 power, it has ${p2}`);
     // Moraug landfall in your main phase sets up one more combat that untaps your creatures
     await page.evaluate(() => { Arena._state().extraCombat = null; });
+    await page.evaluate(() => { Arena._state().players.me.landsThisTurn = 0; });
     const land = await inject('Test Plains', 'Basic Land — Plains', '({T}: Add {W}.)'); await wait(page, 300);
     await handCard(land).click(); await wait(page, 600); await drain();
     const ec = await page.evaluate(() => { const e = Arena._state().extraCombat; return e ? { n: e.n, untap: e.untap || [] } : null; });

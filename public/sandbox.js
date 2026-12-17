@@ -4563,8 +4563,10 @@ const Arena = (() => {
     // Anger: from the graveyard, with a Mountain on your side, your creatures have haste
     Object.keys(state.players).forEach(seat => {
       if (!isLocalSeat(seat)) return; const p = P(seat); if (!p) return;
-      const gh = p.zones.graveyard.some(g => { const f = fxOf(g); return f && f.statics.some(st => st.graveHaste && fxControlsLandType(seat, st.graveHaste)); });
-      if (gh) p.zones.battlefield.forEach(c => { if (isCreature(c)) get(c.uid).kws.add('haste'); });
+      // Anger (haste), Wonder (flying), Brawn (trample), Filth (swampwalk)
+      const gk = new Set();
+      p.zones.graveyard.forEach(g => { const f = fxOf(g); if (f) f.statics.forEach(st => { if (st.graveHaste && fxControlsLandType(seat, st.graveHaste)) (st.graveKws || ['haste']).forEach(k => gk.add(k)); }); });
+      if (gk.size) p.zones.battlefield.forEach(c => { if (isCreature(c)) gk.forEach(k => get(c.uid).kws.add(k)); });
     });
     return map;
   }
@@ -6139,6 +6141,7 @@ const Arena = (() => {
       case 'putFromHand': {
         // Growth Spiral: "you may put a land card from your hand onto the battlefield" (not a land drop, CR 305.4)
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        ctx.found = [];
         const mvCap = op.mvMaxEv ? ((cardByUid(ctx.evUid) || {}).cmc || 0) : op.mvMax;
         const pool = P(seat).zones.hand.filter(x => fxMatches(x, op.filter) && (mvCap == null || (x.cmc || 0) <= mvCap));
         if (!pool.length) { if (fxHuman(seat)) toast(`You have no ${escapeHtml(op.filter)} card${op.mvMaxEv ? ` with mana value ${mvCap} or less` : ''} in your hand.`, 'info'); return; }
@@ -7031,6 +7034,7 @@ const Arena = (() => {
     if (cond.count) { const n = cond.count.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).length, 0); if (cond.min != null && n < cond.min) return false; if (cond.max != null && n > cond.max) return false; }
     if (cond.selfTapped != null) { const c = cardByUid(ctx.srcUid); if (!c || !!c.tapped !== cond.selfTapped) return false; }
     if (cond.evWasCreature && !ctx.evWasCreature) return false;
+    if (cond.foundIs) { if (!(ctx.found || []).some(u => { const x = cardByUid(u); return x && fxMatches(x, cond.foundIs); })) return false; }
     if (cond.sameNameArtMin) { const n = {}; (p ? p.zones.battlefield : []).forEach(x => { if (typesOf(x).isArtifact) n[x.name] = (n[x.name] || 0) + 1; }); if (!Object.values(n).some(v => v >= cond.sameNameArtMin)) return false; }
     if (cond.yourMain && !(/main/.test(state.phase) && state.activeSeat === ctx.controller)) return false;
     if (cond.firstCombat && state.extraCombat && state.extraCombat.turn === state.turn && state.extraCombat.done) return false;
@@ -7757,7 +7761,7 @@ const Arena = (() => {
         if ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) { const af = findCard(ev.uid); if (!af || af.zone !== 'battlefield') consider(ev.card, ev.seat); }
         for (const { perm, seat, trig } of found) {
           await fxPutTrigger(perm, seat, trig, ev);
-          for (let k = fxEtbExtra(ev, seat) + fxChosenTrigExtra(perm, seat); k > 0; k--) await fxPutTrigger(perm, seat, trig, ev);
+          for (let k = fxEtbExtra(ev, seat) + fxChosenTrigExtra(perm, seat) + fxEvTrigExtra(ev, seat); k > 0; k--) await fxPutTrigger(perm, seat, trig, ev);
         }
       }
     } finally { fxFlushing = false; }
@@ -7778,6 +7782,18 @@ const Arena = (() => {
       if (d.legendary && typesOf(perm).isLegendary) n++;
       else if (d.powMax != null) { const pt = effectivePT(perm); if (pt && pt.power <= d.powMax) n++; }   // Delney: power 2 or less
       else if (d.types && d.types.some(w => new RegExp(`\\b${w}\\b`).test(tl) && !(w === d.otherOf && perm.uid === src.uid && !d.types.some(v => v !== w && new RegExp(`\\b${v}\\b`).test(tl))))) n++;
+    });
+    return n;
+  }
+  // Veyran (your instant or sorcery spells) and Ancient Greenwarden (lands entering): their triggers happen once more (CR 603.2d)
+  function fxEvTrigExtra(ev, seat) {
+    const hs = fxStaticsWhere(st => !!st.trigDoubleEv).filter(h => h.seat === seat);
+    if (!hs.length) return 0;
+    let n = 0;
+    hs.forEach(({ st }) => {
+      const d = st.trigDoubleEv;
+      if (d.spell && ev.name === 'cast' && ev.seat === seat && (ev.types || []).some(t => t === 'instant' || t === 'sorcery')) n++;
+      else if (d.land && (ev.name === 'etb' || ev.name === 'etbOther')) { const c = cardByUid(ev.uid); if (c && typesOf(c).isLand) n++; }
     });
     return n;
   }
@@ -8159,6 +8175,18 @@ const Arena = (() => {
     // flashback (CR 702.34) and harmonize (CR 702.180): cast it from your graveyard, then it's exiled
     const fb = fx.keywords.find(k => k.name === 'flashback' || k.name === 'harmonize');
     const items = fb ? [{ label: `Cast with ${fb.name}${fb.param ? ' (' + fb.param.toUpperCase() + ')' : ''}`, fn: () => { if (fb.name === 'harmonize') log(`You may tap an untapped creature you control to pay ${escapeHtml(fb.param.toUpperCase())} for less: {1} less for each point of its power.`); fxCastFrom(c, 'graveyard', { flashback: true }); } }] : [];
+    // retrace (CR 702.81), and Six granting it to nonland permanent cards during your turn: discard a land card as an extra cost
+    const rt = fx.keywords.some(k => k.name === 'retrace') || (isMyTurn() && !typesOf(c).isLand && !typesOf(c).isInstant && !typesOf(c).isSorcery && fxStaticsWhere(st => !!st.grantRetrace).some(h => h.seat === 'me'));
+    if (rt) items.push({ label: 'Cast with retrace (discard a land card)', fn: async () => {
+      { const t = typesOf(c); if (!(t.isInstant || t.hasFlash || fxFlashFor('me', c)) && !rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, `${escapeHtml(c.name)} can only be cast at sorcery speed.`, '307.1')) return; }
+      const lands = me().zones.hand.filter(x => typesOf(x).isLand);
+      if (!lands.length) { toast('Retrace needs a land card in your hand to discard.', 'warn', '702.81a'); return; }
+      const got = await fxPick({ title: `${escapeHtml(c.name)}: discard a land card to cast it from your graveyard`, cards: lands.map(card => ({ card })), min: 1, max: 1, ok: 'Discard' });
+      if (!got || !got[0]) return;
+      const l = cardByUid(got[0]); moveCard(got[0], 'me', 'graveyard', { silent: true }); fxDiscarded('me', got);
+      if (l) log(`You discarded ${nm(l)} to cast ${nm(c)} with retrace.`);
+      fxCastFrom(c, 'graveyard', {});
+    } });
     // escape (CR 702.138): its own escape cost, or Underworld Breach's (its mana cost plus exiling other cards)
     const esc = fx.keywords.find(k => k.name === 'escape' && k.status === 'auto' && k.exileN);
     if (esc) items.push({ label: `Cast with escape (${String(esc.param).toUpperCase()}, exile ${esc.exileN} other cards)`, fn: () => fxEscape(c, esc.exileN, esc.param) });
@@ -8690,6 +8718,8 @@ const Arena = (() => {
       if (o.uid === c.uid || o.faceDown) return; const of = fxOf(o); if (!of) return;
       of.statics.forEach(st => { const e = st.otherEntersPlus; if (!e || st.status !== 'auto') return; if (e.chosen && (!o.chosen || !fxMatches(c, String(o.chosen)))) return; if (e.nonHuman && /\bhuman\b/i.test(faceOf(c).typeLine || c.typeLine || '')) return; c.counters['+1/+1'] = (c.counters['+1/+1'] || 0) + fxCounterAmount(c, '+1/+1', 1); });
     });
+    // Spelunking, Amulet of Vigor-style "lands you control enter untapped" (CR 614.1c): it wins over "enters tapped"
+    if (fxOn() && c.tapped && typesOf(c).isLand && fxStaticsWhere(st => !!st.landsEnterUntapped).some(h => h.seat === seat)) { c.tapped = false; log(`${nm(c)} entered untapped.`); }
     const castX = c._castX || 0;
     delete c._castX;
     if (state.mode === 'mp' && seat === 'me' && fxOn()) mpSend('fx', { op: 'entered', u: c.uid, tl: String(faceOf(c).typeLine || c.typeLine || '').slice(0, 80), tok: c.isToken ? 1 : 0 });
