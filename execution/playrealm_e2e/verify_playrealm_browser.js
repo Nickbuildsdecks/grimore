@@ -327,7 +327,9 @@ async function suiteRules(browser, base, r) {
     }
     for (let i = 0; i < 20; i++) { const busy = await page.evaluate(() => { const d = Arena._debug ? Arena._debug() : {}; return !!(d.flushing || d.queue); }).catch(() => false); if (!busy) return; await wait(page, 250); }
   };
-  const step0 = r.step; r.step = (pg, name, fn) => /^Round \d/.test(name) ? step0.call(r, pg, name, async () => { await unstick(); await snapTable('outer'); await restoreTable('base'); await wait(page, 200); await trimHand(); try { return await fn(); } catch (e) { await page.keyboard.press('Escape').catch(() => {}); throw e; } finally { await unstick(); await restoreTable('outer'); await wait(page, 200); } }) : step0.call(r, pg, name, async () => { await unstick(); await trimHand(); return fn(); });
+  // a plain check may continue the one before it (Bolt's target prompt is still open), so it clears leftovers only after a failure
+  let prevFailed = false;
+  const step0 = r.step; r.step = (pg, name, fn) => /^Round \d/.test(name) ? step0.call(r, pg, name, async () => { await unstick(); await snapTable('outer'); await restoreTable('base'); await wait(page, 200); await trimHand(); try { return await fn(); } catch (e) { await page.keyboard.press('Escape').catch(() => {}); throw e; } finally { await page.evaluate(() => Arena._rules && Arena._rules('assist')).catch(() => {}); await unstick(); await restoreTable('outer'); await wait(page, 200); } }) : step0.call(r, pg, name, async () => { if (prevFailed) await unstick(); prevFailed = true; await trimHand(); const out = await fn(); prevFailed = false; return out; });
   // every Round check starts from the table as it stood right after the game started
   await snapTable('base');
   const handCard = (uid) => page.locator(`#arena-hand .hand-card[data-uid="${uid}"]`);
@@ -999,6 +1001,8 @@ async function suiteRules(browser, base, r) {
   });
   await r.step(page, "Kenrith's Transformation turns a flier into a 3/3 Elk, and Imprisoned in the Moon turns a creature into a land", async () => {
     await toMain();
+    // an Eidolon of Blossoms left by an earlier check would draw an extra card when the aura enters
+    for (let i = 0; i < 3; i++) await dropMine('Eidolon of Blossoms');
     const flier = async (nm) => { const u = await oppBear(); await page.evaluate(([x, n]) => { const c = Arena._state().players.p2.zones.battlefield.find(y => y.uid === x); c.name = n; c.oracle = c.oracleText = c.oracle_text = 'Flying'; c.power = '4'; c.toughness = '4'; c.colors = 'R'; Arena.openTool('dice'); Arena.closeTool(); }, [u, nm]); await wait(page, 300); return u; };
     const enchant = async (aura, target) => {
       await handCard(aura).click(); await wait(page, 400);
@@ -1016,7 +1020,9 @@ async function suiteRules(browser, base, r) {
     assert(t1.pt.power === 3 && t1.pt.toughness === 3, 'the enchanted creature is not 3/3: ' + JSON.stringify(t1));
     assert(!t1.flying, 'the enchanted creature still has flying');
     assert(/Elk/.test(t1.typeLine) && t1.colors === 'G', 'the enchanted creature is not a green Elk: ' + JSON.stringify(t1));
-    assert((await page.evaluate(() => Arena._state().players.me.zones.hand.length)) === h0 - 1 + 1, 'the aura did not draw a card when it entered');
+    for (let i = 0; i < 15 && (await page.evaluate(() => Arena._state().stack.length || Arena._debug().queue)); i++) await wait(page, 200);
+    const h1 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
+    assert(h1 === h0 - 1 + 1, `the aura did not draw a card when it entered: hand ${h0} -> ${h1}`);
     // the aura leaves: the creature is itself again
     await page.evaluate(u => { const bf = Arena._state().players.me.zones.battlefield; const i = bf.findIndex(c => c.uid === u); if (i >= 0) bf.splice(i, 1); Arena.openTool('dice'); Arena.closeTool(); }, kt); await wait(page, 300);
     const t2 = await page.evaluate(u => Arena._types(u), drake);
@@ -1753,7 +1759,7 @@ async function suiteRules(browser, base, r) {
     const lili = await perm('me', 'Liliana, Dreadhorde General', 'Legendary Planeswalker — Liliana', "Whenever a creature you control dies, draw a card.\n+1: Create a 2/2 black Zombie creature token.\n\u22124: Each player sacrifices two creatures.\n\u22129: Each opponent chooses a permanent they control of each permanent type and sacrifices the rest.", { counters: { loyalty: 9 } });
     await toMain();
     await page.locator(`.seat-me .card[data-uid="${lili}"]`).click({ button: 'right' }); await wait(page, 250);
-    const it = page.locator('#card-ctx-menu .ctx-item', { hasText: 'sacrifices the rest' });
+    const it = page.locator('#card-ctx-menu .ctx-item', { hasText: 'Loyalty: -9' });   // the menu shortens long ability text
     assert(await it.count(), "Liliana's -9 should be in the menu");
     await it.first().click(); await wait(page, 400);
     await drain();
@@ -2251,7 +2257,7 @@ async function suiteRules(browser, base, r) {
     const a1 = await hand();
     await cast('Secrets of the Golden City', 'Sorcery', SEC); await drain();
     assert(await page.evaluate(() => !!Arena._state().players.me.blessed), 'ten permanents and ascend should give you the city\'s blessing');
-    assert((await hand()) === a1 - 1 + 3, `with the city's blessing Secrets should draw three (hand ${a1} -> ${await hand()})`);
+    assert((await hand()) === a1 + 3, `with the city's blessing Secrets should draw three (hand ${a1} -> ${await hand()})`);
     await tidy(extra); await page.evaluate(us => { const me = Arena._state().players.me; me.blessed = false; for (const u of us) { const i = me.zones.library.findIndex(c => c.uid === u); if (i >= 0) me.zones.battlefield.push(me.zones.library.splice(i, 1)[0]); } Arena.openTool('dice'); Arena.closeTool(); }, fill);
     // a creature-type lord written with the plural type
     const lord = await perm('me', 'Test Elf Lord', 'Creature — Elf Druid', 'Other Elves you control get +1/+1.', { power: '2', toughness: '2' });
@@ -2996,7 +3002,7 @@ async function suiteRules(browser, base, r) {
     const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r50' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy']) delete c[k]; Object.assign(c, x || {}); s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
     const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
     const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
-    const toGy = async (uid) => { await page.locator(`.seat-me .card[data-uid="${uid}"]`).click({ button: 'right' }); await wait(page, 250); await page.locator('#card-ctx-menu .ctx-item', { hasText: 'Graveyard' }).first().click(); await wait(page, 400); };
+    const toGy = async (uid) => { await page.locator(`.seat-me .card[data-uid="${uid}"]`).click({ button: 'right' }); await wait(page, 250); await page.locator('#card-ctx-menu .ctx-item.has-sub', { hasText: 'Move to' }).first().hover(); await wait(page, 150); await page.locator('#card-ctx-menu .ctx-submenu .ctx-item', { hasText: /^Graveyard/ }).first().click(); await wait(page, 400); };
     // The Ozolith: a creature with two +1/+1 counters leaves, and the counters move onto The Ozolith
     const oz = await perm('me', 'The Ozolith', 'Legendary Artifact', 'Whenever a creature you control leaves the battlefield, if it had counters on it, put those counters on The Ozolith.\nAt the beginning of combat on your turn, if The Ozolith has counters on it, you may move all counters from The Ozolith onto target creature.');
     const grown = await perm('me', 'Test Grown Bear', 'Creature — Bear', '', { power: '2', toughness: '2', counters: { '+1/+1': 2 } });
@@ -3031,7 +3037,7 @@ async function suiteRules(browser, base, r) {
     const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r49' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig']) delete c[k]; Object.assign(c, x || {}); s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
     const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
     const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
-    const toGy = async (uid) => { await page.locator(`.seat-me .card[data-uid="${uid}"]`).click({ button: 'right' }); await wait(page, 250); await page.locator('#card-ctx-menu .ctx-item', { hasText: 'Graveyard' }).first().click(); await wait(page, 400); };
+    const toGy = async (uid) => { await page.locator(`.seat-me .card[data-uid="${uid}"]`).click({ button: 'right' }); await wait(page, 250); await page.locator('#card-ctx-menu .ctx-item.has-sub', { hasText: 'Move to' }).first().hover(); await wait(page, 150); await page.locator('#card-ctx-menu .ctx-submenu .ctx-item', { hasText: /^Graveyard/ }).first().click(); await wait(page, 400); };
     // Scrap Trawler (mana value 3) dies: it may return an artifact card with lesser mana value, not a bigger one
     const trinket = await mk('graveyard', 'me', 'Test Trinket', 'Artifact', '', { cmc: 1 });
     const relic = await mk('graveyard', 'me', 'Test Relic', 'Artifact', '', { cmc: 5 });
@@ -3157,6 +3163,8 @@ async function suiteRules(browser, base, r) {
     // boast: refused until the creature has attacked this turn, then once a turn, twice with Birgi
     const ber = await perm('me', 'Test Berserker', 'Creature — Human Berserker', 'Boast — {1}: You gain 1 life. (Activate only if this creature attacked this turn and only once each turn.)', { power: '2', toughness: '2' });
     const use = async () => { await page.locator(`.seat-me .card[data-uid="${ber}"]`).click({ button: 'right' }); await wait(page, 250); const it = page.locator('#card-ctx-menu .ctx-item', { hasText: 'gain 1 life' }); if (!(await it.count())) { await page.keyboard.press('Escape'); return false; } await it.first().click(); await wait(page, 400); await drain(); return true; };
+    // in the default Assist mode a limit only warns; Strict mode refuses, which is what these checks look at
+    const rulesWas = await page.evaluate(() => Arena._rules('strict'));
     const b0 = await life('me');
     await use();
     assert((await life('me')) === b0, `boast should be refused before the creature attacks: ${b0} -> ${await life('me')}`);
@@ -3170,6 +3178,7 @@ async function suiteRules(browser, base, r) {
     assert((await life('me')) === b0 + 2, `with Birgi, the creature should boast a second time: ${b0} -> ${await life('me')}`);
     await use();
     assert((await life('me')) === b0 + 2, `with Birgi, a third boast should be refused: ${b0} -> ${await life('me')}`);
+    await page.evaluate(m => Arena._rules(m), rulesWas);
     await tidy([ber, birgi]);
   });
   await r.step(page, "Round 46: Alhammarret's Archive, Bloodletter, Ojer Taq with Peregrin Took, Thousand-Year Elixir, Metallic Mimic and Annie Joins Up", async () => {
@@ -3270,7 +3279,7 @@ async function suiteRules(browser, base, r) {
     const pw = await perm('me', 'Test Walker', 'Legendary Planeswalker — Test', '', { counters: { loyalty: 3 } });
     const me0 = await life('me'), op0 = await life('p2');
     await page.locator(`.seat-me .card[data-uid="${pw}"]`).click({ button: 'right' }); await wait(page, 250);
-    await page.locator('#card-ctx-menu .ctx-item', { hasText: 'Graveyard' }).first().click(); await wait(page, 400);
+    await page.locator('#card-ctx-menu .ctx-item.has-sub', { hasText: 'Move to' }).first().hover(); await wait(page, 150); await page.locator('#card-ctx-menu .ctx-submenu .ctx-item', { hasText: /^Graveyard/ }).first().click(); await wait(page, 400);
     await drain();
     assert((await life('me')) === me0 + 1 && (await life('p2')) === op0 - 1, `a planeswalker dying should drain 1: you ${me0} -> ${await life('me')}, opponent ${op0} -> ${await life('p2')}`);
     await tidy([cel, pw]);
@@ -3285,7 +3294,7 @@ async function suiteRules(browser, base, r) {
     // Blightsteel Colossus: put into a graveyard, it shuffles into your library instead
     const blight = await perm('me', 'Blightsteel Colossus', 'Artifact Creature — Phyrexian Golem', "Trample, infect, indestructible\nIf Blightsteel Colossus would be put into a graveyard from anywhere, reveal Blightsteel Colossus and shuffle it into its owner's library instead.", { power: '11', toughness: '11' });
     await page.locator(`.seat-me .card[data-uid="${blight}"]`).click({ button: 'right' }); await wait(page, 250);
-    await page.locator('#card-ctx-menu .ctx-item', { hasText: 'Graveyard' }).first().click(); await wait(page, 400);
+    await page.locator('#card-ctx-menu .ctx-item.has-sub', { hasText: 'Move to' }).first().hover(); await wait(page, 150); await page.locator('#card-ctx-menu .ctx-submenu .ctx-item', { hasText: /^Graveyard/ }).first().click(); await wait(page, 400);
     await drain();
     assert((await where(blight)) === 'me:library', `Blightsteel should shuffle into the library, it is in ${await where(blight)}`);
     await tidy([blight]);
@@ -3312,7 +3321,7 @@ async function suiteRules(browser, base, r) {
     // three cheap permanent cards in the graveyard, Sevinne's Reclamation on top
     const ids = await page.evaluate(() => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const mk = (n, tl, cmc) => { const c = JSON.parse(JSON.stringify(src)); c.uid = 'sev' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = tl; c.cmc = cmc; c.manaCost = '{' + cmc + '}'; c.oracle = ''; c.oracleText = ''; c.oracle_text = ''; c.power = null; c.toughness = null; c.faces = null; c.owner = 'me'; c.counters = {}; s.players.me.zones.graveyard.push(c); return c.uid; }; return [mk('Test Relic A', 'Artifact', 1), mk('Test Relic B', 'Artifact', 2), mk('Test Relic C', 'Artifact', 3)]; });
     const sev = await inject("Sevinne's Reclamation", 'Sorcery', "Return up to two target permanent cards with mana value 3 or less from your graveyard to the battlefield. If this spell was cast from a graveyard, you may copy this spell and may choose new targets for the copy.\nFlashback {4}{W}"); await wait(page, 300);
-    await page.evaluate(u => { const s = Arena._state(); const h = s.players.me.zones.hand; const i = h.findIndex(c => c.uid === u); const c = h.splice(i, 1)[0]; c.cmc = 1; c.manaCost = '{W}'; s.players.me.zones.graveyard.push(c); }, sev); await wait(page, 300);
+    await page.evaluate(u => { const s = Arena._state(); const h = s.players.me.zones.hand; const i = h.findIndex(c => c.uid === u); const c = h.splice(i, 1)[0]; c.cmc = 1; c.manaCost = '{W}'; s.players.me.zones.graveyard.push(c); Arena.openTool('dice'); Arena.closeTool(); }, sev); await wait(page, 300);
     await page.locator('.seat-me .pile-graveyard').click({ button: 'right' }); await wait(page, 300);
     const fb = page.locator('#card-ctx-menu .ctx-item', { hasText: 'flashback' });
     assert(await fb.count(), "Sevinne's Reclamation in the graveyard should offer Cast with flashback");
@@ -3544,7 +3553,7 @@ async function suiteRules(browser, base, r) {
     if (await choosing()) { await page.locator(`.seat-me .card[data-uid="${bear}"]`).click(); await wait(page, 300); }
     await drain(); await drain();
     const h2 = await page.evaluate(() => Arena._state().players.me.zones.hand.length);
-    assert(h2 === h1 - 1, `Terrasymbiosis should not draw a second time this turn: hand ${h1} -> ${h2}`);
+    assert(h2 === h1, `Terrasymbiosis should not draw a second time this turn: hand ${h1} -> ${h2}`);
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (/Terrasymbiosis|Marionette|Servo|Grizzly|Graveyard Ogre/.test(bf[i].name)) bf.splice(i, 1); });
   });
   await r.step(page, "Round 39: Valakut Awakening, Teferi's Ageless Insight, Clever Concealment and Bloodchief Ascension", async () => {

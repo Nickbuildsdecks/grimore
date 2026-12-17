@@ -8064,6 +8064,18 @@ const Arena = (() => {
       }
       if (over) { eff = fx.overload.eff; extra.overloaded = true; }
     }
+    // "discard a card or pay 3 life": which additional cost you'll pay is announced before targets (CR 601.2b); it's paid at 601.2h
+    const addl0 = fx && fx.statics.find(s => s.additionalCost && s.cost && s.status !== 'manual');
+    if (addl0 && addl0.cost.or && fxHuman(seat)) {
+      const k0 = addl0.cost;
+      const can0 = (k) => k.life ? P(seat).life >= 1 : k.discard ? P(seat).zones.hand.filter(x => x.uid !== c.uid).length >= k.discard : true;
+      const opts0 = k0.or.map((k, i) => ({ label: k0.labels[i].replace(/^./, ch => ch.toUpperCase()), value: String(i) })).filter((o, i) => can0(k0.or[i]));
+      if (opts0.length > 1) {
+        const v = await ask({ title: `${extra.srcName}: additional cost`, message: `As an additional cost to cast it, ${escapeHtml(addl0.additionalCost)}.`, fields: [{ key: 'k', type: 'select', label: 'Pay', options: opts0, value: opts0[0].value }], ok: 'Choose' });
+        if (!v) return false;
+        extra._orPick = +v.k;
+      }
+    }
     // modes
     if (eff && eff.modal) {
       let md = eff.modal;
@@ -8090,7 +8102,9 @@ const Arena = (() => {
       extra.eff = { ops: [], targets: [], text: md.text };
       extra.targets = Object.values(extra.modeTargets).flat();
     } else if (eff) {
-      if (eff.x || (eff.targets || []).some(t => t.count === 'X') || /\bx\b/.test(eff.text || '')) {
+      // "where X is 2 plus the sacrificed creature's mana value" defines X, so there's nothing to choose unless the cost has {X}
+      const xDefined = /\bwhere x is\b|\bx is (?:the|equal to|its|that|your)\b/.test(eff.text || '') && !/\{X\}/i.test(String(faceOf(c).manaCost || c.manaCost || ''));
+      if (!xDefined && (eff.x || (eff.targets || []).some(t => t.count === 'X') || /\bx\b/.test(eff.text || ''))) {
         if (!fxHuman(seat)) extra.x = Math.max(0, P(seat).zones.battlefield.filter(l => typesOf(l).isLand && !l.tapped).length - Math.max(0, (c.cmc || 0)));
         else { const n = await askNumber(`${extra.srcName}: choose X`, 1, 'X', 0, 99); if (n === null) return false; extra.x = n; }
       }
@@ -8122,7 +8136,8 @@ const Arena = (() => {
         // one of two additional costs (CR 601.2b): the caster picks which to pay
         const can = (k) => k.life ? P(seat).life >= 1 : k.discard ? P(seat).zones.hand.filter(x => x.uid !== c.uid).length >= k.discard : k.sac ? P(seat).zones.battlefield.filter(x => x.uid !== c.uid && (k.sac.kind === 'permanent' || fxMatches(x, k.sac.kind))).length >= k.sac.n : true;
         let pick;
-        if (!fxHuman(seat)) pick = cost.or.findIndex(k => (k.life ? P(seat).life > k.life + 5 : true) && can(k) && !k.mana); else {
+        if (extra._orPick != null && can(cost.or[extra._orPick])) pick = extra._orPick;
+        else if (!fxHuman(seat)) pick = cost.or.findIndex(k => (k.life ? P(seat).life > k.life + 5 : true) && can(k) && !k.mana); else {
           const opts = cost.or.map((k, i) => ({ label: cost.labels[i].replace(/^./, ch => ch.toUpperCase()), value: String(i) })).filter((o, i) => can(cost.or[i]));
           if (!opts.length) { toast(`You can't pay the additional cost to cast ${escapeHtml(c.name)}.`, 'warn', '601.2h'); return false; }
           const v = await ask({ title: `${extra.srcName}: additional cost`, message: `As an additional cost to cast it, ${escapeHtml(addl.additionalCost)}.`, fields: [{ key: 'k', type: 'select', label: 'Pay', options: opts, value: opts[0].value }], ok: 'Pay' });
@@ -8763,7 +8778,7 @@ const Arena = (() => {
       log(`You paid ${escapeHtml(String(tm.param).toUpperCase())} and discarded ${nm(c)} to transmute it. Tap that much mana.`);
       moveCard(c.uid, loc.seat, 'graveyard', { silent: true });
       fxDiscarded(loc.seat, [c.uid]);
-      fxPushAbility(c, loc.seat, { text: `search your library for a card with mana value ${mv}, reveal it, put it into your hand, then shuffle`, ops: [{ op: 'search', amt: { n: 1 }, dest: 'hand', tapped: false, filter: 'card', mvMin: mv, mvMax: mv, optional: true }, { op: 'shuffle' }] });
+      fxPushAbility(c, loc.seat, { text: `search your library for a card with mana value ${mv}, reveal it, put it into your hand, then shuffle`, ops: [{ op: 'search', amt: { n: 1 }, dest: 'hand', tapped: false, filter: 'card', mvMin: mv, mvMax: mv }, { op: 'shuffle' }] });   // the search itself isn't optional (CR 702.53a)
       fxAfterStackChange();
     } });
     return items;
@@ -8896,7 +8911,8 @@ const Arena = (() => {
       if (!rulesGate(p.landsThisTurn < 1, "You've already played a land this turn.", '305.2')) return;
       checkpoint(`Play ${c.name}`); p.landsThisTurn++; moveCard(c.uid, 'me', 'battlefield');
     } }];
-    const fx = fxOn() ? fxOf(c) : null;
+    // a card with no rules text (a vanilla creature) can still be granted retrace by Six
+    const fx = fxOn() ? (fxOf(c) || { keywords: [], statics: [], activated: [], triggers: [] }) : null;
     if (!fx || seat !== 'me') return [];
     // flashback (CR 702.34) and harmonize (CR 702.180): cast it from your graveyard, then it's exiled
     const fb = fx.keywords.find(k => k.name === 'flashback' || k.name === 'harmonize');
@@ -10297,7 +10313,7 @@ const Arena = (() => {
     // multiplayer bridge
     _mpBegin, _mpGetSnapshot, _mpApplyRemote, _mpNotify, _mpOnAction, _mpSeatGone, _mpConcede, _mpExportLocal, _mpResume,
     // debug / tests
-    _state: () => state, _renders: () => renderCount, _granted: (u) => { const c = cardByUid(u); return c ? fxGrantedTrigs(c).map(t => t.text) : null; }, executeAITurn, _phase: (ph, seat) => fxOnPhase(ph, seat), _enter: (u, seat) => { const c = cardByUid(u); if (c) fxOnEnter(c, seat, 'hand'); }, _blocks: (atts, pairs) => fxOnBlocks(atts, new Map(pairs)), _attack: (uids, tgts, seat) => fxOnAttack(seat || 'me', uids, tgts || {}), _fxCastLock: (s, u) => fxCastLock(s, u ? cardByUid(u) : null), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
+    _state: () => state, _rules: (m) => { const was = settings.rulesMode; if (m) settings.rulesMode = m; return was; }, _renders: () => renderCount, _granted: (u) => { const c = cardByUid(u); return c ? fxGrantedTrigs(c).map(t => t.text) : null; }, executeAITurn, _phase: (ph, seat) => fxOnPhase(ph, seat), _enter: (u, seat) => { const c = cardByUid(u); if (c) fxOnEnter(c, seat, 'hand'); }, _blocks: (atts, pairs) => fxOnBlocks(atts, new Map(pairs)), _attack: (uids, tgts, seat) => fxOnAttack(seat || 'me', uids, tgts || {}), _fxCastLock: (s, u) => fxCastLock(s, u ? cardByUid(u) : null), _pt: (c) => effectivePT(c), _cands: (seat, srcUid) => fxCandidates({ kinds: ['creature', 'player'], ctrl: null, adj: [] }, seat, srcUid, 0).map(fxKey), _prot: (u) => { const c = cardByUid(u); return c ? (typesOf(c).prot || []) : []; }, _types: (u) => { const c = cardByUid(u); if (!c) return null; const t = typesOf(c), f = faceOf(c); return { flying: !!t.hasFlying, creature: !!t.isCreature, land: !!t.isLand, artifact: !!t.isArtifact, indestructible: !!t.hasIndestructible, typeLine: f.typeLine, colors: f.colors, name: f.name, pt: effectivePT(c) }; }, _debug: (u) => { const c = u ? cardByUid(u) : null; const t = c ? typesOf(c) : {}; return { flushing: fxFlushing, queue: fxQueue.length, sba: sbaQueued, combat: combatBusy, mode: state.mode2 ? state.mode2.kind : null, card: c ? { damage: c.damage, pt: effectivePT(c), indestructible: !!t.hasIndestructible, creature: !!t.isCreature, faceDown: !!c.faceDown } : null, bf: Object.fromEntries(Object.entries(state.players).map(([k, p]) => [k, p.zones.battlefield.map(x => x.name).slice(0, 20)])) }; },
   };
 })();
 
