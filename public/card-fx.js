@@ -208,6 +208,8 @@
     [/^ with flying/, (s) => { s.withKw = 'flying'; }],
     [/^ without flying/, (s) => { s.withoutKw = 'flying'; }],
     [/^ with defender/, (s) => { s.withKw = 'defender'; }],
+    // Bojuka Bog style hate: "up to two target cards from a single graveyard" (all from one graveyard)
+    [/^ from a single graveyard/, (s) => { s.zone = 'graveyard'; s.sameGy = true; }],
     [/^ (?:in|from) (?:a|your|an opponent's|target player's|their) graveyard/, (s, m) => { s.zone = 'graveyard'; if (/your/.test(m[0])) s.ctrl = 'you'; if (/opponent/.test(m[0])) s.ctrl = 'opp'; }],
     [/^ (?:that's|that is) attacking or blocking/, (s) => { s.combat = true; }],
     [/^ (?:that's|that is) attacking/, (s) => { s.attacking = true; }],
@@ -936,7 +938,7 @@
     // Takenuma, Satyr Wayfinder: "return a creature card from your graveyard to your hand" (no target)
     [/^return (?:a|an|up to one) (.+?) cards? from your graveyard to (?:your hand|the battlefield( tapped)?)$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; return [Object.assign({ op: 'graveToHand', dest: /battlefield/.test(m[0]) ? 'battlefield' : 'hand', tapped: !!m[2] }, f)]; }],
     // Command Beacon
-    [new RegExp(`^sacrifice (a|an|another|one|two|three|four|five|x|\\d+) (creatures?|artifacts?|lands?|permanents?|enchantments?|nonland permanents?)$`), (m, ctx) => [{ op: 'sacrifice', who: { you: true }, amt: amount(m[1] === 'another' || m[1] === 'an' ? 'a' : m[1], ctx), kind: m[2].replace(/s$/, ''), other: m[1] === 'another' }]],
+    [new RegExp(`^sacrifice (a|an|another|one|two|three|four|five|x|\\d+) (creatures?|artifacts?|lands?|permanents?|enchantments?|nonland permanents?|tokens?|foods?|clues?|treasures?|blood tokens?|maps?)$`), (m, ctx) => [{ op: 'sacrifice', who: { you: true }, amt: amount(m[1] === 'another' || m[1] === 'an' ? 'a' : m[1], ctx), kind: m[2].replace(/ tokens?$/, '').replace(/s$/, ''), other: m[1] === 'another' }]],
     [/^horn top$/, () => [{ op: 'topToHandIf', filter: 'creature', chosen: true, optional: true }]],
     // Selvala: the creature that entered must have the greatest power, then its controller may draw
     [/^selvala draw$/, () => [{ op: 'selvalaDraw' }]],
@@ -1275,6 +1277,8 @@
     for (let raw of sents) {
       let s = raw.trim().replace(/^until end of turn, you don't lose this mana as steps and phases end$/, 'keep mana this turn').replace(/^until end of turn, each noncreature artifact you control becomes an artifact creature with base power and toughness (\d+)\/(\d+)$/, 'each noncreature artifact you control becomes a $1/$2 artifact creature until end of turn').replace(/^until end of turn, creatures you control have base power and toughness (x|\d+)\/(x|\d+)(?: and gain all creature types)?$/, 'until end of turn, creatures you control have base pt $1/$2').replace(/\bchoose a new target for (the|that) copy\b/g, 'choose new targets for $1 copy').replace(/^change the target of (target (?:instant or sorcery )?spell(?: or ability)?) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
       if (!s) continue;
+      // "if this spell would be put into your graveyard, exile it instead" (CR 614.1a): it never reaches the graveyard from the stack
+      if (/^if ~ would be put into (?:your|a|its owner's) graveyard, exile it instead$/.test(s)) { eff.exileSelf = true; continue; }
       // the top card of a library: look at or reveal it, then put it somewhere, maybe only if it's a given kind (CR 401.5)
       {
         // Curse of Verbosity: the attacking opponent gets the same as the Curse's controller

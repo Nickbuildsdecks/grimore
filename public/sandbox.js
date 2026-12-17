@@ -811,6 +811,8 @@ const Arena = (() => {
     // Blightsteel Colossus: "shuffle it into its owner's library instead" (CR 614.1a)
     // Magma Spray, Anger of the Gods: "if that creature would die this turn, exile it instead" (CR 614.1a)
     if (fromZone === 'battlefield' && toZone === 'graveyard' && c.eotFlags && c.eotFlags.exileDies && typesOf(c).isCreature) { toZone = 'exile'; log(`${nm(c)} was exiled instead of dying.`); }
+    // "if this spell would be put into your graveyard, exile it instead": resolving or countered (CR 614.1a)
+    if (fromZone === 'stack' && toZone === 'graveyard' && !c.isToken && FX && fxOn() && !c.faceDown) { const fo = fxOf(c); if (fo && fo.spell && fo.spell.exileSelf) { toZone = 'exile'; log(`${nm(c)} was exiled instead of going to the graveyard.`); } }
     // "if ~ would be put into a graveyard from anywhere, exile it instead" (CR 614.1a)
     if (toZone === 'graveyard' && !c.isToken && FX && fxOn() && !c.faceDown) { const fo = fxOf(c); if (fo && fo.statics.some(st => st.selfExile && st.status === 'auto')) { toZone = 'exile'; log(`${nm(c)} was exiled instead of going to the graveyard.`); } }
     if (toZone === 'graveyard' && !c.isToken && FX && fxOn() && !c.faceDown) { const fo = fxOf(c); if (fo && fo.statics.some(st => st.selfShuffle && st.status === 'auto')) { toZone = 'library'; selfShuffle = true; log(`${nm(c)} was revealed and shuffled into its owner's library instead of going to the graveyard.`); } }
@@ -4942,7 +4944,8 @@ const Arena = (() => {
       if (div) need = Math.min(need, Math.max(1, divN));
       const list = [];
       for (let k = 0; k < need; k++) {
-        const cands = fxCandidates(spec, seat, src ? src.uid : null, x).filter(o => !list.some(l => fxKey(l) === fxKey(o)));
+        const gyOf = (o) => { const f = o.kind === 'card' && findCard(o.uid); return f ? f.seat : null; };
+        const cands = fxCandidates(spec, seat, src ? src.uid : null, x).filter(o => !list.some(l => fxKey(l) === fxKey(o)) && (!spec.sameGy || !list.length || gyOf(o) === gyOf(list[0])));
         if (!cands.length) {
           if (spec.upTo || k > 0) break;
           if (seat === 'me') toast(`There's nothing to choose for ${escapeHtml(FX.describeTarget(spec))}${src ? ` (${escapeHtml(src.name)})` : ''}.`, 'warn', '601.2c');
@@ -7328,7 +7331,11 @@ const Arena = (() => {
       if (k === 'nonland permanent') return !t.isLand;
       if (k === 'permanent') return true;
       if (k === 'nontoken creature') return t.isCreature && !c.isToken;
-      return t['is' + k[0].toUpperCase() + k.slice(1)];
+      if (k === 'token') return !!c.isToken;
+      const tk = t['is' + k[0].toUpperCase() + k.slice(1)];
+      if (tk !== undefined) return tk;
+      // Food, Clue, Treasure, Blood, Map: by subtype (CR 205.3g)
+      return new RegExp('\\b' + k + '\\b', 'i').test(fxTypeLine(c));
     });
     if (!pool.length) { log(`${pname(seat)} has no ${escapeHtml(k)} to sacrifice.`); if (orDiscard) await fxDiscardLocal(seat, 1, false); return 0; }
     const uids = await fxPlayerChooses(seat, pool, Math.min(n, pool.length), `Sacrifice ${n === 1 ? 'a' : n} ${k}${n === 1 ? '' : 's'}`, fxWorst);

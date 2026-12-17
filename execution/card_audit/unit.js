@@ -1083,5 +1083,10 @@ card('Fading Test', 'Creature \u2014 Beast', "Fading 3 (This creature enters wit
 card('Renown Test', 'Creature \u2014 Human Knight', "Renown 1 (When this creature deals combat damage to a player, if it isn't renowned, put a +1/+1 counter on it and it becomes renowned.)", a => { assert.equal(a.coverage, 'full'); const t = a.triggers[0]; assert.deepEqual(t.ifCond, { notRenowned: true }); assert.deepEqual(t.effect.ops.map(o => o.op), ['counters', 'renowned']); });
 // round 83: you control enchanted creature
 card('Control Magic', 'Enchantment \u2014 Aura', "Enchant creature\nYou control enchanted creature.", a => { assert.equal(a.coverage, 'full'); assert.ok(a.statics.some(s => s.controlAttached)); });
+// round 84: a spell that exiles itself, graveyard hate from a single graveyard, sacrificing a Food or Clue
+card('Self Exile Spell Test', 'Sorcery', "Draw two cards. If this spell would be put into your graveyard, exile it instead.", a => { assert.equal(a.coverage, 'full'); assert.ok(a.spell.exileSelf); });
+card('Single Graveyard Test', 'Instant', "Exile up to two target cards from a single graveyard. Draw a card.", a => { assert.equal(a.coverage, 'full'); const t = a.spell.targets[0]; assert.ok(t.sameGy && t.upTo && t.count === 2 && t.zone === 'graveyard'); });
+card('Food Draw Test', 'Creature \u2014 Human', "When this creature enters, you may sacrifice a Food. If you do, draw a card.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.triggers[0].effect.ops[0].ops[0].kind, 'food'); });
+card('Clue Pump Test', 'Creature \u2014 Human', "When this creature enters, you may sacrifice a Clue. If you do, put two +1/+1 counters on this creature.", a => { assert.equal(a.coverage, 'full'); assert.equal(a.triggers[0].effect.ops[0].ops[0].kind, 'clue'); });
 console.log(`card-fx unit: ${n - fail}/${n} cards parse as expected`);
 if (fail) process.exit(1);
