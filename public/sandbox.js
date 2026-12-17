@@ -5236,6 +5236,20 @@ const Arena = (() => {
         log(`${pname(seat)} returned ${back.length} ${op.kind} card${back.length === 1 ? '' : 's'} from the graveyard to the battlefield${op.tapped ? ' tapped' : ''}.`);
         return;
       }
+      case 'connive': {
+        // CR 701.50: draw a card, then discard a card; if a nonland card was discarded, put a +1/+1 counter on the conniving permanent
+        const who = fxCardsOf(fxRef(op.to, ctx))[0];
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        drawCard(seat, 1, { noCheckpoint: true });
+        const hand = P(seat).zones.hand.slice(); if (!hand.length) return;
+        const uids = await fxPlayerChooses(seat, hand, 1, `${ctx.srcName} connives: discard a card`, (a, b) => (typesOf(b).isLand ? 1 : 0) - (typesOf(a).isLand ? 1 : 0) || (a.cmc || 0) - (b.cmc || 0));
+        const u = uids && uids[0]; const dc = u ? cardByUid(u) : null; if (!dc) return;
+        const nonland = !typesOf(dc).isLand;
+        moveCard(u, seat, 'graveyard', { silent: true }); fxDiscarded(seat, [u]); pulsePile(seat, 'graveyard');
+        log(`${escapeHtml(ctx.srcName)} connived: ${pname(seat)} drew and discarded ${nm(dc)}.`);
+        if (nonland && who) { const f = findCard(who.uid); if (f && f.zone === 'battlefield' && isLocalSeat(f.seat)) fxCountersLocal(f.card, '+1/+1', 1); }
+        return;
+      }
       case 'rummage': {
         // "discard up to two cards, then draw that many" (Fable of the Mirror-Breaker)
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;

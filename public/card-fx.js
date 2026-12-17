@@ -797,6 +797,8 @@
     [/^you and (@t\d+) each draw a card$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'draw', who: { you: true }, amt: { n: 1 } }, { op: 'draw', who: r, amt: { n: 1 } }] : null; }],
     [/^you gain 1 life for each spell you've cast before it this turn$/, () => [{ op: 'gainLife', who: { you: true }, amt: { spellsBefore: true } }]],
     [/^each creature deals 1 damage to its controller$/, () => [{ op: 'selfPing', n: 1 }]],
+    // connive (CR 701.50): draw, then discard; a nonland discard puts a +1/+1 counter on it
+    [/^(~|it|target creature you control) connives?$/, (m, ctx) => { const r = m[1] === '~' || m[1] === 'it' ? { self: true } : readRef(m[1], ctx); return r ? [{ op: 'connive', to: r }] : null; }],
     [/^permanents your opponents control lose hexproof and indestructible until end of turn$/, () => [{ op: 'shadowspear' }]],
     [/^creatures your opponents control attack this turn if able$/, () => [{ op: 'mustAttackOpps' }]],
     [/^chaos warp (@t\d+)$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'chaos', to: r }] : null; }],
@@ -1257,6 +1259,12 @@
     [/^an opponent casts a noncreature spell$/, () => ({ event: ['oppCast'], filter: { not: 'creature' } })],
     [/^a player casts a spell with mana value (\d+) or less$/, (m) => ({ event: ['cast', 'oppCast'], filter: { mvMax: +m[1] } })],
     [/^a player casts a spell$/, () => ({ event: ['cast', 'oppCast'], filter: {} })],
+    // Niv-Mizzet, Parun and friends: "whenever a player casts an instant or sorcery spell" (CR 603.2)
+    [/^(you cast|an opponent casts|a player casts) an? (non)?(instant|sorcery|creature|artifact|enchantment|planeswalker)(?: or (instant|sorcery|creature|artifact|enchantment|planeswalker))? spell$/, (m) => {
+      const event = m[1] === 'you cast' ? ['cast'] : m[1] === 'a player casts' ? ['cast', 'oppCast'] : ['oppCast'];
+      if (m[2]) return m[4] ? null : { event, filter: { not: m[3] } };
+      return { event, filter: { is: [m[3]].concat(m[4] ? [m[4]] : []) } };
+    }],
     [/^(another )?(nontoken )?creature you control enters(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you' } })],
     [/^(another )?creature enters(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', other: !!m[1], ctrl: /your control/.test(m[0]) ? 'you' : null } })],
     [/^a land you control enters$|^a land enters(?: the battlefield)? under your control$/, () => ({ event: ['etbOther'], filter: { kind: 'land', ctrl: 'you' } })],

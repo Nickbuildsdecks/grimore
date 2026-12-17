@@ -1313,6 +1313,24 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 38: a creature that connives draws, discards, and grows when the discard is not a land', async () => {
+    await toMain();
+    const cv = await inject('Test Conniver', 'Creature — Rogue', 'When Test Conniver enters, it connives.');
+    await page.evaluate(u => { const c = Arena._state().players.me.zones.hand.find(x => x.uid === u); c.power = '1'; c.toughness = '1'; }, cv);
+    const keep = await inject('Test Spell To Pitch', 'Sorcery', 'Draw a card.'); await wait(page, 300);
+    const gy0 = await page.evaluate(() => Arena._state().players.me.zones.graveyard.length);
+    await handCard(cv).click(); await wait(page, 500);
+    for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) { await settle(); await wait(page, 200); }
+    assert(await page.locator('#fx-picker.open').count(), 'conniving should ask which card to discard');
+    await page.locator(`#fx-picker.open .fx-pick[data-uid="${keep}"]`).click(); await wait(page, 150);
+    await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 500);
+    await settle(); await wait(page, 500);
+    assert((await where(keep)) === 'me:graveyard', `the discarded card is in ${await where(keep)}`);
+    const n = await page.evaluate(u => (Arena._state().players.me.zones.battlefield.find(x => x.uid === u) || { counters: {} }).counters['+1/+1'] || 0, cv);
+    assert(n === 1, `discarding a nonland card should give a +1/+1 counter, got ${n}`);
+    assert((await page.evaluate(() => Arena._state().players.me.zones.graveyard.length)) === gy0 + 1, 'exactly one card should be discarded');
+    await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Conniver') bf.splice(i, 1); });
+  });
   await r.step(page, 'Round 37: Roaming Throne makes an Elf\'s enter trigger happen twice', async () => {
     await toMain();
     const rt = await myCreature('Roaming Throne', 'Artifact Creature — Golem', 'As Roaming Throne enters, choose a creature type.\nRoaming Throne is the chosen type in addition to its other types.\nIf a triggered ability of a creature you control of the chosen type triggers, it triggers an additional time.', '4', '4'); await wait(page, 200);
