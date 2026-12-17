@@ -5684,8 +5684,10 @@ const Arena = (() => {
       case 'discard':
         for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
           const n = fxAmount(op.amt, ctx);
-          if (!isLocalSeat(o.seat)) { fxRemote(o, 'discard', { n, random: op.random ? 1 : 0 }); continue; }
-          await fxDiscardLocal(o.seat, n, !!op.random);
+          if (!isLocalSeat(o.seat)) { fxRemote(o, 'discard', { n, random: op.random ? 1 : 0, kind: op.kind || '' }); continue; }
+          const gotD = await fxDiscardLocal(o.seat, n, !!op.random, op.kind || null);
+          // "you may discard a card. if you do, ...": nothing discarded means it didn't happen (CR 608.2c)
+          if (op.who && op.who.you && !gotD && n > 0) return false;
         }
         return;
       case 'gyAllToBf': {
@@ -6422,6 +6424,27 @@ const Arena = (() => {
         log(`${pname(seat)} didn't pay ${op.mana} for ${escapeHtml(ctx.srcName)}.`);
         eliminate(seat, `you didn't pay for ${ctx.srcName}`, '104.3');
         return;
+      }
+      case 'tapOwn': {
+        // "tap an untapped creature you control" as a cost inside an effect: nothing to tap means it didn't happen
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const n = op.n || 1;
+        const pool = P(seat).zones.battlefield.filter(c => !c.isAbility && !c.tapped && fxMatches(c, String(op.kind || 'creature')) && (!op.other || c.uid !== ctx.srcUid));
+        if (pool.length < n) { log(`${pname(seat)} has no untapped ${escapeHtml(op.kind || 'creature')} to tap.`); return false; }
+        const uids = await fxPlayerChooses(seat, pool, n, `${ctx.srcName}: tap ${n === 1 ? 'an untapped ' + (op.kind || 'creature') : n + ' untapped ' + (op.kind || 'creature') + 's'} you control`, fxWorst);
+        uids.forEach(u => { const c = cardByUid(u); if (c) { setTapped(c, true, true); log(`${pname(seat)} tapped ${nm(c)}.`); } });
+        return uids.length >= n ? undefined : false;
+      }
+      case 'exileGyCard': {
+        // "exile a card from your graveyard" as a cost inside an effect
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const n = op.n || 1;
+        const pool = P(seat).zones.graveyard.filter(c => !op.kind || fxMatches(c, op.kind));
+        if (pool.length < n) { log(`${pname(seat)} has too few ${op.kind ? escapeHtml(op.kind) + ' ' : ''}cards in their graveyard to exile.`); return false; }
+        const uids = await fxPlayerChooses(seat, pool, n, `${ctx.srcName}: exile ${n === 1 ? 'a' : n} ${op.kind ? op.kind + ' ' : ''}card${n === 1 ? '' : 's'} from your graveyard`, (a, b) => (a.cmc || 0) - (b.cmc || 0));
+        uids.forEach(u => { const c = cardByUid(u); moveCard(u, (c && c.owner) || seat, 'exile', { silent: true }); if (c) log(`${pname(seat)} exiled ${nm(c)} from their graveyard.`); });
+        pulsePile(seat, 'exile');
+        return uids.length >= n ? undefined : false;
       }
       case 'returnOwn': {
         // bounce lands: "return a land you control to its owner's hand" (not targeted)
@@ -7323,15 +7346,19 @@ const Arena = (() => {
     else { setTapped(c, true); if (how === 'freeze') c._skipUntap = true; }
     log(`${nm(c)} ${how === 'untap' ? 'untapped' : how === 'freeze' ? "was tapped and won't untap next untap step" : 'was tapped'}.`);
   }
-  async function fxDiscardLocal(seat, n, random) {
+  // kind: "discard a land card", "discard a creature card": only cards of that type can be chosen
+  async function fxDiscardLocal(seat, n, random, kind) {
     const hand = P(seat).zones.hand;
-    if (!hand.length || n <= 0) return;
+    const typeOk = (c) => { if (!kind) return true; const t = typesOf(c); return kind.split(' or ').some(k => { k = k.trim(); if (k === 'nonland') return !t.isLand; const v = t['is' + k[0].toUpperCase() + k.slice(1)]; return v !== undefined ? !!v : new RegExp('\\b' + k + '\\b', 'i').test(fxTypeLine(c)); }); };
+    const pool = hand.filter(typeOk);
+    if (!pool.length || n <= 0) { if (kind && hand.length && n > 0) log(`${pname(seat)} has no ${escapeHtml(kind)} card to discard.`); return 0; }
     let uids;
-    if (random) uids = hand.slice().sort(() => Math.random() - 0.5).slice(0, n).map(c => c.uid);
-    else uids = await fxPlayerChooses(seat, hand.slice(), Math.min(n, hand.length), `Discard ${n === 1 ? 'a card' : n + ' cards'}`, (a, b) => (typesOf(b).isLand ? 1 : 0) - (typesOf(a).isLand ? 1 : 0) || (a.cmc || 0) - (b.cmc || 0));
+    if (random) uids = pool.slice().sort(() => Math.random() - 0.5).slice(0, n).map(c => c.uid);
+    else uids = await fxPlayerChooses(seat, pool.slice(), Math.min(n, pool.length), `Discard ${n === 1 ? (kind ? 'a ' + kind + ' card' : 'a card') : n + (kind ? ' ' + kind : '') + ' cards'}`, (a, b) => (typesOf(b).isLand ? 1 : 0) - (typesOf(a).isLand ? 1 : 0) || (a.cmc || 0) - (b.cmc || 0));
     uids.forEach(u => { const c = cardByUid(u); moveCard(u, seat, 'graveyard', { silent: true }); if (c) log(`${pname(seat)} discarded ${nm(c)}.`); });
     fxDiscarded(seat, uids);
     pulsePile(seat, 'graveyard');
+    return uids.length;
   }
   function fxDiscardHandLocal(seat) {
     const hand = P(seat).zones.hand.slice();
@@ -7437,8 +7464,13 @@ const Arena = (() => {
   }
   async function fxSacrificeLocal(seat, n, kind, orDiscard, opts = {}) {
     const k = String(kind || 'permanent').replace(/s$/, '');
-    const pool = P(seat).zones.battlefield.filter(c => {
-      if (opts.exclude && c.uid === opts.exclude) return false;
+    // "sacrifice an artifact or creature": either kind will do
+    const kOk = (c, kk) => {
+      if (/ or /.test(kk) && !/^creature or planeswalker$/.test(kk)) return kk.split(' or ').some(x => kOk(c, x.trim().replace(/s$/, '')));
+      return kOne(c, kk);
+    };
+    const pool = P(seat).zones.battlefield.filter(c => (!opts.exclude || c.uid !== opts.exclude) && kOk(c, k));
+    function kOne(c, k) {
       const t = typesOf(c);
       if (/creature or planeswalker/.test(k)) return t.isCreature || t.isPlaneswalker;
       if (k === 'attacking creature') return t.isCreature && state.attackers.has(c.uid);
@@ -7450,7 +7482,7 @@ const Arena = (() => {
       if (tk !== undefined) return tk;
       // Food, Clue, Treasure, Blood, Map: by subtype (CR 205.3g)
       return new RegExp('\\b' + k + '\\b', 'i').test(fxTypeLine(c));
-    });
+    }
     if (!pool.length) { log(`${pname(seat)} has no ${escapeHtml(k)} to sacrifice.`); if (orDiscard) await fxDiscardLocal(seat, 1, false); return 0; }
     const uids = await fxPlayerChooses(seat, pool, Math.min(n, pool.length), `Sacrifice ${n === 1 ? 'a' : n} ${k}${n === 1 ? '' : 's'}`, fxWorst);
     uids.forEach(u => { const c = cardByUid(u); if (opts.out && c) { const pt = effectivePT(c); opts.out.power += pt ? Math.max(0, pt.power || 0) : 0; } moveCard(u, (c && c.owner) || seat, 'graveyard', { silent: true }); if (c) log(`${pname(seat)} sacrificed ${nm(c)}.`); fxSacrificed(seat, c); });
@@ -9491,7 +9523,7 @@ const Arena = (() => {
       case 'poison': { const n = int(d.n, 0, 99); me().counters.poison = (me().counters.poison || 0) + n; runSBA(); done(`${n} poison counter${n === 1 ? '' : 's'} on you.`); return; }
       case 'draw': drawCard('me', int(d.n, 0, 20), { noCheckpoint: true }); done(`you drew ${int(d.n, 0, 20)}.`); return;
       case 'drawMay': { const n = int(d.n, 0, 20); ask({ title: `${who}'s ${escapeHtml(str(d.by, 60))}: draw ${n === 1 ? 'a card' : n + ' cards'}?`, ok: 'Continue', fields: [{ key: 'v', type: 'select', label: 'Choice', value: 'y', options: [{ label: 'Draw', value: 'y' }, { label: "Don't draw", value: 'n' }] }] }).then(r => { if (r && r.v === 'y') { drawCard('me', n, { noCheckpoint: true }); done(`you drew ${n}.`); } else done('you chose not to draw.'); }); return; }
-      case 'discard': fxDiscardLocal('me', int(d.n, 0, 20), !!d.random).then(() => done(`you discarded ${int(d.n, 0, 20)}.`)); return;
+      case 'discard': fxDiscardLocal('me', int(d.n, 0, 20), !!d.random, /^[a-z ]{0,40}$/.test(d.kind || '') && d.kind ? d.kind : null).then(() => done(`you discarded ${int(d.n, 0, 20)}.`)); return;
       case 'discardHand': { const n = fxDiscardHandLocal('me'); done(`you discarded your hand (${n}).`); return; }
       case 'discardOrLose': fxDiscardOrLoseLocal('me', int(d.life, 0, 99), who).then(() => done('you discarded a card.')); return;
       case 'punish': fxPunishLocal('me', int(d.life, 0, 99), who).then(() => done('you chose how to answer it.')); return;

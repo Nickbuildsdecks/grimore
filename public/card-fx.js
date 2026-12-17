@@ -717,6 +717,8 @@
     [/^(it|that creature|@t\d+)(?:'s| is) an? ([a-z]+) in addition to its other types$/, (m, ctx) => { const to = readRef(m[1], ctx); return to && !/^(?:artifact|creature|enchantment|land|planeswalker)$/.test(m[2]) ? [{ op: 'addSubtype', to, sub: m[2][0].toUpperCase() + m[2].slice(1) }] : null; }],
     // Tataru Taru: you draw, then the targeted opponent chooses whether to draw
     [/^you draw a card and (@t\d+) may draw a card$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: { you: true }, amt: 1 }, { op: 'draw', who: w, amt: 1, may: true }] : null; }],
+    // "discard a land card", "discard an artifact or creature card": a card of that type
+    [/^(?:you )?discards? (a|an|one) (land|creature|artifact|enchantment|instant|sorcery|nonland|legendary|instant or sorcery|artifact or creature|creature or land) card$/, (m) => [{ op: 'discard', who: { you: true }, amt: { n: 1 }, random: false, kind: m[2] }]],
     [new RegExp(`^discards? ${NUM} cards?( at random)?$`), (m, ctx) => [{ op: 'discard', who: { you: true }, amt: amount(m[1], ctx), random: !!m[2] }]],
     [new RegExp(`^(?:you )?put ${NUM} cards? from your hand on top of your library(?: in any order)?$`), (m, ctx) => [{ op: 'putBack', amt: amount(m[1], ctx) }]],
     [/^regenerate (~|@t\d+|it|enchanted creature|equipped creature)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'regen', to }] : null; }],
@@ -938,6 +940,11 @@
     // Takenuma, Satyr Wayfinder: "return a creature card from your graveyard to your hand" (no target)
     [/^return (?:a|an|up to one) (.+?) cards? from your graveyard to (?:your hand|the battlefield( tapped)?)$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; return [Object.assign({ op: 'graveToHand', dest: /battlefield/.test(m[0]) ? 'battlefield' : 'hand', tapped: !!m[2] }, f)]; }],
     // Command Beacon
+    // costs paid inside an effect ("you may tap an untapped creature you control. if you do, ...")
+    [/^tap (an|one|two|three|another) untapped (creature|artifact|land|permanent|artifact or creature)s? you control$/, (m) => [{ op: 'tapOwn', n: ({ an: 1, one: 1, another: 1, two: 2, three: 3 })[m[1]], kind: m[2], other: m[1] === 'another' }]],
+    [/^exile (a|one|two|three) (?:(creature|land|artifact|instant or sorcery|nonland|permanent) )?cards? from your graveyard$/, (m) => [{ op: 'exileGyCard', n: ({ a: 1, one: 1, two: 2, three: 3 })[m[1]], kind: m[2] || null }]],
+    // "sacrifice an artifact or creature", "sacrifice another creature or artifact": either kind will do
+    [/^sacrifice (a|an|another) (artifact|creature|enchantment|land|planeswalker) or (artifact|creature|enchantment|land|planeswalker)$/, (m) => [{ op: 'sacrifice', who: { you: true }, amt: { n: 1 }, kind: m[2] + ' or ' + m[3], other: m[1] === 'another' }]],
     [new RegExp(`^sacrifice (a|an|another|one|two|three|four|five|x|\\d+) (creatures?|artifacts?|lands?|permanents?|enchantments?|nonland permanents?|tokens?|foods?|clues?|treasures?|blood tokens?|maps?)$`), (m, ctx) => [{ op: 'sacrifice', who: { you: true }, amt: amount(m[1] === 'another' || m[1] === 'an' ? 'a' : m[1], ctx), kind: m[2].replace(/ tokens?$/, '').replace(/s$/, ''), other: m[1] === 'another' }]],
     [/^horn top$/, () => [{ op: 'topToHandIf', filter: 'creature', chosen: true, optional: true }]],
     // Selvala: the creature that entered must have the greatest power, then its controller may draw
