@@ -3095,6 +3095,9 @@ const Arena = (() => {
   }
   // CR 701.15b: a regeneration shield replaces one destruction (not toughness 0 or sacrifice).
   function fxTryRegen(c) {
+    // umbra armor (CR 702.89): the Aura is destroyed instead, and the creature's damage is removed
+    if (c) { const f = findCard(c.uid); const aura = f && P(f.seat) ? Object.entries(state.players).filter(([st]) => isLocalSeat(st)).flatMap(([, p]) => p.zones.battlefield).find(a => a.attachedTo === c.uid && /\b(?:umbra|totem) armor\b/i.test(String(faceOf(a).oracle || a.oracle || ''))) : null;
+      if (aura) { const af = findCard(aura.uid); c.damage = 0; c._deathtouched = false; if (af) moveCard(aura.uid, af.seat, 'graveyard', { silent: true }); log(`${nm(aura)} was destroyed instead of ${nm(c)} (umbra armor).`); toast(`${escapeHtml(aura.name)} saved ${escapeHtml(c.name)}.`, 'info', '702.89'); return true; } }
     if (!c || !(c.regen > 0)) return false;
     c.regen--; c.tapped = true; c.damage = 0; c._deathtouched = false;
     state.attackers && state.attackers.delete && state.attackers.delete(c.uid);
@@ -5268,6 +5271,18 @@ const Arena = (() => {
           else drawCard(o.seat, n, { noCheckpoint: true });
         }
         return;
+      case 'echoDone': { const f = findCard(ctx.srcUid); if (f && f.zone === 'battlefield') f.card.echoDone = true; return; }
+      case 'addSubtype': {
+        // Portal to Phyrexia: "it's a Phyrexian in addition to its other types" lasts until it leaves the battlefield
+        const sub = String(op.sub || '').replace(/[^A-Za-z' -]/g, '').slice(0, 30); if (!sub) return;
+        for (const o of fxCardsOf(fxRef(op.to, ctx))) {
+          const f = findCard(o.uid); if (!f || f.zone !== 'battlefield') continue; const c = f.card;
+          const tl = String(c.typeLine || ''); if (new RegExp(`\\b${sub}\\b`, 'i').test(tl)) continue;
+          if (!c._preSubTl) c._preSubTl = tl;
+          c.typeLine = /[—-]/.test(tl) ? `${tl} ${sub}` : `${tl} — ${sub}`;
+        }
+        fxDirty(); requestRender(); return;
+      }
       case 'syphon': {
         // Syphon Mind: each other player with a card discards one, and you draw that many (CR 608.2c)
         let n = 0;
@@ -7188,6 +7203,7 @@ const Arena = (() => {
     if (cond.castFrom && ctx.fromZone !== cond.castFrom) return false;
     if (cond.notPutByThis) { const c = cardByUid(ctx.evUid); if (c && c._putBy === ctx.srcUid) return false; }
     if (cond.evHadCounters && !(ctx.evCounters && Object.values(ctx.evCounters).some(v => v > 0))) return false;
+    if (cond.echoDue) { const c = cardByUid(ctx.srcUid); if (!c || c.echoDone) return false; }
     if (cond.selfHasCounters) { const c = cardByUid(ctx.srcUid); if (!c || !Object.values(c.counters || {}).some(v => v > 0)) return false; }
     if (cond.selfAttacked) { const c = cardByUid(ctx.srcUid); if (!c || c._attackedTurn !== state.turn) return false; }
     // Approach of the Second Sun: another spell with this name was cast earlier this game by this player (CR 201.2)
@@ -8689,7 +8705,7 @@ const Arena = (() => {
         delete state.fxLent[id];
         const c = w.card;
         const dest = ['battlefield', 'graveyard', 'exile', 'hand', 'library'].includes(d.dest) ? d.dest : 'graveyard';
-        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null; c.goaded = null;
+        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null; c.goaded = null; c.echoDone = false; if (c._preSubTl) { c.typeLine = c._preSubTl; c._preSubTl = null; }
         if (dest === 'battlefield') { c.tapped = !!d.tp; c.counters = readCounters(d.c); me().zones.battlefield.push(c); }
         else if (!c.isToken) { c.tapped = false; c.counters = {}; if (dest === 'library') me().zones.library.unshift(c); else me().zones[dest].push(c); }
         done(`${dest === 'battlefield' ? 'gave back' : 'sent'} ${nm(c)}${dest === 'battlefield' ? '' : ' to your ' + dest}.`);

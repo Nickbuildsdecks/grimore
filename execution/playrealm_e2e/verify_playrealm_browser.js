@@ -1330,6 +1330,55 @@ async function suiteRules(browser, base, r) {
     assert(g.pt && g.pt.power === 4 && g.pt.toughness === 4, 'the equipped Germ should be 4/4: ' + JSON.stringify(g.pt));
     await page.evaluate(() => { const bf = Arena._state().players.me.zones.battlefield; for (let i = bf.length - 1; i >= 0; i--) if (bf[i].name === 'Test Batterskull' || (bf[i].isToken && /Germ/.test(bf[i].name || ''))) bf.splice(i, 1); });
   });
+  await r.step(page, 'Round 60: umbra armor saves the creature, echo is paid or the creature is sacrificed, Portal to Phyrexia makes a Phyrexian', async () => {
+    await toMain();
+    const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const pickMany = async (uids) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; for (const u of uids) { await page.locator(`#fx-picker.open .fx-pick[data-uid="${u}"]`).click(); await wait(page, 120); } await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };
+    const drain = async () => { for (let i = 0; i < 12; i++) { const dlg = page.locator('#dialog-modal.open #dialog-foot .arena-btn-primary'); if (await dlg.count()) { await dlg.click(); await wait(page, 300); continue; } if (!(await page.evaluate(() => Arena._state().stack.length))) break; await wait(page, 400); } await settle(); await wait(page, 400); };
+    const mk = (zone, seat, name, tl, oracle, extra) => page.evaluate(([z, st, n, t, o, x]) => { const s = Arena._state(); const src = s.players.me.zones.library[0]; const c = JSON.parse(JSON.stringify(src)); c.uid = 'r60' + Math.floor(Math.random() * 1e7); c.name = n; c.typeLine = t; c.oracle = o; c.oracleText = o; c.oracle_text = o; c.faces = null; c.power = null; c.toughness = null; c.counters = {}; c.ptMod = {}; c.damage = 0; c.tapped = false; c.sick = false; c.owner = st; c.colors = ''; c.cmc = 0; c.manaCost = ''; c.row = /Creature/.test(t) ? 'front' : 'back'; for (const k of ['eotKws','eotFlags','eotTrigs','kwWire','protChosen','attachedTo','faceDown','isToken','_sb','keywords','chosen','_orig','_putBy','playUntil']) delete c[k]; Object.assign(c, x || {}); if (z === 'libtop') s.players[st].zones.library.unshift(c); else s.players[st].zones[z].push(c); Arena.openTool('dice'); Arena.closeTool(); return c.uid; }, [zone, seat, name, tl, oracle, extra]);
+    const perm = (seat, name, tl, oracle, extra) => mk('battlefield', seat, name, tl, oracle, extra);
+    const tidy = (uids) => page.evaluate(us => { const s = Arena._state(); Object.values(s.players).forEach(p => Object.values(p.zones).forEach(z => { for (let i = z.length - 1; i >= 0; i--) if (us.includes(z[i].uid)) z.splice(i, 1); })); Arena.openTool('dice'); Arena.closeTool(); }, uids);
+    const cast = async (name, tl, oracle) => { const u = await inject(name, tl, oracle); await wait(page, 300); await handCard(u).click(); await wait(page, 500); return u; };
+    const zoneOf = (u) => page.evaluate(x => { for (const [st, p] of Object.entries(Arena._state().players)) for (const [z, cs] of Object.entries(p.zones)) if (cs.some(c => c.uid === x)) return st + ':' + z; return null; }, u);
+    const answer = async (yes) => { for (let i = 0; i < 20; i++) { const d = page.locator('#dialog-modal.open'); if (await d.count()) { await page.locator(`#dialog-modal.open #dialog-foot ${yes ? '.arena-btn-primary' : '.arena-btn-ghost'}`).click(); await wait(page, 300); return true; } if (!(await page.evaluate(() => Arena._state().stack.length))) return false; await wait(page, 300); } return false; };
+    // Bear Umbra: destroying the creature destroys the Aura instead
+    const ub = await perm('me', 'Test Umbra Bear', 'Creature — Bear', '', { power: '2', toughness: '2' });
+    const um = await perm('me', 'Bear Umbra', 'Enchantment — Aura', 'Enchant creature\nEnchanted creature gets +2/+2 and has "Whenever this creature attacks, untap all lands you control."\nUmbra armor', { attachedTo: ub });
+    await cast('Test Murder', 'Instant', 'Destroy target creature.');
+    assert(await choosing(), 'the destroy spell should ask for a target');
+    await page.locator(`.seat-me .card[data-uid="${ub}"]`).click(); await wait(page, 400); await drain();
+    assert((await zoneOf(ub)) === 'me:battlefield', `umbra armor should save the Bear, it is in ${await zoneOf(ub)}`);
+    assert((await zoneOf(um)) === 'me:graveyard', `Bear Umbra should be destroyed instead, it is in ${await zoneOf(um)}`);
+    await tidy([ub, um]);
+    // Karmic Guide: echo at your upkeep, paid once keeps it; declined sacrifices it
+    const ORA = "Flying, protection from black\nEcho {3}{W}{W}\nWhen Karmic Guide enters, return target creature card from your graveyard to the battlefield.";
+    const kg = await perm('me', 'Karmic Guide', 'Creature — Angel Spirit', ORA, { power: '2', toughness: '2' });
+    await page.evaluate(() => Arena._phase('upkeep', 'me')); await wait(page, 500);
+    assert(await answer(true), 'echo should ask whether to pay at your upkeep');
+    await drain();
+    const kgDone = await page.evaluate(u => { const c = Arena._state().players.me.zones.battlefield.find(x => x.uid === u); return c ? !!c.echoDone : null; }, kg);
+    assert(kgDone === true, `paying echo should keep Karmic Guide and mark it paid (${kgDone})`);
+    await page.evaluate(() => Arena._phase('upkeep', 'me')); await wait(page, 500);
+    assert(!(await page.evaluate(() => Arena._state().stack.some(x => /Karmic Guide/.test(x.card.name)))), 'echo should not ask again after it was paid');
+    await tidy([kg]);
+    const kg2 = await perm('me', 'Karmic Guide', 'Creature — Angel Spirit', ORA, { power: '2', toughness: '2' });
+    await page.evaluate(() => Arena._phase('upkeep', 'me')); await wait(page, 500);
+    assert(await answer(false), 'echo should ask again for a new Karmic Guide');
+    await drain();
+    assert((await zoneOf(kg2)) === 'me:graveyard', `declining echo should sacrifice Karmic Guide, it is in ${await zoneOf(kg2)}`);
+    await tidy([kg2]);
+    // Portal to Phyrexia's upkeep return: the creature comes back as a Phyrexian too
+    const dead = await mk('graveyard', 'p2', 'Test Portal Wolf', 'Creature — Wolf', '', { power: '3', toughness: '3' });
+    const portal = await perm('me', 'Portal to Phyrexia', 'Artifact', "When Portal to Phyrexia enters, each opponent sacrifices three creatures of their choice.\nAt the beginning of your upkeep, put target creature card from a graveyard onto the battlefield under your control. It's a Phyrexian in addition to its other types.");
+    await page.evaluate(() => Arena._phase('upkeep', 'me')); await wait(page, 500);
+    for (let k = 0; k < 10 && !(await page.locator('#fx-picker.open').count()) && !(await choosing()); k++) await wait(page, 300);
+    if (await page.locator('#fx-picker.open').count()) await pickOne(dead); else if (await choosing()) { await page.locator(`.card[data-uid="${dead}"]`).first().click(); await wait(page, 300); }
+    await drain();
+    const back = await page.evaluate(() => Arena._state().players.me.zones.battlefield.find(c => c.name === 'Test Portal Wolf'));
+    assert(back && /Phyrexian/.test(back.typeLine) && /Wolf/.test(back.typeLine), 'the Wolf should return under your control as a Phyrexian Wolf: ' + JSON.stringify(back && back.typeLine));
+    await tidy([portal, dead, back && back.uid].filter(Boolean));
+    await toMain();
+  });
   await r.step(page, 'Round 59: Syphon Mind, Tataru Taru, Door of Destinies, Exemplar of Light and Slip Out the Back', async () => {
     await toMain();
     const pickOne = async (uid) => { for (let i = 0; i < 20 && !(await page.locator('#fx-picker.open').count()); i++) await wait(page, 200); if (!(await page.locator('#fx-picker.open').count())) return false; await page.locator(`#fx-picker.open .fx-pick[data-uid="${uid}"]`).click(); await wait(page, 150); await page.locator('#fx-picker.open .fx-picker-foot .arena-btn-primary').click(); await wait(page, 400); return true; };

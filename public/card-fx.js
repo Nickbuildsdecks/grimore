@@ -40,7 +40,7 @@
     mentor: 'manual', riot: 'auto', evolve: 'auto', exploit: 'manual', fabricate: 'manual',
     afterlife: 'auto', training: 'assist', decayed: 'assist', backup: 'manual', bargain: 'manual',
     craft: 'manual', offspring: 'manual', saddle: 'manual', partner: 'none', companion: 'none',
-    'umbra armor': 'assist', 'totem armor': 'assist', overload: 'manual', buyback: 'manual', retrace: 'auto',
+    'umbra armor': 'auto', 'totem armor': 'auto', overload: 'manual', buyback: 'manual', retrace: 'auto',
     jumpstart: 'manual', aftermath: 'manual', entwine: 'manual', replicate: 'manual', splice: 'manual',
     spectacle: 'none', surge: 'none', prowl: 'none', emerge: 'assist', foretell: 'manual',
     plot: 'manual', disturb: 'manual', blitz: 'manual', casualty: 'manual', squad: 'manual', encore: 'manual',
@@ -668,6 +668,7 @@
     [new RegExp(`^(?:you )?discards? ${NUM} cards?, then draws? ${NUM} cards?$`), (m, ctx) => [{ op: 'discard', who: { you: true }, amt: amount(m[1], ctx) }, { op: 'draw', who: { you: true }, amt: amount(m[2], ctx) }]],
     // Syphon Mind: the others each discard one, you draw one for each card that was discarded
     [/^syphon mind$/, () => [{ op: 'syphon' }]],
+    [/^(it|that creature|@t\d+)(?:'s| is) an? ([a-z]+) in addition to its other types$/, (m, ctx) => { const to = readRef(m[1], ctx); return to && !/^(?:artifact|creature|enchantment|land|planeswalker)$/.test(m[2]) ? [{ op: 'addSubtype', to, sub: m[2][0].toUpperCase() + m[2].slice(1) }] : null; }],
     // Tataru Taru: you draw, then the targeted opponent chooses whether to draw
     [/^you draw a card and (@t\d+) may draw a card$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: { you: true }, amt: 1 }, { op: 'draw', who: w, amt: 1, may: true }] : null; }],
     [new RegExp(`^discards? ${NUM} cards?( at random)?$`), (m, ctx) => [{ op: 'discard', who: { you: true }, amt: amount(m[1], ctx), random: !!m[2] }]],
@@ -2081,6 +2082,13 @@
           if (k.name === 'offspring' && /^(\{[^}]+\})+$/.test(k.param || '')) {
             k.status = 'auto'; out.kicker = k.param; out.offspring = true;
             out.triggers.push({ kind: 'trigger', text: 'offspring', cond: '~ enters', event: ['etb'], ifCond: { kicked: true }, effect: { targets: [], ops: [{ op: 'copyToken', to: { self: true }, amt: { n: 1 }, setPT: { p: 1, t: 1 } }], unparsed: [], status: 'auto', text: 'create a 1/1 token copy of it' }, once: false, status: 'auto' });
+          }
+          // echo (CR 702.30): at your first upkeep with it, pay the echo cost or sacrifice it
+          if (k.name === 'echo' && /^(\{[^}]+\})+$/.test(k.param || '')) {
+            const syms = k.param.match(/\{([^}]+)\}/g).map(x => x.slice(1, -1)); const n = syms.reduce((t, x) => t + (/^\d+$/.test(x) ? +x : 1), 0);
+            const cost = k.param.toUpperCase();
+            k.status = 'auto';
+            out.triggers.push({ kind: 'trigger', text: 'echo ' + k.param, cond: 'the beginning of your upkeep', event: ['upkeep'], ifCond: { echoDue: true }, effect: { targets: [], ops: [{ op: 'ifDo', ops: [{ op: 'payMana', n, cost }], orElse: [{ op: 'sacSelf' }], optional: true, ask: 'pay ' + k.param }, { op: 'echoDone' }], unparsed: [], status: 'auto', text: 'sacrifice ~ unless you pay ' + k.param }, once: false, status: 'auto', keyword: true });
           }
           if (k.name === 'multikicker') { if (/^(\{[^}]+\})+$/.test(k.param)) { k.status = 'auto'; out.kicker = k.param; out.multikicker = true; } }
           // evoke: an alternative cost, then "when it enters, if it was evoked, sacrifice it" (CR 702.74)
