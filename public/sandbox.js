@@ -5174,6 +5174,8 @@ const Arena = (() => {
     if (a.sacrificedPower) return ctx.sacPower || 0;
     if (a.sacrificedMv) return ctx.sacMv || 0;
     if (a.destroyedN) return ctx.destroyedN || 0;
+    if (a.discNonland) return ctx.discNonland || 0;
+    if (a.discN) return ctx.discN || 0;
     if (a.destroyedTough) return ctx.destroyedTough || 0;
     if (a.lastDamage) return ctx.lastDamage || 0;
     if (a.spellsBefore) return Math.max(0, (ctx.castN || 1) - 1);
@@ -5780,6 +5782,7 @@ const Arena = (() => {
           const n = fxAmount(op.amt, ctx);
           if (!isLocalSeat(o.seat)) { fxRemote(o, 'discard', { n, random: op.random ? 1 : 0, kind: op.kind || '' }); continue; }
           const gotD = await fxDiscardLocal(o.seat, n, !!op.random, op.kind || null);
+          ctx.discN = (ctx.discN || 0) + (gotD || 0); ctx.discNonland = (ctx.discNonland || 0) + fxLastDiscNonland;
           // "you may discard a card. if you do, ...": nothing discarded means it didn't happen (CR 608.2c)
           if (op.who && op.who.you && !gotD && n > 0) return false;
         }
@@ -7194,6 +7197,14 @@ const Arena = (() => {
           const top = P(pl.seat).zones.library[0];
           if (!top) { log(`${escapeHtml(ctx.srcName)}: ${pname(pl.seat)} has no cards in their library.`); continue; }
           ctx.topMv = top.isToken ? 0 : (faceOf(top).cmc != null ? faceOf(top).cmc : (top.cmc || 0));   // "its mana value" in a later sentence
+          // Delver of Secrets: you may reveal it, and a match transforms the source (CR 701.28)
+          if (op.revealIf && pl.seat === ctx.controller) {
+            const hit = op.revealIf.kind.split(' or ').some(k => fxMatches(top, k.trim()));
+            const go = hit && (fxHuman(pl.seat) ? await confirmDialog(escapeHtml(ctx.srcName), `The top card of your library is ${escapeHtml(top.name)}. Reveal it to transform ${escapeHtml(ctx.srcName)}?`, 'Reveal it') : true);
+            if (!hit) log(`${escapeHtml(ctx.srcName)}: ${pname(pl.seat)} looked at the top card of their library.`);
+            if (go) { log(`${pname(pl.seat)} revealed ${nm(top)} from the top of their library.`); const src = cardByUid(ctx.srcUid); const sf = src && findCard(src.uid); if (src && sf && sf.zone === 'battlefield' && isLocalSeat(fxCtrlOf(src.uid))) toggleFlip(src.uid); }
+            continue;
+          }
           await fxTopCardDo(pl.seat, top, op, ctx, (dest, tapped) => fxTopCardMove(pl.seat, top.uid, dest, tapped));
         }
         return;
@@ -7640,7 +7651,9 @@ const Arena = (() => {
     log(`${nm(c)} ${how === 'untap' ? 'untapped' : how === 'freeze' ? "was tapped and won't untap next untap step" : 'was tapped'}.`);
   }
   // kind: "discard a land card", "discard a creature card": only cards of that type can be chosen
+  let fxLastDiscNonland = 0;
   async function fxDiscardLocal(seat, n, random, kind) {
+    fxLastDiscNonland = 0;
     const hand = P(seat).zones.hand;
     const typeOk = (c) => { if (!kind) return true; const t = typesOf(c); return kind.split(' or ').some(k => { k = k.trim(); if (k === 'nonland') return !t.isLand; const v = t['is' + k[0].toUpperCase() + k.slice(1)]; return v !== undefined ? !!v : new RegExp('\\b' + k + '\\b', 'i').test(fxTypeLine(c)); }); };
     const pool = hand.filter(typeOk);
@@ -7648,6 +7661,7 @@ const Arena = (() => {
     let uids;
     if (random) uids = pool.slice().sort(() => Math.random() - 0.5).slice(0, n).map(c => c.uid);
     else uids = await fxPlayerChooses(seat, pool.slice(), Math.min(n, pool.length), `Discard ${n === 1 ? (kind ? 'a ' + kind + ' card' : 'a card') : n + (kind ? ' ' + kind : '') + ' cards'}`, (a, b) => (typesOf(b).isLand ? 1 : 0) - (typesOf(a).isLand ? 1 : 0) || (a.cmc || 0) - (b.cmc || 0));
+    fxLastDiscNonland = uids.filter(u => { const c = cardByUid(u); return c && !typesOf(c).isLand; }).length;
     uids.forEach(u => { const c = cardByUid(u); moveCard(u, seat, 'graveyard', { silent: true }); if (c) log(`${pname(seat)} discarded ${nm(c)}.`); });
     fxDiscarded(seat, uids);
     pulsePile(seat, 'graveyard');
@@ -9408,10 +9422,12 @@ const Arena = (() => {
   }
 
   // ── Activated abilities (CR 602) and loyalty abilities (CR 606) ──
+  // "{cost}, exile ~ from your graveyard: ..." works only while the card is in your graveyard (CR 602.2, 113.6k)
+  function fxGyAbility(ab) { return !!(ab && /\bfrom your graveyard\b/.test(String(ab.costText || ''))); }
   function fxActivatedOf(c) {
     const fx = fxOf(c);
     if (!fx) return [];
-    return fx.activated.map((ab, i) => ({ ab, i })).filter(({ ab }) => ab.kind !== 'mana' && ab.status !== 'none' && ab.effect && !(ab.minLore && ((c.counters && c.counters.lore) || 0) < ab.minLore));
+    return fx.activated.map((ab, i) => ({ ab, i })).filter(({ ab }) => ab.kind !== 'mana' && ab.status !== 'none' && ab.effect && !fxGyAbility(ab) && !(ab.minLore && ((c.counters && c.counters.lore) || 0) < ab.minLore));
   }
   // a mode as the card prints it: its own bullet line from the Oracle text, else the parsed wording with a capital
   function fxModeLabel(c, e2, i, nm) {
@@ -9454,6 +9470,7 @@ const Arena = (() => {
     const cost = ab.cost || {};
     const name = faceOf(c).name || c.name;
     const t = typesOf(c);
+    if (fxGyAbility(ab) && !rulesGate(loc.zone === 'graveyard', `${escapeHtml(name)}'s ability works only from your graveyard.`, '113.6k')) return;
     if (ab.kind === 'loyalty' || ab.sorcery) {
       if (!rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, `${escapeHtml(name)}'s ability can only be activated at sorcery speed.`, ab.kind === 'loyalty' ? '606.3' : '602.5d')) return;
     }
@@ -9774,6 +9791,7 @@ const Arena = (() => {
     // flashback (CR 702.34) and harmonize (CR 702.180): cast it from your graveyard, then it's exiled
     const fb = fx.keywords.find(k => k.name === 'flashback' || k.name === 'harmonize') || (c.fbGrantTurn === state.turn ? { name: 'flashback', param: String(faceOf(c).manaCost || c.manaCost || '') } : null);
     const items = fb ? [{ label: `Cast with ${fb.name}${fb.param ? ' (' + fb.param.toUpperCase() + ')' : ''}`, fn: () => { if (fb.name === 'harmonize') log(`You may tap an untapped creature you control to pay ${escapeHtml(fb.param.toUpperCase())} for less: {1} less for each point of its power.`); fxCastFrom(c, 'graveyard', { flashback: true }); } }] : [];
+    fx.activated.forEach((ab, i) => { if (fxGyAbility(ab) && ab.effect && ab.status !== 'none' && ab.kind !== 'mana') items.push({ label: `Activate from graveyard: ${fxAbilityLabel(c, ab)}`, fn: () => fxActivate(c, i) }); });
     // retrace (CR 702.81), and Six granting it to nonland permanent cards during your turn: discard a land card as an extra cost
     const rt = fx.keywords.some(k => k.name === 'retrace') || (isMyTurn() && !typesOf(c).isLand && !typesOf(c).isInstant && !typesOf(c).isSorcery && fxStaticsWhere(st => !!st.grantRetrace).some(h => h.seat === 'me'));
     if (rt) items.push({ label: 'Cast with retrace (discard a land card)', fn: async () => {

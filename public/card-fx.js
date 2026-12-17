@@ -453,6 +453,9 @@
     if (/^opponent you have$/.test(t)) return { opponents: true };
     // Fumigate: "you gain 1 life for each creature destroyed this way"
     if (/^(?:creature|permanent|nonland permanent|artifact|land) destroyed this way$/.test(t)) return { destroyedN: true };
+    // Seasoned Pyromancer: "for each nonland card discarded this way"
+    if (/^nonland card discarded this way$/.test(t)) return { discNonland: true };
+    if (/^card discarded this way$/.test(t)) return { discN: true };
     // "for each Elf you control"
     if ((m = /^(other )?([a-z]+) (you control|your opponents control|an opponent controls)$/.exec(t)) && !/s$/.test(m[2]) && !GROUP_NOT_SUB.has(m[2]) && !/^non/.test(m[2]) && !/^(?:land|artifact|creature|enchantment|planeswalker|permanent|token|card|spell|battle|equipment|aura|opponent|player|vehicle|saga|basic|snow|historic|legendary)$/.test(m[2])) {
       const grp = { each: 'permanent', adj: [], ctrl: m[3] === 'you control' ? 'you' : 'opp', subtype: m[2] }; if (m[1]) grp.other = true;
@@ -1567,6 +1570,9 @@
       if ((m0 = /^you (lose|gain) life equal to (?:its|that creature's) (power|toughness)$/.exec(s))) { const lo = [...eff.ops].reverse().find(o => (o.op === 'destroy' || o.op === 'exile' || o.op === 'bounce') && o.to && o.to.t != null); if (lo) { eff.ops.push({ op: m0[1] === 'lose' ? 'loseLife' : 'gainLife', who: { you: true }, amt: { [m0[2] === 'power' ? 'powerOf' : 'toughnessOf']: { t: lo.to.t } } }); continue; } }
       if ((m0 = /^if (?:a creature|that creature|it) (?:is|was) destroyed this way, you gain life equal to its toughness$/.exec(s)) && eff.ops.some(o => o.op === 'destroy')) { eff.ops.push({ op: 'if', cond: { destroyedMin: 1 }, ops: [{ op: 'gainLife', who: { you: true }, amt: { destroyedTough: true } }] }); continue; }
       // Entish Restoration: "if you control a creature with power 4 or greater, instead search your library for up to three ..."
+      // Delver of Secrets: "you may reveal that card. if an instant or sorcery card is revealed this way, transform ~"
+      if (/^you may reveal (?:that card|it)$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'topCard') { eff.ops[eff.ops.length - 1].mayReveal = true; continue; }
+      { const rv = /^if (?:an? )?([a-z ]+?) card is revealed this way, transform ~$/.exec(s); const lo = eff.ops[eff.ops.length - 1]; if (rv && lo && lo.op === 'topCard' && lo.mayReveal) { lo.revealIf = { kind: rv[1], then: 'transform' }; continue; } }
       if ((m0 = /^if (.+?), instead (?:only )?(.+)$/.exec(s)) && eff.ops.length) {
         const cond = parseCond(m0[1]);
         const sub = cond && parseEffect(m0[2], null, { thatPlayer: ctx.thatPlayer, evAmt: ctx.evAmt });
@@ -1591,6 +1597,7 @@
       // Timetwister, Midnight Clock: one shuffle-and-draw
       s = s.replace(/^(?:(each player|you) )?shuffles? (?:their|your) hand and graveyard into (?:their|your) library, then draws? (seven|six|five|four|three|two|one|\d+) cards?$/, (q, w, n) => `twister ${w === 'each player' ? 'each' : 'you'} ${n}`);
       s = s.replace(/^(each player|each opponent) search(?:es)? their library for (an? .+?), puts? (?:it|that card) onto the battlefield( tapped)?(?:, then shuffles?)?$/, (q, w, f, tp) => `${w} eachsearch ${f}${tp ? ' tapped' : ''}`);
+      s = s.replace(/^for each (nonland card|card) discarded this way, (create .+)$/, (q, w, rest) => `${rest} for each ${w} discarded this way`);
       if (/^you may /.test(s)) { optional = true; s = s.replace(/^you may /, ''); }
       ctx.mayNow = optional;
       if (/^(if|as long as|unless|for each(?! (?:token|creature token|artifact token) you control, create a token that's a copy)|where|this ability|activate|spend|cast(?! (?:a|an) (?:[a-z]+(?:,? (?:or|and\/or) [a-z]+)? )?spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
