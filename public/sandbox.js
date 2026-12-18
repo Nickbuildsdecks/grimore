@@ -6722,6 +6722,30 @@ const Arena = (() => {
         ctx.created = (ctx.created || []).concat(made.map(c => c.uid));
         return;
       }
+      case 'myriad': {
+        // CR 702.116a: for each opponent other than the defending player, you may create a token copy tapped and attacking
+        // that player (or a planeswalker they control); exile the tokens at end of combat
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const src = cardByUid(ctx.srcUid) || (ctx.lki && ctx.lki[ctx.srcUid] && ctx.lki[ctx.srcUid].card);
+        if (!src) return;
+        const dv = state.attackers.get(ctx.srcUid);
+        const defSeat = dv && P(dv) ? dv : (dv && findCard(dv) ? findCard(dv).seat : null);
+        const opps = fxOppsOf(seat).filter(s2 => s2 !== defSeat);
+        if (!opps.length) { log(`${escapeHtml(ctx.srcName || 'Myriad')}: there's no other opponent to attack.`); return; }
+        const made = [];
+        for (const d of opps) {
+          if (fxHuman(seat) && !(await confirmDialog(`Myriad: ${escapeHtml(ctx.srcName || src.name)}`, `Create a token copy tapped and attacking ${escapeHtml(pname(d))}? It's exiled at end of combat.`, 'Create it', 'No'))) continue;
+          const sub = Object.assign({}, ctx, { created: [] });
+          await fxRunOp0({ op: 'copyToken', to: { self: true } }, sub);
+          (sub.created || []).forEach(u => { const c = cardByUid(u); if (!c) return; c.tapped = true; made.push(u); if (state.attackers.size) state.attackers.set(u, d); });
+        }
+        if (!made.length) return;
+        log(`${made.length === 1 ? 'The token copy enters' : 'The token copies enter'} tapped and attacking.`);
+        ctx.created = (ctx.created || []).concat(made);
+        state.fxDelayed = state.fxDelayed || [];
+        state.fxDelayed.push({ when: 'endCombat', ops: [{ op: 'exile', to: { created: true } }], controller: seat, srcUid: ctx.srcUid, srcName: ctx.srcName, targets: [], created: made.slice(), found: [], exiled: [], turn: state.turn, phase: state.phase });
+        return;
+      }
       case 'sacRef':
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
           const f = findCard(o.uid);
@@ -10922,6 +10946,16 @@ const Arena = (() => {
       const sus = P(active).zones.exile.filter(c => c.suspended && (c.counters.time || 0) > 0);
       sus.forEach(c => fxPushAbility(c, active, { text: `suspend — remove a time counter from ${c.name}`, ops: [{ op: 'suspendTick', uid: c.uid }], targets: [] }, [], { kindLabel: 'suspend' }));
       if (sus.length) fxAfterStackChange();
+    }
+    if ((phase === 'endCombat' || phase === 'main2' || phase === 'end') && state.fxDelayed && state.fxDelayed.some(d => d.when === 'endCombat')) {
+      // "at end of combat" (CR 511.2): myriad's token copies; a skipped end of combat step still ends combat
+      const fire = state.fxDelayed.filter(d => d.when === 'endCombat' && isLocalSeat(d.controller));
+      state.fxDelayed = state.fxDelayed.filter(d => !fire.includes(d));
+      fire.forEach(d => {
+        const src = cardByUid(d.srcUid) || { uid: d.srcUid, name: d.srcName, colors: '' };
+        fxPushAbility(src, d.controller, { ops: d.ops, text: d.srcName + ': exile the token copies at end of combat', targets: [] }, [], { created: d.created, kindLabel: 'delayed effect' });
+      });
+      if (fire.length) fxAfterStackChange();
     }
     if ((ev === 'upkeep' || ev === 'endStep') && state.fxDelayed && state.fxDelayed.length) {
       const fire = state.fxDelayed.filter(d => isLocalSeat(d.controller) && !(d.turn === state.turn && d.phase === phase) && (ev === 'upkeep' ? (d.when === 'nextUpkeep' || (d.when === 'yourUpkeep' && active === d.controller)) : (d.when === 'nextEnd' || (d.when === 'yourEnd' && active === d.controller))));

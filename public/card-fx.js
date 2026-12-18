@@ -660,6 +660,7 @@
     return out.length ? out : null;
   }
   const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|fear|intimidate|skulk|indestructible|hexproof|shroud|infect|defender|prowess|changeling|ward \\{\\d+\\}|ward—pay \\d+ life|ward—discard a card|nonbasic landwalk|(?:island|swamp|forest|mountain|plains)walk|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
+  const MYRIAD_TRIG = () => ({ kind: 'trigger', text: 'myriad', event: ['attack'], effect: { targets: [], ops: [{ op: 'myriad' }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
   function kwSplit(s, walk) { s = String(s).replace(/protection from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `protection from ${a}&from `).replace(/&from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `&from ${a}&from `);
   // Strict: every part must be a keyword, so "gains flying and gets +2/+2" never silently drops the pump
     const parts = s.split(/,? and |, /).map(x => x.trim()).filter(Boolean); const re = new RegExp(`^${KWLIST}$`); const wk = /^(?:island|swamp|forest|mountain|plains)walk$/; return parts.every(x => re.test(x) || (walk && wk.test(x))) ? parts : []; }
@@ -2328,6 +2329,8 @@
     if ((m = /^as long as (?:enchanted|equipped) creature is legendary, it has (.+)$/.exec(line))) { const kws = kwSplit(m[1]); return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws, ifLegendary: true }, status: kws.length ? 'auto' : 'manual' }; }
     // Commander's Plate: protection from the colors outside its controller's commanders' color identity
     if ((m = /^equipped creature gets ([+-]\d+)\/([+-]\d+) and has protection from each color that's not in your commander's color identity$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'attached', p: +m[1], t: +m[2], kws: [], protOutsideCmd: true }, status: 'auto' };
+    // Blade of Selves: "equipped creature has myriad" grants the myriad trigger (CR 702.116)
+    if (/^(?:enchanted|equipped) creature has myriad$/.test(line)) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws: [], trigs: [MYRIAD_TRIG()] }, status: 'auto' };
     // equipment and auras that grant a quoted triggered ability: "equipped creature has \"whenever this creature ...\"" (CR 113.1a)
     if ((m = /^(enchanted|equipped) creature (?:gets ([+-]\d+)\/([+-]\d+) and )?has (.+)$/.exec(line))) {
       const q = /^(?:(.+?),? and )?"((?:when|whenever|at) [^"]+?)\.?"$/.exec(m[4]);
@@ -2686,6 +2689,8 @@
           if (k.name === 'annihilator') { if (/^\d+$/.test(k.param)) out.triggers.push({ kind: 'trigger', text: 'annihilator ' + k.param, event: ['attack'], effect: { targets: [], ops: [{ op: 'sacrifice', who: { defending: true }, amt: { n: +k.param }, kind: 'permanent' }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); else k.status = 'manual'; }
           // melee (CR 702.121): +1/+1 for each opponent you attacked with a creature this combat
           if (k.name === 'melee') { k.status = 'auto'; out.triggers.push({ kind: 'trigger', text: 'melee', event: ['attack'], effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: { oppsAttacked: true }, t: { oppsAttacked: true }, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); }
+          // myriad (CR 702.116): for each other opponent, you may create a token copy tapped and attacking that player, exiled at end of combat
+          if (k.name === 'myriad') { k.status = 'auto'; out.triggers.push(MYRIAD_TRIG()); }
           if (k.name === 'exalted') out.triggers.push({ kind: 'trigger', text: 'exalted', event: ['youAttack'], filter: { alone: true }, effect: { targets: [], ops: [{ op: 'pump', to: { ev: true }, p: 1, t: 1, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           if (k.name === 'bushido' && /^\d+$/.test(k.param)) out.triggers.push({ kind: 'trigger', text: 'bushido ' + k.param, event: ['block', 'blocked'], effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: +k.param, t: +k.param, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           if (k.name === 'bushido' && !/^\d+$/.test(k.param)) k.status = 'manual';
