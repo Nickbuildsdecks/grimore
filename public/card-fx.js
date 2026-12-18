@@ -108,6 +108,9 @@
     t = t.replace(/\bdiscards a noncreature, nonland card\b/g, 'discards a noncreature nonland card');   // Waste Not: keep the trigger's condition whole
     t = t.replace(/\bsacrifice (~|this enchantment|this artifact|this creature), (search your library)\b/g, 'sacrifice $1. $2');
     t = t.replace(/ and (after this phase, there is an additional combat phase)\b/g, ', then $1');
+    // Grenzo, Gonti: mana of any color may pay for the exiled card; this table doesn't restrict mana colors, so the permission changes nothing here
+    t = t.replace(/(you may cast that card),? and you may spend mana as though it were mana of any (?:color|type) to cast that spell(?=\.|$)/g, '$1');
+    t = t.replace(/(^|\. )for each ([^,.]+? destroyed this way), (?:you )?(create [^.]+? tokens?)(?=\.|$)/g, '$1$3 for each $2');   // Blood Money
     t = t.replace(/\b(sacrifices? an? [a-z]+ with the greatest (?:power|mana value) among [a-z ]+?) that player controls\b/g, '$1 they control');   // Crackling Doom   // Hellkite Charger: both steps happen only if you paid   // Defense of the Heart: two steps, no "if you do"
     t = t.replace(/\bthis (creature|spell|artifact|enchantment|land|permanent|equipment|aura|vehicle|planeswalker|card|battle|saga|class|siege|token|case|room|attraction|contraption|spacecraft|planet|emblem)\b/g, '~');
     return t.split('\n').map(s => s.trim().replace(/\s+\./g, '.')).filter(Boolean);
@@ -242,6 +245,8 @@
     [/^ with toughness (\d+) or greater/, (s, m) => { s.touMin = +m[1]; }],
     // Drown in the Loch: "with mana value less than or equal to the number of cards in its controller's graveyard"
     [/^ with mana value less than or equal to the number of cards in its controller's graveyard/, (s) => { s.mvLeCtrlGy = true; }],
+    // Alesha: "target creature card with mana value less than or equal to ~'s power"
+    [/^ with mana value less than or equal to ~'s power/, (s) => { s.mvLeSrcPow = true; }],
     [/^ with mana value (\d+) or less/, (s, m) => { s.mvMax = +m[1]; }],
     [/^ with mana value (\d+) or greater/, (s, m) => { s.mvMin = +m[1]; }],
     [/^ with mana value x or less/, (s) => { s.mvMax = 'X'; }],
@@ -2527,6 +2532,7 @@
     // Daxos, Blessed by the Sun: "whenever another creature you control enters or dies"
     [/^another (nontoken )?creature you control enters(?: the battlefield)? or dies$/, (m) => ({ event: ['etbOther', 'diesOther'], filter: { kind: 'creature', other: true, nontoken: !!m[1], ctrl: 'you' } })],
     // Vaultborn Tyrant: "whenever ~ or another creature with power 4 or greater you control enters"
+    [/^~ or another creature you control with power (\d+) or greater enters(?: the battlefield)?$/, (m) => ({ event: ['etb', 'etbOther'], filter: { kind: 'creature', ctrl: 'you', powMin: +m[1], other: true } })],
     [/^~ or another creature with power (\d+) or greater you control enters(?: the battlefield)?$/, (m) => ({ event: ['etb', 'etbOther'], filter: { kind: 'creature', ctrl: 'you', powMin: +m[1], other: true } })],
     // Kaldra Compleat: "whenever this creature deals combat damage to a creature" ("that creature" is the one it damaged)
     [/^~ deals combat damage to a creature$/, () => ({ event: ['combatDmgCreature'] })],
@@ -2880,6 +2886,7 @@
     if (trig.event.includes('combatDmgCreature')) effHint = Object.assign({}, effHint || {}, { last: 'ev' });
     if (trig.event.includes('counterAdded') || trig.event.includes('counterPut')) effHint = Object.assign({}, effHint || {}, { evAmt: true });
     if (trig.event.includes('toGraveSelf')) effHint = Object.assign({}, effHint || {}, { selfGy: true });   // Vigor: "it" is the card in the graveyard   // "them": the batch of cards that triggered it
+    lastTrigHint = effHint;
     const eff = parseEffect(body, null, effHint);
     // Kaldra Compleat: "exile that creature" only while it's still on the battlefield (a creature that died is a new object, CR 400.7)
     if (trig.event.includes('combatDmgCreature')) eff.ops.forEach(o => { if (o.to && o.to.ev) o.onBf = true; });
@@ -3484,6 +3491,9 @@
     // Night of the Sweets' Revenge: Foods (or Treasures, Clues) you control get a mana ability
     { const gs = /^(foods|treasures|clues|vehicles|equipment) you control have "\{t\}: add (?:\{[wubrgc]\}|one mana of any color)\.?"$/.exec(line);
       if (gs) { const sub = gs[1] === 'equipment' ? 'Equipment' : gs[1][0].toUpperCase() + gs[1].slice(1, -1); return { kind: 'static', text: line, grantMana: { each: 'artifact', adj: [], sub }, status: 'none' }; } }
+    // Thorn Elemental, Zilortha: combat damage assigned as though the creature weren't blocked (CR 510.1c)
+    if (/^you may have ~ assign its combat damage as though it weren't blocked$/.test(line)) return { kind: 'static', text: line, self: { asUnblocked: true }, status: 'auto' };
+    if ((m = /^for each (non-?[a-z]+ )?creature you control, you may have that creature assign its combat damage as though it weren't blocked$/.exec(line))) return { kind: 'static', text: line, asUnblockedMine: { notSub: m[1] ? m[1].replace(/^non-?/, '').trim() : null }, status: 'auto' };
     // Arixmethes: "enters tapped with five slumber counters on it" and "as long as ~ has a slumber counter on it, it's a land"
     if ((m = /^~ enters(?: the battlefield)? tapped with (\w+) ([a-z]+) counters? on it$/.exec(line)) && num(m[1])) return { kind: 'static', text: line, entersWith: { n: num(m[1]), kind: m[2] }, entersTapped: true, status: 'auto' };
     if ((m = /^as long as ~ has an? ([a-z]+) counter on it, it's a land$/.exec(line))) return { kind: 'static', text: line, self: { landWhileCounter: m[1] }, status: 'auto' };
@@ -3709,7 +3719,9 @@
   }
 
   // ── Modal spells ───────────────────────────────────────
-  function parseModal(lines, i) {
+  // the hint parseTrigger worked out for its last body ("that player" is the damaged player, and so on)
+  let lastTrigHint = null;
+  function parseModal(lines, i, hint) {
     const head = lines[i];
     const m = /^choose (one|two|three|one or both|one or more|any number|up to (?:one|two|three))(?: that hasn't been chosen(?: this turn)?)?(?: at random)? ?—?$/.exec(head.replace(/\s*—\s*$/, ' —').replace(/ —$/, ''));
     if (!/^choose (one|two|three|one or both|one or more|any number|up to \w+)\b/.test(head)) return null;
@@ -3724,7 +3736,7 @@
     const effects = modes.map(t => {
       const named = /^([^—]{1,40}) — (.+)$/.exec(t);
       // tiered: "cure — {1} — effect" names the mode and its extra cost before the effect
-      return parseEffect((named ? named[2] : t).replace(/^(?:\{[^}]+\})+ — /, ''), { label: t });
+      return parseEffect((named ? named[2] : t).replace(/^(?:\{[^}]+\})+ — /, ''), { label: t }, hint ? Object.assign({}, hint) : undefined);
     });
     const status = effects.every(e => e.status === 'auto' || e.status === 'none') ? 'auto' : effects.some(e => e.status !== 'manual') ? 'assist' : 'manual';
     const cmdBoth = /if you control a commander as you cast/.test(head);
@@ -4094,7 +4106,9 @@
       if (mt) {
         // in "whenever ~ attacks, choose one — • it gets +2/+0" the mode's "it" is ~ itself
         const selfT = /^(?:when|whenever) ~ /.test(mt[1]);
-        const r = parseModal([mt[2] + ' —'].concat(lines.slice(i + 1).map(x => selfT ? x.replace(/^([•▪●]\s*)it (?=gets |gains |has |deals |fights |can't |becomes )/, '$1~ ').replace(/^([•▪●]\s*put (?:a|an|one|two|three|four|five|x) [^.]*?counters? on) it(?=\.?$)/, '$1 ~') : x)), 0);
+        // Grenzo: the trigger's own hint carries into each mode ("that player" is the player who was dealt damage)
+        const tPre = parseTrigger(mt[1] + ', draw a card'); const mHint = tPre && tPre.event && lastTrigHint && lastTrigHint.thatPlayer ? { thatPlayer: lastTrigHint.thatPlayer } : null;
+        const r = parseModal([mt[2] + ' —'].concat(lines.slice(i + 1).map(x => selfT ? x.replace(/^([•▪●]\s*)it (?=gets |gains |has |deals |fights |can't |becomes )/, '$1~ ').replace(/^([•▪●]\s*put (?:a|an|one|two|three|four|five|x) [^.]*?counters? on) it(?=\.?$)/, '$1 ~') : x)), 0, mHint);
         if (r) {
           const t = parseTrigger(mt[1] + ', draw a card');
           if (t.event && t.status !== 'manual') {
