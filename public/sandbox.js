@@ -1301,6 +1301,7 @@ const Arena = (() => {
       const t = typesOf(c);
       if (g.each === 'token' && !c.isToken) return false;
       if (g.each !== 'token' && g.each !== 'permanent' && !t['is' + g.each[0].toUpperCase() + g.each.slice(1)]) return false;
+      if (g.sub && !new RegExp(`\\b${g.sub}\\b`, 'i').test(String(faceOf(c).typeLine || c.typeLine || ''))) return false;
       return (g.adj || []).every(a => a === 'nontoken' ? !c.isToken : a === 'token' ? !!c.isToken : true);
     }));
   }
@@ -5985,7 +5986,7 @@ const Arena = (() => {
   // a permanent's colors now: a color-setting effect first, then its face (CR 105.2)
   function fxHasColor(c, letter) {
     const cs = c && c._ov && typeof c._ov.colors === 'string' ? c._ov.colors : String((c && (faceOf(c).colors || c.colors)) || '');
-    return cs.toUpperCase().includes(letter);
+    return cs.toUpperCase().includes(letter) || !!(c && c._addCol && c._addCol.includes(letter));
   }
   // one effect with a second effect's text added after it: the second one's target numbers move past the first's (splice, CR 702.47b)
   function fxMergeEff(a, b) {
@@ -6631,7 +6632,10 @@ const Arena = (() => {
         const sub = String(op.sub || '').replace(/[^A-Za-z' -]/g, '').slice(0, 30); if (!sub) return;
         for (const o of fxCardsOf(fxRef(op.to, ctx))) {
           const f = findCard(o.uid); if (!f || f.zone !== 'battlefield') continue; const c = f.card;
-          const tl = String(c.typeLine || ''); if (new RegExp(`\\b${sub}\\b`, 'i').test(tl)) continue;
+          const tl = String(c.typeLine || '');
+          // Liliana, Death's Majesty: "a black Zombie in addition to its other colors and types"
+          const col = String(op.color || '').replace(/[^WUBRG]/g, ''); if (col && !(c._addCol || '').includes(col)) c._addCol = (c._addCol || '') + col;
+          if (new RegExp(`\\b${sub}\\b`, 'i').test(tl)) continue;
           if (!c._preSubTl) c._preSubTl = tl;
           c.typeLine = /[—-]/.test(tl) ? `${tl} ${sub}` : `${tl} — ${sub}`;
         }
@@ -7031,9 +7035,9 @@ const Arena = (() => {
         let got = 0;
         for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
           const n = fxAmount(op.amt, ctx);
-          if (!isLocalSeat(o.seat)) { fxRemote(o, 'sacrifice', { n, kind: op.kind || 'permanent', orDiscard: op.orDiscard ? 1 : 0, gm: op.greatestMv ? 1 : 0 }); continue; }
+          if (!isLocalSeat(o.seat)) { fxRemote(o, 'sacrifice', { n, kind: op.kind || 'permanent', orDiscard: op.orDiscard ? 1 : 0, gm: op.greatestMv ? 1 : 0, gp: op.greatestPow ? 1 : 0 }); continue; }
           const sacOut = { power: 0 };
-          got += (await fxSacrificeLocal(o.seat, n, op.kind || 'permanent', op.orDiscard, { exclude: op.other ? ctx.srcUid : null, out: sacOut, greatestMv: !!op.greatestMv })) || 0;
+          got += (await fxSacrificeLocal(o.seat, n, op.kind || 'permanent', op.orDiscard, { exclude: op.other ? ctx.srcUid : null, out: sacOut, greatestMv: !!op.greatestMv, greatestPow: !!op.greatestPow })) || 0;
           if (o.seat === ctx.controller) ctx.sacPower = (ctx.sacPower || 0) + sacOut.power;
         }
         // "sacrifice a creature. if you do, ...": nothing sacrificed means it didn't happen (CR 608.2c)
@@ -9893,6 +9897,8 @@ const Arena = (() => {
     let pool = P(seat).zones.battlefield.filter(c => (!opts.exclude || c.uid !== opts.exclude) && !fxNoSac(c) && kOk(c, k));
     // Soul Shatter: only those with the greatest mana value among them qualify
     if (opts.greatestMv && pool.length) { const mvOf = (c) => +(faceOf(c).cmc != null ? faceOf(c).cmc : c.cmc) || 0; const top = Math.max(...pool.map(mvOf)); pool = pool.filter(c => mvOf(c) === top); }
+    // Crackling Doom: only the creatures with the greatest power among them qualify
+    if (opts.greatestPow && pool.length) { const pw = (c) => +((effectivePT(c) || {}).power) || 0; const top = Math.max(...pool.map(pw)); pool = pool.filter(c => pw(c) === top); }
     function kOne(c, k) {
       const t = typesOf(c);
       if (/creature or planeswalker/.test(k)) return t.isCreature || t.isPlaneswalker;
@@ -13014,7 +13020,7 @@ const Arena = (() => {
       case 'shuffleGraveIn': fxShuffleGraveLocal('me'); done('you shuffled your graveyard into your library.'); return;
       case 'twister': { const n = int(d.n, 0, 20); fxTwisterLocal('me', n); done(`made you shuffle your hand and graveyard into your library and draw ${n}.`); return; }
       case 'sacThis': moveCard(card.uid, card.owner || 'me', 'graveyard', { silent: true }); fxSacrificed('me', card); done(`you sacrificed ${nm(card)}${d.why ? ' (' + str(d.why, 60) + ')' : ''}.`); return;
-      case 'sacrifice': fxSacrificeLocal('me', int(d.n, 0, 20), str(d.kind, 40) || 'permanent', !!d.orDiscard, { greatestMv: !!d.gm }).then(() => done(`you sacrificed.`)); return;
+      case 'sacrifice': fxSacrificeLocal('me', int(d.n, 0, 20), str(d.kind, 40) || 'permanent', !!d.orDiscard, { greatestMv: !!d.gm, greatestPow: !!d.gp }).then(() => done(`you sacrificed.`)); return;
       case 'search': fxSearchLocal('me', { filter: str(d.filter, 60), mvMax: d.mvMax == null ? undefined : int(d.mvMax, 0, 99), powMax: d.powMax == null ? undefined : int(d.powMax, 0, 99), powMin: d.powMin == null ? undefined : int(d.powMin, 0, 99), touMax: d.touMax == null ? undefined : int(d.touMax, 0, 99), touMin: d.touMin == null ? undefined : int(d.touMin, 0, 99), basicType: !!d.basic }, d.dest === 'hand' ? 'hand' : d.dest === 'top' ? 'top' : d.dest === 'graveyard' ? 'graveyard' : d.dest === 'exile' ? 'exile' : d.dest === 'landBf' ? 'landBf' : 'battlefield', !!d.tapped, int(d.n, 1, 5), true).then(() => done('you searched your library.')); return;
       case 'tokens': {
         const n = int(d.n, 1, 20);
@@ -13206,7 +13212,7 @@ const Arena = (() => {
         delete state.fxLent[id];
         const c = w.card;
         const dest = ['battlefield', 'graveyard', 'exile', 'hand', 'library'].includes(d.dest) ? d.dest : 'graveyard';
-        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null; c.solved = false; c.goaded = null; c.echoDone = false; c.earthbent = false; if (c._eotTl) { c.typeLine = c._eotTl; c._eotTl = null; } if (c._preSubTl) { c.typeLine = c._preSubTl; c._preSubTl = null; }
+        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null; c.solved = false; c.goaded = null; c.echoDone = false; c.earthbent = false; if (c._eotTl) { c.typeLine = c._eotTl; c._eotTl = null; } if (c._preSubTl) { c.typeLine = c._preSubTl; c._preSubTl = null; } c._addCol = null;
         if (dest === 'battlefield') { c.tapped = !!d.tp; c.counters = readCounters(d.c); me().zones.battlefield.push(c);
           // Alexios passed on: it comes back to its owner, who hands it to the next player
           const fs = d.fwd != null ? Object.keys(state.players).find(s2 => P(s2).mpSeat === d.fwd) : null;
@@ -13726,6 +13732,8 @@ const Arena = (() => {
     if (/\bliving metal\b/i.test(String((faceOf(c) || {}).oracle || c.oracle || '')) && typeof fxOn === 'function' && fxOn()) { const f = findCard(c.uid); if (f && f.zone === 'battlefield' && f.seat === state.activeSeat) t.isCreature = true; }
     // station (CR 702.184): a Spacecraft is an artifact creature once it has enough charge counters
     { const sc = fxStationCard(c); if (sc && sc.stationCreature) t.isCreature = ((c.counters && c.counters.charge) || 0) >= sc.stationCreature; }
+    // Arixmethes: while it has a slumber counter it's a land, not a creature (CR 613.1d)
+    if (c.counters && typeof fxOf === 'function' && typeof fxOn === 'function' && fxOn()) { const lw = ((fxOf(c) || {}).statics || []).find(st => st.self && st.self.landWhileCounter && st.status === 'auto'); if (lw && (c.counters[lw.self.landWhileCounter] || 0) > 0) { t.isCreature = false; t.isLand = true; } }
     if (c.kwWire) c.kwWire.forEach(k => {
       if (KW_FLAG[k]) t[KW_FLAG[k]] = true;
       else if (k === 'cantattack') t.cantAttack = true;

@@ -106,7 +106,9 @@
     // Wan Shi Tong: "put x +1/+1 counters on him" means the card itself
     t = t.replace(/^(when ~ enters[^.]*?, put (?:a|an|one|two|three|x) [^.]*?counters? on )(?:him|her)\b/gm, '$1~');
     t = t.replace(/\bdiscards a noncreature, nonland card\b/g, 'discards a noncreature nonland card');   // Waste Not: keep the trigger's condition whole
-    t = t.replace(/\bsacrifice (~|this enchantment|this artifact|this creature), (search your library)\b/g, 'sacrifice $1. $2');   // Defense of the Heart: two steps, no "if you do"
+    t = t.replace(/\bsacrifice (~|this enchantment|this artifact|this creature), (search your library)\b/g, 'sacrifice $1. $2');
+    t = t.replace(/ and (after this phase, there is an additional combat phase)\b/g, ', then $1');
+    t = t.replace(/\b(sacrifices? an? [a-z]+ with the greatest (?:power|mana value) among [a-z ]+?) that player controls\b/g, '$1 they control');   // Crackling Doom   // Hellkite Charger: both steps happen only if you paid   // Defense of the Heart: two steps, no "if you do"
     t = t.replace(/\bthis (creature|spell|artifact|enchantment|land|permanent|equipment|aura|vehicle|planeswalker|card|battle|saga|class|siege|token|case|room|attraction|contraption|spacecraft|planet|emblem)\b/g, '~');
     return t.split('\n').map(s => s.trim().replace(/\s+\./g, '.')).filter(Boolean);
   }
@@ -1059,6 +1061,8 @@
     [/^reanimate-one-per-graveyard (creature or planeswalker|creature|artifact or creature|permanent)$/, (m) => [{ op: 'eachGyReanimate', kind: m[1] }]],
     [/^(?:then )?each creature you control becomes an? ([a-z]+) in addition to its other types$/, (m) => /^(?:artifact|creature|enchantment|land|planeswalker)$/.test(m[1]) ? null : [{ op: 'addSubtype', to: { group: { each: 'creature', ctrl: 'you', adj: [] } }, sub: m[1][0].toUpperCase() + m[1].slice(1) }]],
     [/^(it|that creature|@t\d+)(?:'s| is| becomes) an? ([a-z]+) in addition to its other types$/, (m, ctx) => { const to = readRef(m[1], ctx); return to && !/^(?:artifact|creature|enchantment|land|planeswalker)$/.test(m[2]) ? [{ op: 'addSubtype', to, sub: m[2][0].toUpperCase() + m[2].slice(1) }] : null; }],
+    // Liliana, Death's Majesty: "that creature is a black zombie in addition to its other colors and types"
+    [/^(it|that creature|@t\d+)(?:'s| is| becomes) an? (white|blue|black|red|green) ([a-z]+) in addition to its other colors and types$/, (m, ctx) => { const to = readRef(m[1], ctx); const L = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' }; return to && !/^(?:artifact|creature|enchantment|land|planeswalker)$/.test(m[3]) ? [{ op: 'addSubtype', to, sub: m[3][0].toUpperCase() + m[3].slice(1), color: L[m[2]] }] : null; }],
     // Tataru Taru: you draw, then the targeted opponent chooses whether to draw
     [/^you draw a card and (@t\d+) may draw a card$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: { you: true }, amt: 1 }, { op: 'draw', who: w, amt: 1, may: true }] : null; }],
     // "discard a land card", "discard an artifact or creature card": a card of that type
@@ -1197,7 +1201,7 @@
     [/^(?:(you|each player|@t\d+|its owner) )?shuffles? (?:your|their|his or her) graveyard into (?:your|their|his or her) library$/, (m, ctx) => { const w = !m[1] || m[1] === 'its owner' ? { you: true } : readRef(m[1], ctx); return w ? [{ op: 'shuffleGraveIn', who: w }] : null; }],
     // All Is Dust, Bane of Progress-style "sacrifices all X they control" (CR 701.21: sacrifice ignores indestructible)
     [/^(each player|each opponent|you) sacrifices? all (colored permanents|permanents|creatures|artifacts|enchantments|lands|nonland permanents|planeswalkers)(?: they control| you control)?(?: that are one or more colors)?$/, (m, ctx) => { const w = readRef(m[1], ctx); if (!w) return null; const colored = /colored|one or more colors/.test(m[0]); const k = m[2].replace(/^colored /, '').replace(/s$/, '').replace(/^nonland permanent$/, 'nonland permanent'); return [{ op: 'sacAll', who: w, kind: k, colored }]; }],
-    [new RegExp(`^(each opponent|each other player|each player|@t\\d+|that player|you) sacrifices? ${NUM} (creatures?|permanents?|artifacts?|enchantments?|lands?|nonland permanents?|creatures? or planeswalkers?|attacking creatures?|nontoken creatures?|creature tokens?|planeswalkers?)(?: (?:they|you) control)?( with the greatest mana value among (?:creatures and planeswalkers|creatures|permanents|nonland permanents|artifacts) (?:they|you) control)?(?: of (?:their|your) choice)?$`), (m, ctx) => { const w = readRef(m[1], ctx); const k = m[3].replace(/s$/, '').replace(/s or /, ' or '); return w ? [Object.assign({ op: 'sacrifice', who: w, amt: amount(m[2], ctx), kind: k }, m[4] ? { greatestMv: true } : {})] : null; }],
+    [new RegExp(`^(each opponent|each other player|each player|@t\\d+|that player|you) sacrifices? ${NUM} (creatures?|permanents?|artifacts?|enchantments?|lands?|nonland permanents?|creatures? or planeswalkers?|attacking creatures?|nontoken creatures?|creature tokens?|planeswalkers?)(?: (?:they|you) control)?( with the greatest (mana value|power) among (?:creatures and planeswalkers|creatures|permanents|nonland permanents|artifacts) (?:they|that player|you) control)?(?: of (?:their|your) choice)?$`), (m, ctx) => { const w = readRef(m[1], ctx); const k = m[3].replace(/s$/, '').replace(/s or /, ' or '); return w ? [Object.assign({ op: 'sacrifice', who: w, amt: amount(m[2], ctx), kind: k }, m[4] ? (m[5] === 'power' ? { greatestPow: true } : { greatestMv: true }) : {})] : null; }],
     [/^sacrifice ~$/, () => [{ op: 'sacSelf' }]],
     // Uro, Kroxa (CR 702.138c): a permanent that escaped stays
     [/^sacrifice (?:it|~) unless it escaped$/, () => [{ op: 'sacSelf', unlessEscaped: true }]],
@@ -3477,6 +3481,12 @@
     // Jaheira, Paradise Mantle: a granted mana ability; mana is tapped for by hand, and tapping counts as tapping it for mana
     { const gm = /^((?:[a-z]+ )*?(creatures|tokens|artifacts|lands|permanents) you control|equipped creature|enchanted (?:creature|land)) (?:have|has) "\{t\}: add (?:\{[wubrgc]\}|one mana of any color|one mana of any type)\.?"$/.exec(line);
       if (gm) return { kind: 'static', text: line, grantMana: gm[2] ? { each: gm[2].replace(/s$/, ''), adj: gm[1].split(' ').slice(0, -3).filter(Boolean) } : { attached: true }, status: 'none' }; }
+    // Night of the Sweets' Revenge: Foods (or Treasures, Clues) you control get a mana ability
+    { const gs = /^(foods|treasures|clues|vehicles|equipment) you control have "\{t\}: add (?:\{[wubrgc]\}|one mana of any color)\.?"$/.exec(line);
+      if (gs) { const sub = gs[1] === 'equipment' ? 'Equipment' : gs[1][0].toUpperCase() + gs[1].slice(1, -1); return { kind: 'static', text: line, grantMana: { each: 'artifact', adj: [], sub }, status: 'none' }; } }
+    // Arixmethes: "enters tapped with five slumber counters on it" and "as long as ~ has a slumber counter on it, it's a land"
+    if ((m = /^~ enters(?: the battlefield)? tapped with (\w+) ([a-z]+) counters? on it$/.exec(line)) && num(m[1])) return { kind: 'static', text: line, entersWith: { n: num(m[1]), kind: m[2] }, entersTapped: true, status: 'auto' };
+    if ((m = /^as long as ~ has an? ([a-z]+) counter on it, it's a land$/.exec(line))) return { kind: 'static', text: line, self: { landWhileCounter: m[1] }, status: 'auto' };
     // Opposition Agent (CR 722 control of a search): the searching opponent's found cards are exiled for you to play
     if (/^you control your opponents while they're searching their libraries$/.test(line)) return { kind: 'static', text: line, oppAgent: true, status: 'auto' };
     // Aven Mindcensor
