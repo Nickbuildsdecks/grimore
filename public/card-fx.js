@@ -714,6 +714,9 @@
       const dv = /^destroy (?:that creature|it|@t\d+) if it has mana value (\d+) or less$/.exec(t2);
       const dests = prev.filter(o => o.op === 'destroy' && o.ifMvMax != null);
       if (dv && dests.length === 1) ops = prev.map(o => o === dests[0] ? Object.assign({}, o, { ifMvMax: +dv[1] }) : o);
+      // Stubborn Denial: "counter that spell instead" drops the "unless its controller pays" from the counter before it
+      const cn = /^counter (?:that spell|it|@t\d+)$/.test(t2) && prev.filter(o => o.op === 'counter');
+      if (cn && cn.length === 1 && cn[0].unless != null) ops = prev.map(o => o === cn[0] ? Object.assign({}, o, { unless: null }) : o);
       // Rite of Replication: "create five of those tokens instead"
       const ct = new RegExp(`^create (${NUM}) of those tokens$`).exec(t2);
       const mades = prev.filter(o => o.op === 'copyToken' || o.op === 'tokens');
@@ -980,6 +983,8 @@
     [/^(@t\d+) deals damage equal to its power to each other creature( and each opponent)?$/, (m, ctx) => { const t = +m[1].slice(2); const ops = [{ op: 'damage', amt: { powerOf: { t } }, to: { group: { each: 'creature', adj: [], notT: t } }, src: { t } }]; if (m[2]) ops.push({ op: 'damage', amt: { powerOf: { t } }, to: { group: { each: 'opponent' } }, src: { t } }); return ops; }],
     // Green Sun's Zenith, the Beacons
     [/^shuffle ~ into its owner's library$/, () => [{ op: 'shuffleSelfIn' }]],
+    // Elixir of Immortality: it goes to its owner's library, your graveyard to yours, each shuffled (CR 701.24)
+    [/^shuffle ~ and your graveyard into their owner's library$/, () => [{ op: 'shuffleSelfIn', from: 'battlefield' }, { op: 'shuffleGraveIn', who: { you: true } }]],
     // Gleaming Splendor, Priest of Forgotten Gods: "two target players each draw a card", "any number of target players each lose 2 life and sacrifice a creature"
     // each verb takes the players as its subject: "@t0 loses 2 life and @t0 sacrifices a creature" (never "you sacrifice")
     [/^(@t\d+) each (.+)$/, (m, ctx) => { const v = s => s.replace(/^(lose|draw|sacrifice|discard|gain|mill)\b/, '$1s'); return subOps(m[1] + ' ' + m[2].split(/ and (?=(?:lose|draw|sacrifice|discard|gain|mill)s?\b)/).map(v).join(' and ' + m[1] + ' '), ctx); }],
@@ -1275,7 +1280,7 @@
     // Second Harvest: "for each token you control, create a token that's a copy of that permanent"
     [/^for each (?:token|creature token|artifact token) you control, create a token that's a copy of that (?:permanent|token|creature)$/, (m, ctx) => { const adj = ['token']; const each = /creature token/.test(m[0]) ? 'creature' : /artifact token/.test(m[0]) ? 'artifact' : 'permanent'; ctx.last = 'created'; return [{ op: 'copyToken', to: { group: { each, adj, ctrl: 'you' } }, amt: { n: 1 } }]; }],
     [new RegExp(`^create (?:${NUM}) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (@t\\d+|~|it|that creature|equipped creature|enchanted creature|enchanted artifact|enchanted permanent)(?:, except (?:it|they|the tokens?) (?:has|have) ((?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible)(?:(?:,|,? and) (?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible))*)(?: and (?:it isn't|they aren't) legendary)?|, except (?:it isn't|they aren't) legendary(?: and (?:has|have) haste)?| that's tapped and attacking)?$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: amount(m[1], ctx) }; if (m[3]) op.addKws = m[3].split(/,? and |, /).map(k => k.trim()).filter(Boolean); else if (/haste/.test(m[0])) op.haste = true; if (/(?:isn't|aren't) legendary/.test(m[0])) op.notLegendary = true; ctx.last = 'created'; return [op]; }],
-    [/^sacrifice (it|them|that token|those tokens|the token|the tokens)$/, (m, ctx) => { const r = readRef(m[1], ctx); if (!r) return null; return r.self ? [{ op: 'sacSelf' }] : [{ op: 'sacRef', to: r }]; }],
+    [/^sacrifice (it|them|that token|those tokens|the token|the tokens|the creature|that creature)$/, (m, ctx) => { const r = readRef(m[1], ctx); if (!r) return null; return r.self ? [{ op: 'sacSelf' }] : [{ op: 'sacRef', to: r }]; }],
     // Ephemerate, Cloudshift, Restoration Angel: blink (exile, then back right away)
     [/^flicker (@t\d+|~)(?: and (@t\d+))? under (your|owner)( tapped)?$/, (m, ctx) => { const ops = [m[1], m[2]].filter(Boolean).map(r => readRef(r, ctx)); if (ops.some(x => !x)) return null; return ops.map(to => ({ op: 'flicker', to, tapped: !!m[4], yours: m[3] === 'your' })); }],
     // Endurance: "target player puts all the cards from their graveyard on the bottom of their library in a random order"
@@ -1532,6 +1537,9 @@
       eff.ops.push({ op: 'conduitCast', to: { t: 0 } });
       eff.status = 'auto'; return eff;
     }
+    // Odric, Lunarch Marshal: each listed keyword is shared if any creature you control has it, checked as it resolves (CR 608.2h)
+    { const od = /^creatures you control gain ([a-z ]+) until end of turn if a creature you control has \1\. the same is true for ((?:[a-z ]+, )+and [a-z ]+)$/.exec(whole);
+      if (od) { const kws = [od[1]].concat(od[2].replace(/, and /, ', ').split(', ').map(x => x.trim())); eff.ops.push({ op: 'shareKws', kws }); eff.status = 'auto'; return eff; } }
     // Fell the Mighty: the target's power is read as it resolves (CR 608.2h)
     if (/^destroy all creatures with power greater than target creature's power$/.test(whole)) {
       eff.targets = [{ kinds: ['creature'], ctrl: null, adj: [] }];
@@ -1894,9 +1902,10 @@
         eff.unparsed.push(raw); continue;
       }
       // Veil of Summer: "draw a card if an opponent has cast a blue or black spell this turn" (the condition comes last)
-      if ((m0 = /^((?:draw|you gain|create|scry) .+?) if (.+)$/.exec(s))) {
+      // Temur Battle Rage: "that creature also gains trample until end of turn if you control a creature with power 4 or greater"
+      if ((m0 = /^((?:draw|you gain|create|scry) .+?|(?:that creature|it) also gains [a-z ,]+ until end of turn) if (.+)$/.exec(s))) {
         const cond = parseCond(m0[2]);
-        if (cond && condOps(cond, m0[1], eff, ctx)) continue;
+        if (cond && condOps(cond, m0[1].replace(/^(that creature|it) also /, '$1 '), eff, ctx)) continue;
       }
       if ((m0 = /^if it's a land card, (?:that player|you|they) puts? it into (?:their|your) hand$/.exec(s)) && ctx._top) { ctx._top.ifLand = 'hand'; continue; }
       // Noxious Gearhulk: "if a creature is destroyed this way, you gain life equal to its toughness"
@@ -1947,6 +1956,10 @@
       s = s.replace(/^you may cast spells this turn as though they had flash$/, 'spells have flash this turn');
       // Bloodchief Ascension: "you may have that player lose 2 life" is an optional loss of life
       s = s.replace(/^you may have (that player|each opponent|target opponent|target player) (lose|loses) /, 'you may $1 loses ');
+      // Final Fortune: "at the beginning of that turn's end step, you lose the game" after an extra turn
+      if (/^at the beginning of that turn's end step, you lose the game$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'extraTurn' && eff.ops[eff.ops.length - 1].to === 'you') { eff.ops.push({ op: 'delayed', when: 'extraEnd', ops: [{ op: 'loseGame' }] }); continue; }
+      // Sneak Attack: "sacrifice the creature at the beginning of the next end step" means the creature just put onto the battlefield
+      s = s.replace(/^sacrifice the creature at the beginning of /, 'sacrifice that creature at the beginning of ');
       // Valakut Awakening: one choice, then a draw that counts it
       s = s.replace(/^put any number of cards from your hand on the bottom of your library(?: in any order)?, then draw that many cards plus one$/, 'bottomdraw 1');
       // Timetwister, Midnight Clock: one shuffle-and-draw

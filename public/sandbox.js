@@ -3457,19 +3457,20 @@ const Arena = (() => {
 
   function passTurn() {
     // extra turns go most recent first, then the normal order picks up where it left off (CR 500.7)
-    let next = null;
+    let next = null, nextExtra = null;
     while (state.extraTurns && state.extraTurns.length && !next) {
-      const x = state.extraTurns.pop(); if (!P(x) || P(x).eliminated) continue;
+      const x = state.extraTurns.pop(); const xid = (state.extraIds || []).pop() || null; if (!P(x) || P(x).eliminated) continue;
       // Trouble in Pairs: "if an opponent would begin an extra turn, that player skips that turn instead"
       const stop = fxOppsOf(x).map(P).filter(Boolean).flatMap(p => p.zones.battlefield).find(c => !c.faceDown && ((fxOf(c) || {}).statics || []).some(st => st.oppSkipExtra && st.status === 'auto'));
       if (stop) { log(`${nm(stop)}: ${pname(x)} ${x === 'me' ? 'skip' : 'skips'} that extra turn.`); continue; }
-      next = x;
+      next = x; nextExtra = xid;
     }
     if (next) { if (!state.turnResume) state.turnResume = state.activeSeat; log(`${next === 'me' ? 'You take' : pname(next) + ' takes'} an extra turn.`); }
     else { const from = state.turnResume && P(state.turnResume) ? state.turnResume : state.activeSeat; state.turnResume = null; next = nextAliveSeat(from); }
     const prevSeat = state.activeSeat;
     if (!(P(next) && P(next).isDummy)) { dayNightAdvance(prevSeat); state.turn++; }
     state.activeSeat = next;
+    state.curExtraId = nextExtra;
     state.phase = 'untap'; state.phaseIdx = 0;
     playAudioSound('phase_step');
     if (state.mode === 'mp') {
@@ -5730,6 +5731,8 @@ const Arena = (() => {
         const o = op.to === 'you' ? { kind: 'player', seat: ctx.controller } : (fxCardsOf(fxRef(op.to, ctx)).concat([fxRef(op.to, ctx)]).find(x => x && x.kind === 'player'));
         if (!o || !P(o.seat)) return;
         (state.extraTurns || (state.extraTurns = [])).push(o.seat);
+        // each extra turn gets an id, so "that turn's end step" (Final Fortune) finds it
+        state.extraSeq = (state.extraSeq || 0) + 1; (state.extraIds || (state.extraIds = [])).push(state.extraSeq); ctx.extraId = state.extraSeq;
         log(`${o.seat === 'me' ? 'You take' : pname(o.seat) + ' takes'} an extra turn after this one.`); return;
       }
       case 'extraCombatUntap':
@@ -6982,9 +6985,10 @@ const Arena = (() => {
       case 'delayed':
         state.fxDelayed = state.fxDelayed || [];
         state.fxDelayed.push({ when: op.when, text: op.text || null, ops: op.ops, controller: ctx.controller, srcUid: ctx.srcUid, srcName: ctx.srcName, targets: ctx.targets, x: ctx.x, created: (ctx.created || []).slice(), found: (ctx.found || []).slice(), exiled: (ctx.exiled || []).slice(), turn: state.turn, phase: state.phase });
+        if (op.when === 'extraEnd') state.fxDelayed[state.fxDelayed.length - 1].extraId = ctx.extraId || null;
         if (op.when === 'combatDamageBy') { const pl = fxPlayersOf(fxRef(op.watch, ctx))[0]; state.fxDelayed[state.fxDelayed.length - 1].watchSeat = pl ? pl.seat : null; }
         if (op.when === 'dies' || op.when === 'combatDamage' || op.when === 'ltb') { const w = fxCardsOf(fxRef(op.watch, ctx))[0]; state.fxDelayed[state.fxDelayed.length - 1].watchUid = w ? w.uid : null; }
-        log(`${escapeHtml(ctx.srcName)}: a delayed effect waits for ${{ nextUpkeep: 'the next upkeep', nextEnd: 'the next end step', yourUpkeep: 'your next upkeep', yourEnd: 'your next end step', dies: 'that creature to die this turn', ltb: 'that token to leave the battlefield', combatDamage: 'that creature to deal combat damage to a player this turn', endCombat: 'end of combat' }[op.when] || 'later'}.`);
+        log(`${escapeHtml(ctx.srcName)}: a delayed effect waits for ${{ nextUpkeep: 'the next upkeep', nextEnd: 'the next end step', yourUpkeep: 'your next upkeep', yourEnd: 'your next end step', extraEnd: "the end step of that extra turn", dies: 'that creature to die this turn', ltb: 'that token to leave the battlefield', combatDamage: 'that creature to deal combat damage to a player this turn', endCombat: 'end of combat' }[op.when] || 'later'}.`);
         return;
       case 'attachedCopyOr': {
         // Springheart Nantuko: pay to copy the creature it's attached to; if no token was made that way, the fallback token instead
@@ -7339,6 +7343,21 @@ const Arena = (() => {
         const got = await fxPick({ title: `${ctx.srcName}: choose permanents to phase out`, sub: 'They phase out until your next untap step.', cards: pool.map(card => ({ card })), min: 0, max: pool.length, ok: 'Phase out' });
         ctx.found = got || [];
         return;
+      }
+      case 'loseGame': {
+        // Final Fortune: the player who set it up loses (CR 104.3a)
+        const seat = ctx.controller; if (!isLocalSeat(seat) || state.gameOver) return;
+        log(`${escapeHtml(ctx.srcName)}: ${pname(seat)} ${seat === 'me' ? 'lose' : 'loses'} the game.`);
+        eliminate(seat, `${ctx.srcName}`, '104.3a');
+        return;
+      }
+      case 'shareKws': {
+        // Odric, Lunarch Marshal: each keyword any creature you control has, all of them gain until end of turn (checked as it resolves, CR 608.2h)
+        const seat = ctx.controller, mine = (P(seat) ? P(seat).zones.battlefield : []).filter(c => typesOf(c).isCreature);
+        const has = (c, k) => { const t = typesOf(c); if (KW_FLAG[k]) return !!t[KW_FLAG[k]]; const f = fxOf(c); return (f ? f.keywords.some(x => x.name === k) : false) || fxTempKws(c).includes(k) || (FX && !isRemoteUid(c.uid) && (((fxGrants().get(c.uid) || {}).kws) || []).includes(k)); };
+        const kws = (op.kws || []).filter(k => mine.some(c => has(c, k)));
+        if (!kws.length) { log(`${escapeHtml(ctx.srcName)}: no creature you control has any of those abilities.`); return; }
+        return fxRunOp0({ op: 'pump', to: { group: { each: 'creature', adj: [], ctrl: 'you' } }, p: 0, t: 0, kws }, ctx);
       }
       case 'payOrLose': {
         // Pact of Negation: pay at your next upkeep, or lose the game (CR 104.3, delayed trigger 603.7)
@@ -11901,7 +11920,7 @@ const Arena = (() => {
       if (fire.length) fxAfterStackChange();
     }
     if ((ev === 'upkeep' || ev === 'endStep') && state.fxDelayed && state.fxDelayed.length) {
-      const fire = state.fxDelayed.filter(d => isLocalSeat(d.controller) && !(d.turn === state.turn && d.phase === phase) && (ev === 'upkeep' ? (d.when === 'nextUpkeep' || (d.when === 'yourUpkeep' && active === d.controller)) : (d.when === 'nextEnd' || (d.when === 'yourEnd' && active === d.controller))));
+      const fire = state.fxDelayed.filter(d => isLocalSeat(d.controller) && !(d.turn === state.turn && d.phase === phase) && (ev === 'upkeep' ? (d.when === 'nextUpkeep' || (d.when === 'yourUpkeep' && active === d.controller)) : (d.when === 'nextEnd' || (d.when === 'yourEnd' && active === d.controller) || (d.when === 'extraEnd' && d.extraId && state.curExtraId === d.extraId))));
       if (!fire.length) return;
       state.fxDelayed = state.fxDelayed.filter(d => !fire.includes(d));
       fire.forEach(d => {
@@ -12197,7 +12216,7 @@ const Arena = (() => {
     const pr = FX.protTokens(String(k).slice(11));
     if (pr) pr.forEach(q => { if (q !== 'choice') (t.prot || (t.prot = [])).push(q); });
   }
-  var fxKwOk = (k) => !!KW_FLAG[k] || /^protection from [a-z]+(?:[ &][a-z]+)*$/.test(String(k)) || /^(?:(?:island|swamp|forest|mountain|plains)walk|nonbasic landwalk)$/.test(String(k));
+  var fxKwOk = (k) => !!KW_FLAG[k] || /^(?:skulk|fear|intimidate|shadow|horsemanship)$/.test(String(k)) || /^protection from [a-z]+(?:[ &][a-z]+)*$/.test(String(k)) || /^(?:(?:island|swamp|forest|mountain|plains)walk|nonbasic landwalk)$/.test(String(k));
   // Protection (CR 702.16): does this card have protection from that source? (damage, enchanting/equipping, blocking, targeting)
   function fxProtFrom(c, src) {
     if (!c || !src || c.uid === src.uid || !fxOn()) return false;
