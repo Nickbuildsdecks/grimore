@@ -659,6 +659,8 @@
     // addendum: the spell resolves in the main phase it was cast in, so checking the phase now is the same test
     if (/^you cast (?:~|this spell) during your main phase$/.test(t)) return { castMain: true };
     if (/^you control (?:your commander|a commander)$/.test(t)) return { ctrlCommander: true };
+    // Agent of Treachery: "if you control three or more permanents you don't own"
+    { const no = new RegExp(`^you control ${NUM} or more permanents you don't own$`).exec(t); if (no && typeof num(no[1]) === 'number') return { ctrlNotOwnMin: num(no[1]) }; }
     if ((m = new RegExp(`^there are ${NUM} or more (creatures|artifacts|lands|permanents) on the battlefield$`).exec(t))) return { count: [{ each: m[2].replace(/s$/, ''), adj: [] }], min: num(m[1]) };
     if ((m = new RegExp(`^you control ${NUM} or more lands with different names$`).exec(t))) return { landNamesMin: num(m[1]) };
     // Massacre Girl, Known Killer: "if its toughness was less than 1" (last known information, CR 608.2h)
@@ -889,6 +891,8 @@
     [/^whenever a creature you control deals combat damage to (that player|@t\d+) this turn, (.+)$/, (m, ctx) => { const w = readRef(m[1], ctx); const sub = w && parseEffect(m[2], null, { evAmt: true }); return sub && sub.status === 'auto' && sub.ops.length && !(sub.targets || []).length ? [{ op: 'delayed', when: 'combatDamageBy', watch: w, ops: sub.ops }] : null; }],
     // Time Warp, Temporal Mastery, Nexus of Fate: an extra turn after this one (CR 500.7)
     [/^(?:you )?take an extra turn after this one$/, () => [{ op: 'extraTurn', to: 'you' }]],
+    // Teferi, Master of Time: "take two extra turns after this one"
+    [/^(?:you )?take two extra turns after this one$/, () => [{ op: 'extraTurn', to: 'you' }, { op: 'extraTurn', to: 'you' }]],
     [/^(@t\d+) takes an extra turn after this one$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'extraTurn', to }] : null; }],
     // Moraug: "at the beginning of that combat, untap all creatures you control"
     [/^at the beginning of that combat, untap all creatures you control$/, () => [{ op: 'extraCombatUntap' }]],
@@ -3144,6 +3148,10 @@
     // Rest in Peace, Leyline of the Void, Dauthi Voidwalker: a replacement effect on the way to a graveyard (CR 614.1a)
     if ((m = /^if a card(?: or token)? would be put into (a|an opponent's) graveyard from anywhere, (?:exile it instead|instead exile it with a void counter on it)$/.exec(line))) return { kind: 'static', text: line, graveExile: { who: m[1] === 'a' ? 'all' : 'opp', counter: /void counter/.test(line) ? 'void' : null }, status: 'auto' };
     // The Darkness Crystal, Kalitas: an opponent's nontoken creature is exiled instead of dying (CR 614.1a), so it never dies
+    // Teferi, Master of Time: loyalty abilities at instant speed on any player's turn (CR 606.3)
+    if (/^you may activate loyalty abilities of ~ on any player's turn any time you could cast an instant$/.test(line)) return { kind: 'static', text: line, self: { loyaltyInstant: true }, status: 'auto' };
+    // Liesa, Forgotten Archangel: any creature an opponent controls, tokens too (CR 614.1a)
+    if (/^if a creature an opponent controls would die, exile it instead$/.test(line)) return { kind: 'static', text: line, oppDieExile: { gain: 0, zombie: false, tokens: true }, status: 'auto' };
     if ((m = /^if a nontoken creature an opponent controls would die, instead exile (?:it|that card)(?: and you gain (\d+) life| and create a tapped 2\/2 black zombie creature token)$/.exec(line))) return { kind: 'static', text: line, oppDieExile: { gain: m[1] ? +m[1] : 0, zombie: /zombie/.test(line) }, status: 'auto' };
     // the Leylines (CR 103.6a)
     if (/^if ~ is in your opening hand, you may begin the game with it on the battlefield$/.test(line)) return { kind: 'static', text: line, leyline: true, status: 'auto' };
@@ -3177,6 +3185,9 @@
     if ((m = /^untap all (artifacts|creatures|lands) you control during each other player's untap step$/.exec(line))) return { kind: 'static', text: line, seedborn: m[1].replace(/s$/, ''), status: 'auto' };
     // Knight of Meadowgrain-style "as ~ enters, choose a color. ~ has protection from the chosen color" (CR 702.16)
     if (line === '~ has protection from the chosen color') return { kind: 'static', text: line, protChosenColor: true, status: 'auto' };
+    // Serra's Emissary: "you have protection from the chosen card type", "creatures you control have protection from the chosen card type" (CR 702.16)
+    if (line === 'you have protection from the chosen card type') return { kind: 'static', text: line, protChosenTypeYou: true, status: 'auto' };
+    if (line === 'creatures you control have protection from the chosen card type') return { kind: 'static', text: line, protChosenTypeMine: true, status: 'auto' };
     // Heraldic Banner, Caged Sun: "creatures you control of the chosen color get +1/+0"
     if ((m = /^(other )?creatures you control of the chosen color get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; if (!m[4] || kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], color: '@chosen', p: +m[2], t: +m[3], kws }, status: 'auto' }; }
     // Cover of Darkness: "creatures of the chosen type have fear" (everyone's)
@@ -3259,6 +3270,15 @@
     }
     if (/^if one or more tokens would be created, twice that many of those tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { tokenMultAll: 2 }, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on a creature, twice that many \+1\/\+1 counters are put on that creature instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneMultAll: 2 }, status: 'auto' };
+    // Winding Constrictor: counters of any kind on your artifacts and creatures, and counters you get (CR 614.1a)
+    if (/^if one or more counters would be put on an artifact or creature you control, that many plus one of each of those kinds of counters are put on it instead$/.test(line)) return { kind: 'static', text: line, repl: { counterAddArtCr: 1 }, status: 'auto' };
+    if (/^if you would get one or more counters, you get that many plus one instead$/.test(line)) return { kind: 'static', text: line, repl: { counterAddMe: 1 }, status: 'auto' };
+    // Bruvac the Grandiloquent: an opponent mills twice that many
+    if (/^if an opponent would mill one or more cards, they mill twice that many cards instead$/.test(line)) return { kind: 'static', text: line, millMult: 2, status: 'auto' };
+    // Thunderfoot Baloth: "~ gets +2/+2 and other creatures you control get +2/+2 and have trample"
+    { const so = /^~ gets ([+-]\d+)\/([+-]\d+) and other creatures you control get ([+-]\d+)\/([+-]\d+)(?: and have (.+))?$/.exec(line); if (so) { const kws = so[5] ? kwSplit(so[5]) : []; if (!so[5] || kws.length) return { kind: 'static', text: line, self: { p: +so[1], t: +so[2], kws: [] }, buff: { who: 'mine', other: true, subtype: null, color: null, p: +so[3], t: +so[4], kws }, status: 'auto' }; } }
+    // Frenzied Baloth: "combat damage can't be prevented" (CR 615.12)
+    if (/^combat damage can't be prevented$/.test(line)) return { kind: 'static', text: line, noPrevCombat: true, status: 'auto' };
     if (/^if an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead$/.test(line)) return { kind: 'static', text: line, repl: { counterMult: 2 }, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on an artifact or creature you control, that many plus one \+1\/\+1 counters are put on (?:it|that permanent) instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneAdd: 1, artCr: true }, status: 'auto' };   // Ozolith
     if (/^if one or more \+1\/\+1 counters would be put on a (?:creature|permanent) you control, that many plus one \+1\/\+1 counters are put on (?:it|that (?:creature|permanent)) instead$/.test(line)) return { kind: 'static', text: line, repl: /a permanent you control/.test(line) ? { plusOneAdd: 1, perm: true } : { plusOneAdd: 1 }, status: 'auto' };
@@ -3657,7 +3677,7 @@
     if (/^if you tap a permanent for mana, it produces (?:twice|three times) as much of that mana instead$|^for each \{[wubrg]\} in a cost, you may pay 2 life rather than pay that mana$|^(?:nonartifact |noncreature |creature |artifact )?spells you cast have (?:improvise|convoke|delve|affinity for artifacts)$|^activated abilities of (?:creatures|artifacts|lands|permanents|planeswalkers|[a-z]+s) you control cost \{\d+\} less to activate(?:\. this effect can't reduce the mana in that cost to less than one mana)?$/.test(line)) return { kind: 'static', text: line, status: 'none' };
     // As Foretold: an alternative cost is a casting permission; mana is paid by tapping, so there is nothing to enforce
     if (/^once each turn, you may pay \{0\} rather than pay the mana cost for a spell you cast with mana value x or less, where x is the number of \w+ counters on ~$/.test(line)) return { kind: 'static', text: line, status: 'none' };
-    if (/^(?:~|this spell) costs \{|^spells? .* cost \{|^spells cost \{\d+\} (?:less|more) to cast$|^each spell costs \{\d+\} more to cast except during its controller's turn$|^each spell you cast that's .* costs \{\d+\} (?:less|more) to cast$|^equipment you control have equip \{0\} as long as you control three or more artifacts$|^(?:[a-z]+ )+spells?(?: [a-z0-9 ]+?)? cost \{\d+\} (?:less|more)|^as an additional cost to cast (?:this spell|~)|^you may cast spells from your hand without paying their mana costs$|^~ can't be countered$|^this spell can't be countered$|^you may cast ~ |^flash$/.test(line)) {
+    if (/^(?:~|this spell) costs \{|^spells? .* cost \{|^spells cost \{\d+\} (?:less|more) to cast$|^each spell costs \{\d+\} more to cast except during its controller's turn$|^each spell you cast that's .* costs \{\d+\} (?:less|more) to cast$|^equipment you control have equip \{0\} as long as you control three or more artifacts$|^(?:[a-z]+ )+spells?(?: [a-z0-9 ]+?)? cost \{\d+\} (?:less|more)|^as an additional cost to cast (?:this spell|~)|^you may cast spells from your hand without paying their mana costs$|^you may cast [a-z]+ spells without paying their mana costs$|^during your turn, spells you cast cost \{\d+\} less to cast for each creature you control with power \d+ or greater$|^~ can't be countered$|^this spell can't be countered$|^you may cast ~ |^flash$/.test(line)) {
       // cost changes and casting permissions: nothing for the table to enforce (mana is paid by tapping)
       if (/^as an additional cost to cast/.test(line)) {
         const add = /additional cost to cast (?:this spell|~), (.+)$/.exec(line);
