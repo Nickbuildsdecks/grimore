@@ -3358,8 +3358,9 @@ async function suiteRules(browser, base, r) {
     await page.evaluate(() => { Arena._state().players.me.landsThisTurn = 0; });
     const land = await inject('Test Plains', 'Basic Land — Plains', '({T}: Add {W}.)'); await wait(page, 300);
     await handCard(land).click(); await wait(page, 600); await drain();
-    const ec = await page.evaluate(() => { const e = Arena._state().extraCombat; return e ? { n: e.n, untap: e.untap || [] } : null; });
-    assert(ec && ec.n === 1 && ec.untap.includes('me'), 'a land entering in your main phase should add one combat that untaps your creatures: ' + JSON.stringify(ec));
+    // "there's an additional combat phase after this phase" comes right after this main phase, with no extra main phase (CR 500.8)
+    const ec = await page.evaluate(() => { const e = Arena._state().extraCombat; return e ? { n: e.n || 0, chain: e.chain || 0, untap: e.untap || [] } : null; });
+    assert(ec && ec.n + ec.chain === 1 && ec.untap.includes('me'), 'a land entering in your main phase should add one combat that untaps your creatures: ' + JSON.stringify(ec));
     await page.evaluate(() => { Arena._state().extraCombat = null; });
     await tidy([moraug, vet, land]);
     // Mechanized Production: at your upkeep it copies the enchanted artifact; seven of a name is not a win
