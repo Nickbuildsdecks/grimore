@@ -543,7 +543,7 @@
     if ((m = /^(?:(\d+) plus )?the sacrificed (?:creature|permanent|artifact)'s mana value(?: plus (\d+))?$/.exec(t))) { const r = { sacrificedMv: true }; const k = +(m[1] || m[2] || 0); if (k) r.plus = k; return r; }
     // Summon: Bahamut: "the total mana value of other permanents you control"
     if ((m = /^the total mana value of (.+)$/.exec(t))) { const gs = readGroups(m[1]); return gs ? { sumMv: gs } : null; }
-    if ((m = /^the greatest power among (.+)$/.exec(t))) { const g = readGroup(m[1]); return g && g !== 'you' && g.each !== 'player' ? { maxPower: g } : null; }
+    if ((m = /^the greatest power among (.+)$/.exec(t))) { let g = readGroup(m[1]); if (!g) { const gs = readGroups(m[1]); if (gs && gs.length === 1) g = gs[0]; } return g && g !== 'you' && g.each !== 'player' ? { maxPower: g } : null; }
     if ((m = /^the greatest toughness among (.+)$/.exec(t))) { const g = readGroup(m[1]); return g && g !== 'you' && g.each !== 'player' ? { maxTough: g } : null; }
     if ((m = /^the number of (.+)$/.exec(t))) { const gs = readGroups(m[1]); return gs ? { count: gs } : null; }
     return null;
@@ -833,7 +833,7 @@
     }
     return out.length ? out : null;
   }
-  const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|fear|intimidate|skulk|indestructible|hexproof|shroud|infect|wither|defender|prowess|decayed|undying|persist|changeling|ward \\{\\d+\\}|ward—pay \\d+ life|ward—discard a card|nonbasic landwalk|(?:island|swamp|forest|mountain|plains)walk|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
+  const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|fear|intimidate|skulk|indestructible|hexproof|shroud|infect|wither|defender|prowess|decayed|undying|persist|changeling|toxic \\d+|annihilator \\d+|bushido \\d+|shadow|horsemanship|ward \\{\\d+\\}|ward—pay \\d+ life|ward—discard a card|nonbasic landwalk|(?:island|swamp|forest|mountain|plains)walk|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
   const MYRIAD_TRIG = () => ({ kind: 'trigger', text: 'myriad', event: ['attack'], effect: { targets: [], ops: [{ op: 'myriad' }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
   function FIREBEND_TRIG(n) { const t = 'add ' + '{r}'.repeat(n); return { kind: 'trigger', text: 'firebending ' + n, event: ['attack'], effect: { targets: [], ops: [{ op: 'manaNote', text: t, until: 'end of combat' }], unparsed: [], status: 'auto', text: t }, status: 'auto' }; }
   function kwSplit(s, walk) { s = String(s).replace(/protection from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `protection from ${a}&from `).replace(/&from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `&from ${a}&from `);
@@ -905,6 +905,8 @@
     [/^return that card to your hand$/, (m, ctx) => { const r = readRef('that card', ctx); return r ? [{ op: 'toHand', to: r }] : null; }],
     [/^return to your hand (@t\d+)$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'toHand', to: r }] : null; }],
     [/^return (@t\d+|~) (?:from your graveyard )?to (?:your|its owner's) hand$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'toHand', to: r }] : null; }],
+    // Colossal Grave-Reaver: "put one of them onto the battlefield" (one of the milled creature cards)
+    [/^put one of them onto the battlefield( tapped)?$/, (m, ctx) => ctx.batchEv ? [{ op: 'reanimatePick', kind: ctx.batchKind || null, tapped: !!m[1] }] : null],
     [/^put them onto the battlefield( tapped)?$/, (m, ctx) => ctx.batchEv ? [{ op: 'reanimate', to: { evBatchAny: true }, tapped: !!m[1], fromGrave: true }] : null],
     [/^return that card to the battlefield under your control( tapped)?$/, (m, ctx) => ctx.attachedEv ? [{ op: 'reanimate', to: { ev: true }, tapped: !!m[1] }] : null],
     [/^return (@t\d+) (?:from your graveyard )?to the battlefield tapped and attacking$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: true, attacking: true }] : null; }],
@@ -1140,7 +1142,7 @@
     [new RegExp(`^(@t\\d+|~) gets? ${NUM} ([+-]1/[+-]1) counters?$`), (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'counters', to, kind: m[3], amt: amount(m[2], ctx) }] : null; }],
     // tap / untap
     [/^(tap|untap) (.+?)(?:\. (?:it|that creature|those creatures) doesn't untap during its controller's next untap step)?$/, (m, ctx) => { const parts = m[2].split(/ and (?=@t)/); const ops = []; for (const p of parts) { const r = readRef(p, ctx); if (!r) return null; ops.push({ op: m[1], to: r }); } return ops; }],
-    [/^(@t\d+|it|that creature|those creatures) (?:doesn't|don't) untap during (?:its|their) controller'?s'? next untap step$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'freeze', to: r }] : null; }],
+    [/^(@t\d+|it|that creature|that land|that permanent|those creatures) (?:doesn't|don't) untap during (?:its|their) controller'?s'? next untap step$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'freeze', to: r }] : null; }],
     // sacrifice
     [/^(?:(you|each player|@t\d+|its owner) )?shuffles? (?:your|their|his or her) graveyard into (?:your|their|his or her) library$/, (m, ctx) => { const w = !m[1] || m[1] === 'its owner' ? { you: true } : readRef(m[1], ctx); return w ? [{ op: 'shuffleGraveIn', who: w }] : null; }],
     // All Is Dust, Bane of Progress-style "sacrifices all X they control" (CR 701.21: sacrifice ignores indestructible)
@@ -1287,6 +1289,8 @@
     // the table keeps no mana pool between steps: mana you add is spent by hand, so keeping it is already the case
     [/^keep mana this turn$/, () => [{ op: 'mana' }]],
     // Cyberdrive Awakener, Rise and Shine: noncreature artifacts become creatures with a base size
+    // Tezzeret the Seeker: "artifacts you control become artifact creatures with base power and toughness 5/5 until end of turn" (every artifact, creatures too)
+    [/^artifacts you control become artifact creatures with base (?:pt|power and toughness) (\d+)\/(\d+) until end of turn$/, (m) => [{ op: 'animate', to: { group: { each: 'artifact', ctrl: 'you' } }, p: +m[1], t: +m[2], kws: [], artifact: true }]],
     [/^each noncreature artifact you control becomes a (\d+)\/(\d+) artifact creature until end of turn$/, (m) => [{ op: 'animate', to: { group: { each: 'artifact', adj: ['noncreature'], ctrl: 'you' } }, p: +m[1], t: +m[2], kws: [], artifact: true }]],
     [/^put those counters on ~$/, () => [{ op: 'takeEvCounters' }]],
     // Resourceful Defense: the counters the permanent had as it left go on the target
@@ -1357,6 +1361,8 @@
     [/^put any number of (.+?) cards from your hand onto the battlefield( tapped)?$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; ctx.last = 'found'; return [Object.assign({ op: 'putFromHand', tapped: !!m[2], any: true }, f)]; }],
     // Kodama of the East Tree: "a permanent card with equal or lesser mana value" than the one that entered
     [/^put an? (.+?) card with equal or lesser mana value from your hand onto the battlefield$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; ctx.last = 'found'; return [Object.assign({ op: 'putFromHand', tapped: false, mvMaxEv: true, tagSrc: true }, f)]; }],
+    // Anticausal Vestige: "a permanent card with mana value less than or equal to the number of lands you control"
+    [/^put (?:a|an|up to one) (.+?) card with mana value (?:(\d+) or less|less than or equal to (.+?)) from your hand onto the battlefield( tapped)?$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; const cap = m[2] != null ? { mvMax: +m[2] } : (() => { const a = readCount(m[3], ctx); return a ? { mvMaxAmt: a } : null; })(); if (!cap) return null; ctx.last = 'found'; return [Object.assign({ op: 'putFromHand', tapped: !!m[4] }, f, cap)]; }],
     [/^put (?:a|an|up to one) (.+?) cards? from your hand onto the battlefield( tapped)?$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; ctx.last = 'found'; return [Object.assign({ op: 'putFromHand', tapped: !!m[2] }, f)]; }],
     // Takenuma, Satyr Wayfinder: "return a creature card from your graveyard to your hand" (no target)
     // Lively Dirge: "return up to two creature cards with total mana value 4 or less from your graveyard to the battlefield" (chosen on resolution)
@@ -1510,6 +1516,13 @@
     [/^distribute (\w+) ([+-]\d+\/[+-]\d+) counters among (@t\d+)$/, (m, ctx) => { const to = readRef(m[3], ctx); const n = num(m[1]); return to && to.t != null && n ? [{ op: 'counters', kind: m[2], amt: { n }, to, divided: true }] : null; }],
     [/^(~|it|[a-z]+) deals (\d+|x) damage divided as you choose among (@t\d+)$/, (m, ctx) => { const to = readRef(m[3], ctx); return to && to.t != null ? [{ op: 'damage', amt: m[2] === 'x' ? { x: true } : { n: +m[2] }, to, divided: true }] : null; }],
     [/^an opponent gains control of ~$/, () => [{ op: 'giveControl' }]],
+    // Legion Warboss: "that token gains haste until end of turn and attacks this combat if able"
+    [/^(?:it|that token|the token|those tokens|they) gains? haste until end of turn and attacks? this combat if able$/, (m, ctx) => ctx.last === 'created' ? [{ op: 'pump', to: { created: true }, p: 0, t: 0, kws: ['haste'] }, { op: 'flagEOT', to: { created: true }, flag: 'mustAttack' }] : null],
+    // Insurrection: "untap all creatures and gain control of them until end of turn. they gain haste until end of turn."
+    [/^untap-and-steal-all-creatures$/, (m, ctx) => { ctx._allCr = true; return [{ op: 'untap', to: { group: { each: 'creature', adj: [], ctrl: 'you' } } }, { op: 'control', to: { group: { each: 'creature', adj: [] } }, eot: true, untap: true, haste: true }]; }],
+    [/^they gain haste until end of turn$/, (m, ctx) => ctx._allCr ? [{ op: 'pump', to: { group: { each: 'creature', adj: [], ctrl: 'you' } }, p: 0, t: 0, kws: ['haste'] }] : null],
+    // Humble Defector: "target opponent gains control of ~" (CR 108.4)
+    [/^(@t\d+) gains control of ~$/, (m, ctx) => { const r = readRef(m[1], ctx); return r && r.t != null ? [{ op: 'giveControl', to: r }] : null; }],
     // Insurrection, Mob Rule: "gain control of all creatures (target opponent controls) until end of turn. untap them. they gain haste"
     [/^gain control of all (.+?) until end of turn$/, (m, ctx) => { const r = readRef('all ' + m[1], ctx); if (!r || !r.group) return null; ctx.lastGroup = r.group; ctx.last = null; return [{ op: 'control', to: r, eot: true }]; }],
     [/^gain control of all (.+)$/, (m, ctx) => { const r = readRef('all ' + m[1], ctx); return r && r.group ? [{ op: 'control', to: r }] : null; }],
@@ -1675,6 +1688,9 @@
     // Praetor's Grasp: one search-and-exile, kept as one clause
     s = s.replace(/^(search @t\d+'s library for .+?) and exile (?:it|that card) face down$/, '$1 and-exile-face-down');
     s = s.replace(/ loses (\w+) life and you gain that much life$/, ' loses $1 life and you gain life equal to the life lost this way');
+    s = s.replace(/^untap all creatures and gain control of them until end of turn$/, 'untap-and-steal-all-creatures');   // Insurrection: one act
+    // Ghalta and Mavren: "create a tapped and attacking x/x green dinosaur creature token with trample, where x is ..."
+    s = s.replace(/^create (an?|one|two|three|four|five|x|\d+) tapped and attacking (.+? tokens?(?: with [^,]+?)?)((?:, where x is .+)?)$/, "create $1 $2 that's tapped and attacking$3");
     // Suture Priest: "have that player lose 1 life" is that player losing it
     // Kardur: "until your next turn, creatures your opponents control attack each combat if able and attack a player other than you if able" is goad (CR 701.15)
     s = s.replace(/^until your next turn, creatures your opponents control attack each combat if able and attack a player other than you if able$/, 'goad all creatures you don\'t control');
@@ -1893,7 +1909,7 @@
     // Traverse the Outlands: "search your library for up to x basic land cards, where x is .... put them onto the battlefield tapped, then shuffle"
     for (let i = 0; i + 1 < sents.length; i++) {
       const tm = /^(search your library for up to x [a-z ]+? cards), (where x is .+?)\.?$/.exec(String(sents[i]).trim());
-      const tn = tm && /^put them onto the battlefield( tapped)?(?:, then shuffle)?\.?$/.exec(String(sents[i + 1]).trim());
+      const tn = tm && /^put (?:them|those cards) onto the battlefield( tapped)?(?:, then shuffle)?\.?$/.exec(String(sents[i + 1]).trim());
       if (tm && tn) sents.splice(i, 2, `${tm[1]}, put them onto the battlefield${tn[1] || ''}, then shuffle, ${tm[2]}`);
     }
     // Eldritch Evolution, Birthing Pod, Neoform: the found card goes onto the battlefield in the next sentence, and its
@@ -2093,6 +2109,8 @@
       // Alexios: "that player gains control of ~, untaps it, and puts a +1/+1 counter on it" (the upkeep's active player)
       if (/^that player gains control of ~, untaps it, and puts a \+1\/\+1 counter on it$/.test(s) && ctx.thatPlayer === 'caster') { eff.ops.push({ op: 'giveControl', to: 'active', untap: true, counter: '+1/+1' }); ctx.last = 'self'; continue; }
       if (/^it gains haste until end of turn$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'giveControl' && eff.ops[eff.ops.length - 1].to === 'active') { eff.ops[eff.ops.length - 1].haste = true; continue; }
+      // Hit the Mother Lode: treasures for the difference between 10 and the discovered card's mana value
+      { const hm = /^if the discovered card's mana value is less than (\d+), create a number of (tapped )?treasure tokens equal to the difference$/.exec(s); if (hm && eff.ops.some(o => o.op === 'cascade' && o.discover)) { eff.ops.push({ op: 'tokens', amt: { discoverDiff: +hm[1] }, tapped: !!hm[2], named: 'Treasure' }); continue; } }
       if (/^(?:it|~) untaps$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'giveControl') { eff.ops[eff.ops.length - 1].untap = true; continue; }
       // Heat Shimmer, Twinflame: "that token gains haste" / "those tokens gain haste" (no duration: it lasts, CR 611.2a)
       if (/^(?:that token|those tokens|the tokens?) gains? haste$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'copyToken') { eff.ops[eff.ops.length - 1].haste = true; ctx.last = 'created'; continue; }
@@ -2128,6 +2146,8 @@
       { const lo = eff.ops[eff.ops.length - 1], ro = lo && lo.op === 'delayed' && (lo.ops || []).find(o => o.op === 'reanimate'); if (ro && /^if it entered under your control, put a \+1\/\+1 counter on ~$/.test(s)) { lo.ops.push({ op: 'if', cond: { refUnderYou: ro.to }, ops: [{ op: 'counters', to: { self: true }, kind: '+1/+1', amt: { n: 1 } }] }); continue; } }
       // Planar Genesis: "if you don't, put a card from among them into your hand"
       { const lo = eff.ops[eff.ops.length - 1]; if (lo && lo.op === 'dig' && lo.take && lo.take.upTo && !lo.take.orElse && /^if you don't, put a card from among them into your hand$/.test(s)) { lo.take.orElse = { n: 1, dest: 'hand' }; continue; } }
+      // Ancient Brass Dragon: after the d20, creature cards from any graveyards whose mana values add up to the result or less (targets chosen once the roll is known, CR 603.12)
+      if (ctx.rolled && /^when you do, put any number of target creature cards with total mana value x or less from graveyards onto the battlefield under your control, where x is the result$/.test(s)) { eff.ops.push({ op: 'reanimateMvTotal', kind: 'creature', amt: { roll: true } }); continue; }
       // "you may discard a card. when you do, X": a reflexive trigger (CR 603.12); its targets are chosen when it triggers
       if ((m0 = /^when you do, (.+)$/.exec(s)) && eff.ops.length) {
         const prev = [];
@@ -2289,6 +2309,10 @@
       }
       // Parting Gust: "exile target nontoken creature. ... return that creature to the battlefield" means the exiled card (CR 400.7)
       { const lo = eff.ops[eff.ops.length - 1]; if (lo && lo.op === 'exile' && lo.to && lo.to.t != null && !lo.untilLeaves) s = s.replace(/\breturn that creature to the battlefield under its owner's control\b/, "return that card to the battlefield under its owner's control"); }
+      // Battle Angels of Tyr: "draw a card if that player has more cards in hand than each other player" (each check stands alone)
+      { const mm = /^(?:then )?(.+?) if (that player|defending player) (has more cards in hand|controls more lands|has more life) than each other player$/.exec(s);
+        if (mm) { const who = readRef(mm[2], ctx), sub = who && parseEffect(mm[1], null, { thatPlayer: ctx.thatPlayer, evAmt: ctx.evAmt });
+          if (sub && sub.status === 'auto' && !(sub.targets || []).length) { eff.ops.push({ op: 'if', cond: { mostOf: /hand/.test(mm[3]) ? 'hand' : /lands/.test(mm[3]) ? 'lands' : 'life', who }, ops: sub.ops }); continue; } } }
       if ((m0 = /^if (.+?), (.+)$/.exec(s)) && !/^if (?:you do|you don't|~ was kicked|this spell was kicked|it was kicked|~ was bargained|this spell was bargained|it was bargained|the gift was promised)/.test(s)) {
         const cond = parseCond(m0[1]);
         if (cond && condOps(cond, m0[2], eff, ctx)) continue;
@@ -2702,7 +2726,7 @@
     if (trig.event.includes('attachedDies')) effHint = Object.assign({}, effHint || {}, { attachedEv: true });
     if (trig.event.includes('cast') || trig.event.includes('oppCast')) effHint = Object.assign({}, effHint || {}, { castEv: true });
     if (trig.event.includes('activate')) effHint = Object.assign({}, effHint || {}, { actEv: true });   // "copy that spell": the spell that was cast
-    if (trig.batch) effHint = Object.assign({}, effHint || {}, { batchEv: true });
+    if (trig.batch) effHint = Object.assign({}, effHint || {}, { batchEv: true }, trig.filter && trig.filter.kind ? { batchKind: trig.filter.kind } : {});
     // Ingenious Artillerist: "whenever one or more artifacts you control enter, ~ deals that much damage" (that many objects, CR 603.2c)
     if (trig.batch && trig.event.includes('etbOther')) effHint = Object.assign({}, effHint || {}, { evAmt: true });
     if (trig.filter && trig.filter.toYou) effHint = Object.assign({}, effHint || {}, { last: 'ev' });

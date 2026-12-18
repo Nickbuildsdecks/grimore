@@ -5613,6 +5613,7 @@ const Arena = (() => {
     if (a.oppsDrewMin) return fxOppsOf(ctx.controller).filter(s => fxDrewTurn(s) >= a.oppsDrewMin).length;
     if (a.oppsLandsMin) return fxOppsOf(ctx.controller).filter(s => fxLandsEnteredTurn(s) >= a.oppsLandsMin).length;
     if (a.evMv) return ctx.evMv || 0;
+    if (a.discoverDiff) return ctx.discoveredMv == null ? 0 : Math.max(0, a.discoverDiff - ctx.discoveredMv);   // Hit the Mother Lode
     if (a.drewTurn) return fxDrewTurn(ctx.controller);   // Proft's Eidetic Memory
     // converge (an ability word, CR 207.2c): the colors of mana the caster said they spent
     if (a.colorsSpent) { const it = cardByUid(ctx.itemUid); return it ? it._convergeN || 0 : 0; }
@@ -6292,6 +6293,46 @@ const Arena = (() => {
         log(`${escapeHtml(ctx.srcName)} put ${nm(c)} onto the battlefield.`);
         return;
       }
+      case 'reanimateMvTotal': {
+        // Ancient Brass Dragon: any number of creature cards from all graveyards whose mana values add up to X or less, under your control
+        const cap = Math.max(0, fxAmount(op.amt, ctx) || 0), mvOf = (x) => x.isToken ? 0 : (x.cmc || 0);
+        const pool = [];
+        Object.keys(state.players).forEach(s => { const q = P(s); if (!q || q.eliminated) return; (q.zones.graveyard || []).forEach(x => { if (typesOf(x).isCreature && mvOf(x) <= cap) pool.push(x); }); });
+        if (!pool.length) { log(`${escapeHtml(ctx.srcName)}: no creature card in a graveyard has mana value ${cap} or less.`); return; }
+        const fits = (uids) => uids.reduce((t, u) => t + mvOf(pool.find(x => x.uid === u) || {}), 0) <= cap;
+        let got = null;
+        if (fxHuman(ctx.controller)) {
+          for (let tries = 0; tries < 4; tries++) {
+            const g = await fxPick({ title: `${ctx.srcName}: put creature cards onto the battlefield`, sub: `Choose any number from any graveyards. Their total mana value has to be ${cap} or less.`, cards: pool.map(card => ({ card })), min: 0, max: pool.length, ok: 'Put them onto the battlefield', allowCancel: false });
+            if (fits(g || [])) { got = g || []; break; }
+            advise(`Those cards add up to more than ${cap} mana value. Choose again.`, 'info', '601.2c');
+          }
+          if (!got) got = [];
+        } else {
+          // the AI takes the biggest cards that still fit, opponents' first
+          got = []; let tot = 0;
+          pool.slice().sort((a, b) => mvOf(b) - mvOf(a)).forEach(x => { if (tot + mvOf(x) > cap) return; got.push(x.uid); tot += mvOf(x); });
+        }
+        if (!got.length) { log(`${escapeHtml(ctx.srcName)}: no cards chosen.`); return; }
+        const saved = ctx.found; ctx.found = got;
+        await fxRunOp0({ op: 'reanimate', to: { found: true }, fromGrave: true, sacTaken: true }, ctx);
+        ctx.found = saved;
+        return;
+      }
+      case 'reanimatePick': {
+        // Colossal Grave-Reaver: one of the cards that were just put into the graveyard, if it's still there (CR 400.7)
+        const pool = fxCardsOf(fxRef({ evBatchAny: true }, ctx)).map(o => findCard(o.uid)).filter(f => f && f.zone === 'graveyard' && isLocalSeat(f.seat) && (!op.kind || (op.kind === 'creature' ? typesOf(f.card).isCreature : new RegExp('\\b' + op.kind + '\\b', 'i').test(fxTypeLine(f.card))))).map(f => f.card);
+        if (!pool.length) { log(`${escapeHtml(ctx.srcName)}: none of those cards are still in the graveyard.`); return; }
+        let pick = pool[0].uid;
+        if (pool.length > 1) {
+          if (fxHuman(ctx.controller)) { const got = await fxPick({ title: `${ctx.srcName}: put one onto the battlefield`, sub: 'Choose one of those cards.', cards: pool.map(card => ({ card })), min: 1, max: 1, ok: 'Put it onto the battlefield', allowCancel: false }); if (got && got[0]) pick = got[0]; }
+          else pick = pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0))[0].uid;
+        }
+        const saved = ctx.found; ctx.found = [pick];
+        await fxRunOp0({ op: 'reanimate', to: { found: true }, tapped: !!op.tapped, fromGrave: true }, ctx);
+        ctx.found = saved;
+        return;
+      }
       case 'reanimate':
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
           const f = findCard(o.uid); if (!f) return;
@@ -6399,7 +6440,7 @@ const Arena = (() => {
       case 'flagEOT':
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
           const f = findCard(o.uid); if (!f || f.zone !== 'battlefield') return;
-          const say = op.flag === 'noAct' ? "can't have its activated abilities activated this turn" : op.flag === 'noCombatDmg' ? 'deals and is dealt no combat damage this turn' : op.flag === 'exileDies' ? 'will be exiled instead if it would die this turn' : op.flag === 'unblockable' ? "can't be blocked this turn" : op.flag === 'blockOnlyHaste' ? "can't be blocked this turn except by creatures with haste" : "can't block this turn";
+          const say = op.flag === 'mustAttack' ? 'attacks this combat if able' : op.flag === 'noAct' ? "can't have its activated abilities activated this turn" : op.flag === 'noCombatDmg' ? 'deals and is dealt no combat damage this turn' : op.flag === 'exileDies' ? 'will be exiled instead if it would die this turn' : op.flag === 'unblockable' ? "can't be blocked this turn" : op.flag === 'blockOnlyHaste' ? "can't be blocked this turn except by creatures with haste" : "can't block this turn";
           if (!isLocalSeat(f.seat)) { if (op.flag === 'noCombatDmg') { f.card._noCD = state.turn; log(`${nm(f.card)} ${say}.`); } fxRemote(o, 'flag', { flag: op.flag }); return; }
           f.card.eotFlags = Object.assign({}, f.card.eotFlags, { [op.flag]: true });
           log(`${nm(f.card)} ${say}.`);
@@ -7928,9 +7969,11 @@ const Arena = (() => {
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
         const opps = fxOppsOf(seat).filter(s2 => P(s2) && !P(s2).eliminated);
         if (!opps.length) return;
-        let to = op.to === 'caster' ? (ctx.caster && opps.includes(ctx.caster) ? ctx.caster : null) : opps[0];
+        const tgP = op.to && typeof op.to === 'object' ? (fxRef(op.to, ctx) || []).find(o => o && o.kind === 'player') : null;
+        if (op.to && typeof op.to === 'object' && !tgP) return;
+        let to = tgP ? (opps.includes(tgP.seat) ? tgP.seat : null) : op.to === 'caster' ? (ctx.caster && opps.includes(ctx.caster) ? ctx.caster : null) : opps[0];
         if (!to) return;
-        if (op.to !== 'caster' && opps.length > 1 && fxHuman(seat)) { const v = await ask({ title: `${ctx.srcName}: which opponent gains control of it?`, fields: [{ key: 's', type: 'select', label: 'Opponent', options: opps.map(s2 => ({ label: P(s2).name || s2, value: s2 })), value: opps[0] }], ok: 'Give it', allowCancel: false }); if (v && opps.includes(v.s)) to = v.s; }
+        if (!tgP && op.to !== 'caster' && opps.length > 1 && fxHuman(seat)) { const v = await ask({ title: `${ctx.srcName}: which opponent gains control of it?`, fields: [{ key: 's', type: 'select', label: 'Opponent', options: opps.map(s2 => ({ label: P(s2).name || s2, value: s2 })), value: opps[0] }], ok: 'Give it', allowCancel: false }); if (v && opps.includes(v.s)) to = v.s; }
         const loc = findCard(ctx.srcUid);
         if (!loc || loc.zone !== 'battlefield' || loc.seat !== seat) return;
         const c = loc.card;
@@ -8481,9 +8524,9 @@ const Arena = (() => {
         // Growth Spiral: "you may put a land card from your hand onto the battlefield" (not a land drop, CR 305.4)
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
         ctx.found = [];
-        const mvCap = op.mvMaxEv ? ((cardByUid(ctx.evUid) || {}).cmc || 0) : op.mvMax;
+        const mvCap = op.mvMaxEv ? ((cardByUid(ctx.evUid) || {}).cmc || 0) : op.mvMaxAmt ? Math.max(0, fxAmount(op.mvMaxAmt, ctx) || 0) : op.mvMax;
         const pool = P(seat).zones.hand.filter(x => fxMatches(x, op.filter) && (mvCap == null || (x.cmc || 0) <= mvCap));
-        if (!pool.length) { if (fxHuman(seat)) toast(`You have no ${escapeHtml(op.filter)} card${op.mvMaxEv ? ` with mana value ${mvCap} or less` : ''} in your hand.`, 'info'); return; }
+        if (!pool.length) { if (fxHuman(seat)) toast(`You have no ${escapeHtml(op.filter)} card${mvCap != null ? ` with mana value ${mvCap} or less` : ''} in your hand.`, 'info'); return; }
         // Ghalta: "any number of" (CR 107.1c): choose none, some or all
         if (op.any) {
           let uids;
@@ -9098,6 +9141,7 @@ const Arena = (() => {
       if (!typesOf(top).isLand && (top.cmc || 0) <= lim) { hit = top; break; }
     }
     const word = op.discover ? `Discover ${op.max}` : 'Cascade';
+    ctx.discoveredMv = hit ? (hit.cmc || 0) : null;
     log(`${escapeHtml(ctx.srcName)}: ${word} exiled ${shown.length} card${shown.length === 1 ? '' : 's'}${hit ? ` and found ${nm(hit)}` : ' and found nothing'}.`);
     let used = false;
     if (hit) {
@@ -10189,6 +10233,13 @@ const Arena = (() => {
     if (cond.resolvedNth) {
       if (ctx._resN == null) { if (!state.fxResN || state.fxResN.turn !== state.turn) state.fxResN = { turn: state.turn, by: {} }; const k = ctx.srcUid; ctx._resN = state.fxResN.by[k] = (state.fxResN.by[k] || 0) + 1; }
       if (ctx._resN !== cond.resolvedNth) return false;
+    }
+    // Battle Angels of Tyr: that player has strictly more cards in hand / lands / life than each other player still in the game
+    if (cond.mostOf) {
+      const pl = fxPlayersOf(fxRef(cond.who, ctx))[0]; if (!pl) return false;
+      const val = (s) => { const q = P(s); if (!q) return 0; if (cond.mostOf === 'hand') return q.isRemote ? q.handCount || 0 : q.zones.hand.length; if (cond.mostOf === 'life') return q.life; return (q.zones.battlefield || []).filter(x => /\bland\b/i.test(String(x.typeLine || ''))).length; };
+      const mine = val(pl.seat);
+      if (Object.keys(state.players).some(s => s !== pl.seat && P(s) && !P(s).eliminated && val(s) >= mine)) return false;
     }
     if (cond.exiledWithAny) { const src = cardByUid(ctx.srcUid); if (!src || !(src.exiledWith || []).some(u => { const f = findCard(u); return f && f.zone === 'exile' && f.card._exiledBy === src.uid; })) return false; }
     if (cond.redNcMin != null) { const r = p && p.redNc; if (!r || r.turn !== state.turn || r.n < cond.redNcMin) return false; }
