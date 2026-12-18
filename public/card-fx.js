@@ -31,7 +31,7 @@
     convoke: 'auto', delve: 'auto', improvise: 'auto', affinity: 'none', 'split second': 'none',
     devoid: 'none', 'can\'t be countered': 'none',
     hideaway: 'manual', protection: 'assist', kicker: 'assist', multikicker: 'assist', exalted: 'auto', landfall: 'auto',
-    cascade: 'manual', storm: 'auto', annihilator: 'auto', firebending: 'auto', crew: 'assist', ninjutsu: 'auto', 'commander ninjutsu': 'auto',
+    cascade: 'manual', storm: 'auto', annihilator: 'auto', firebending: 'auto', mayhem: 'auto', crew: 'assist', ninjutsu: 'auto', 'commander ninjutsu': 'auto',
     madness: 'auto', evoke: 'assist', escape: 'manual', bestow: 'manual', dash: 'assist', unearth: 'assist',
     embalm: 'manual', eternalize: 'manual', mutate: 'manual', morph: 'auto', megamorph: 'auto',
     disguise: 'auto', cloak: 'manual', suspend: 'auto', 'living weapon': 'auto', reconfigure: 'auto',
@@ -642,6 +642,7 @@
     if (/^you have no cards in hand$/.test(t)) return { handMax: 0 };
     if ((m = new RegExp(`^you have ${NUM} or more cards in hand$`).exec(t))) return { handMin: num(m[1]) };
     if ((m = new RegExp(`^you have ${NUM} or fewer cards in hand$`).exec(t))) return { handMax: num(m[1]) };
+    if ((m = new RegExp(`^you have fewer than ${NUM} cards in hand$`).exec(t))) return { handMax: num(m[1]) - 1 };
     // Triskaidekaphile: "you have exactly thirteen cards in your hand"
     if ((m = new RegExp(`^you have exactly ${NUM} cards in (?:your )?hand$`).exec(t)) && typeof num(m[1]) === 'number') return { handMin: num(m[1]), handMax: num(m[1]) };
     if (/^(?:~|it|this spell) was (?:kicked|bargained)$/.test(t)) return { kicked: true };
@@ -1171,6 +1172,8 @@
     // Ragavan, Gonti: the top card of another player's library
     [/^exile the top card of (that player's|target player's|target opponent's|each opponent's|defending player's) library( face down)?$/, (m, ctx) => { const who = readRef(m[1].replace(/'s$/, ''), ctx); if (!who) return null; ctx.last = 'exiled'; return [{ op: 'exileTop', amt: { n: 1 }, who, faceDown: !!m[2] }]; }],
     [new RegExp(`^(defending player|each opponent|target player|@t\\d+|that player) exiles? the top ${NUM} cards of their library$`), (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx); return w && a ? [{ op: 'exileTop', who: w, amt: a }] : null; }],
+    // Ulamog, the Defiler
+    [/^(@t\d+|target opponent|target player|each opponent|that player) exiles half their library, rounded up$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'exileTop', who: w, amt: { halfLib: true } }] : null; }],
     [/^exile the top card of your library( face down)?$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileTop', amt: { n: 1 }, faceDown: !!m[1] }]; }],
     // Fire Nation Palace: "target creature you control gains firebending 4 until end of turn"
     [/^(@t\d+|it|that creature|~) gains? firebending (\d+) until end of turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'grantTrig', to: r, trig: FIREBEND_TRIG(+m[2]) }] : null; }],
@@ -1253,6 +1256,11 @@
     [/^(?:until end of turn, )?your life total can't change(?: this turn| until end of turn)?$/, () => [{ op: 'lifeLockTurn' }]],
     // Archway of Innovation: mana is paid by hand at this table, so improvise or convoke is a reminder (CR 702.126, 702.51)
     [/^the next spell you cast this turn has (improvise|convoke)$/, (m) => [{ op: 'note', text: m[1] === 'improvise' ? 'The next spell you cast this turn has improvise: each artifact you tap pays for {1}.' : 'The next spell you cast this turn has convoke: each creature you tap pays for {1} or one mana of its color.' }]],
+    // Ugin, the Spirit Dragon: "put up to seven permanent cards from your hand onto the battlefield"
+    [new RegExp(`^put up to ${NUM} (.+?) cards from your hand onto the battlefield( tapped)?$`), (m, ctx) => { const a = amount(m[1], ctx); const f = searchFilter(m[2] + ' card'); if (!f || !a || a.n == null) return null; ctx.last = 'found'; return [Object.assign({ op: 'putFromHand', tapped: !!m[3], any: true, upTo: a.n }, f)]; }],
+    // Ugin, the Spirit Dragon: "-X: exile each permanent with mana value X or less that's one or more colors"
+    [/^draw-hand-diff (\d+)$/, (m) => [{ op: 'draw', who: { you: true }, amt: { handDiff: +m[1] } }]],
+    [/^exile each permanent with mana value x or less that's one or more colors$/, (m, ctx) => { ctx.x = true; return [{ op: 'exile', to: { group: { each: 'permanent', adj: ['colored'], mvMax: 'X' } } }]; }],
     [/^put ~ from your hand onto the battlefield( tapped)?$/, (m) => [{ op: 'selfFromHand', tapped: !!m[1] }]],
     [/^put any number of (.+?) cards from your hand onto the battlefield( tapped)?$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; ctx.last = 'found'; return [Object.assign({ op: 'putFromHand', tapped: !!m[2], any: true }, f)]; }],
     // Kodama of the East Tree: "a permanent card with equal or lesser mana value" than the one that entered
@@ -2245,6 +2253,8 @@
     [/^(another |an? )(nontoken )?(creature or artifact|artifact or creature|artifact|enchantment|nonland permanent) is put into a graveyard from the battlefield$/, (m) => ({ event: ['permToGy'], filter: { kind: { 'creature or artifact': '(?:creature|artifact)', 'artifact or creature': '(?:creature|artifact)', 'nonland permanent': '(?:creature|artifact|enchantment|planeswalker|battle)' }[m[3]] || m[3], other: m[1] === 'another ', nontoken: !!m[2] } })],
     [/^~ enters(?: the battlefield)? untapped$/, () => ({ event: ['etb'], ifCond: { selfTapped: false } })],
     [/^~ leaves the battlefield$/, () => ({ event: ['ltb'] })],
+    // Dour Port-Mage: bounced, exiled or blinked creatures, not ones that died (CR 700.4)
+    [/^one or more other (nontoken )?creatures you control leave the battlefield without dying$/, (m) => ({ event: ['ltbOther'], filter: { kind: 'creature', nontoken: !!m[1], ctrl: 'you', other: true, notDied: true } })],
     [/^~ attacks(?: or blocks)?$/, (m) => ({ event: /blocks/.test(m[0]) ? ['attack', 'block'] : ['attack'] })],
     // a saddled Mount (CR 702.171)
     [/^~ attacks while saddled$/, () => ({ event: ['attack'], ifCond: { selfSaddled: true } })],
@@ -2325,6 +2335,8 @@
     [/^(another )?creature enters(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', other: !!m[1], ctrl: /your control/.test(m[0]) ? 'you' : null } })],
     [/^(another|a) (nontoken )?(?:nonland )?permanent you control enters(?: the battlefield)?$|^(another|a) (nontoken )?(?:nonland )?permanent enters(?: the battlefield)? under your control$/, (m) => ({ event: ['etbOther'], filter: { kind: /nonland/.test(m[0]) ? '(?:creature|artifact|enchantment|planeswalker|battle)' : null, other: (m[1] || m[3]) === 'another', nontoken: !!(m[2] || m[4]), ctrl: 'you' } })],
     // Amulet of Vigor
+    // Simulacrum Synthesizer: "another artifact you control with mana value 3 or greater enters"
+    [/^(another|an?) (nontoken )?(artifact|creature|enchantment|permanent) you control with mana value (\d+) or (greater|less) enters(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: Object.assign({ kind: m[3] === 'permanent' ? null : m[3], other: m[1] === 'another', nontoken: !!m[2], ctrl: 'you' }, m[5] === 'greater' ? { mvMin: +m[4] } : { mvMax: +m[4] }) })],
     [/^a permanent you control enters(?: the battlefield)? tapped$/, () => ({ event: ['etbOther'], filter: { ctrl: 'you', tapped: true } })],
     // Mesmeric Orb: any permanent untapping, by any means (CR 701.26)
     [/^a permanent becomes untapped$/, () => ({ event: ['untapped'], filter: {} })],
@@ -2473,6 +2485,8 @@
     { const am = /^if ((?:two|three) or more of those creatures are attacking you(?: and\/or planeswalkers you control)?), (.+)$/.exec(body); if (am && /^an opponent attacks/.test(cond)) { cond += ', if ' + am[1]; body = am[2]; } }
     const ifm = /^if (.+?), (.+)$/.exec(body);
     if (ifm) { ifClause = ifm[1]; body = ifm[2]; }
+    // Kozilek, the Great Distortion: "if you have fewer than seven cards in hand, draw cards equal to the difference"
+    { const hd = ifClause && body === 'draw cards equal to the difference' && new RegExp(`^you have fewer than ${NUM} cards in hand$`).exec(ifClause); if (hd) body = `draw-hand-diff ${num(hd[1])}`; }
     let trig = null;
     for (const [re, fn] of TRIGGERS) { const mm = re.exec(cond); if (mm) { trig = fn(mm); if (trig) break; } }
     // Up the Beanstalk: "when ~ enters and whenever you cast ..." is one ability with two trigger events (CR 603.2)
@@ -2545,6 +2559,8 @@
       else if (/^pay (\d+) life$/.test(part)) c.life = +/(\d+)/.exec(part)[1];
       else if (/^discard (a|one|two|three|four|five) cards?$/.test(part)) c.discard = num(/discard (\w+)/.exec(part)[1]);
       else if (/^discard ~$/.test(part)) c.discardSelf = true;
+      // Kozilek, the Great Distortion: "discard a card with mana value x" (X is that card's mana value)
+      else if (/^discard a card with mana value x$/.test(part)) { c.discard = 1; c.discardMvX = true; }
       // Fauna Shaman, Tortured Existence: "discard a creature card"
       else if (/^discard an? (creature|land|artifact|enchantment|instant|sorcery|planeswalker|nonland|legendary) card$/.test(part)) { c.discard = 1; c.discardKind = /^discard an? (\w+)/.exec(part)[1]; }
       // Mines of Moria: "exile three cards from your graveyard" (CR 118.3)
@@ -2948,6 +2964,9 @@
     if (/^during your turn, your opponents can't cast spells or activate abilities of artifacts, creatures, (?:or enchantments|enchantments, or planeswalkers)$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', oppAbilityLock: /planeswalkers$/.test(line) ? 'yourTurn' : 'yourTurnNoPw', status: 'auto' };   // tapping an artifact or creature for mana is stopped at the tap too
     // Murktide Regent: "~ enters with a +1/+1 counter on it for each instant and sorcery card exiled with it" (the cards it delved)
     if (/^~ enters(?: the battlefield)? with a \+1\/\+1 counter on it for each instant and sorcery card exiled with it$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'delveIS', kind: '+1/+1' }, status: 'auto' };
+    // Ulamog, the Defiler
+    if (/^~ enters(?: the battlefield)? with a number of \+1\/\+1 counters on it equal to the greatest mana value among cards in exile$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'maxMvExile', kind: '+1/+1' }, status: 'auto' };
+    if (/^~ has annihilator x, where x is the number of \+1\/\+1 counters on it$/.test(line)) return { kind: 'static', text: line, status: 'auto', addTrig: { kind: 'trigger', text: 'annihilator x', event: ['attack'], effect: { targets: [], ops: [{ op: 'sacrifice', who: { defending: true }, amt: { countersOn: '+1/+1' }, kind: 'permanent' }], unparsed: [], status: 'auto' }, status: 'auto' } };
     if (/^~ enters(?: the battlefield)? with a charge counter on it for each time it was kicked$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'kicked', kind: 'charge' }, status: 'auto' };
     if (/^you have no maximum hand size$/.test(line)) return { kind: 'static', text: line, noMaxHand: true, status: 'auto' };
     // Laboratory Maniac, Jace, Wielder of Mysteries (CR 614.1a)
@@ -3147,6 +3166,8 @@
       ex = ex.replace(/it's an? (artifact|enchantment|creature) in addition to its other types/, (_, t) => { clone.addType = t[0].toUpperCase() + t.slice(1); return ''; });
       ex = ex.replace(/it enters with an additional \+1\/\+1 counter on it if it's a creature, it enters with an additional loyalty counter on it if it's a planeswalker/, () => { clone.plus = true; return ''; });
       ex = ex.replace(/(?:,? and )?it isn't legendary/, () => { clone.notLegendary = true; return ''; });
+      // Chameleon, Master of Disguise: "except his name is Chameleon, Master of Disguise" (CR 707.9b)
+      ex = ex.replace(/(?:,? and )?(?:its|his|her|their) name is ~/, () => { clone.keepName = true; return ''; });
       // Sakashima of a Thousand Faces: "except it has ~'s other abilities" (CR 707.9b)
       ex = ex.replace(/(?:,? and )?it has ~'s other abilities/, () => { clone.keepOwn = true; return ''; });
       // Mockingbird: "it's a Bird in addition to its other types and it has flying"
@@ -3615,7 +3636,7 @@
       if (a && boast) a.boast = true;
       if (a) { out.activated.push(a); out.nodes.push(a); continue; }
       const st = parseStatic(body);
-      if (st) { out.statics.push(st); out.nodes.push(st); continue; }
+      if (st) { out.statics.push(st); out.nodes.push(st); if (st.addTrig) out.triggers.push(st.addTrig); continue; }
       if (isSpell) { spellParts.push(body); continue; }
       const n = { kind: 'static', text: body, status: 'manual' };
       out.statics.push(n); out.nodes.push(n);
