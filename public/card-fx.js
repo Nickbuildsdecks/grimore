@@ -478,6 +478,7 @@
     if (n != null) return { n };
     return null;
   }
+  const DIG_KINDS = ['land', 'creature', 'artifact', 'enchantment', 'instant', 'sorcery', 'planeswalker', 'battle'];
   // ── Counts ("the number of artifacts your opponents control", "for each burden counter on ~") ──
   const CTRL_TAIL = /( you control| you don't control| your opponents control| an opponent controls| target player controls| on the battlefield)$/;
   function readGroups(t) {
@@ -1186,7 +1187,7 @@
     [/^exile the top card of (that player's|target player's|target opponent's|each opponent's|defending player's) library( face down)?$/, (m, ctx) => { const who = readRef(m[1].replace(/'s$/, ''), ctx); if (!who) return null; ctx.last = 'exiled'; return [{ op: 'exileTop', amt: { n: 1 }, who, faceDown: !!m[2] }]; }],
     [new RegExp(`^(defending player|each opponent|target player|@t\\d+|that player) exiles? the top ${NUM} cards of their library$`), (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx); return w && a ? [{ op: 'exileTop', who: w, amt: a }] : null; }],
     // Ulamog, the Defiler
-    [/^(@t\d+|target opponent|target player|each opponent|that player) exiles half their library, rounded up$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'exileTop', who: w, amt: { halfLib: true } }] : null; }],
+    [/^(@t\d+|target opponent|target player|each opponent|that player) exiles (?:the top )?half (?:of )?their library, rounded up$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'exileTop', who: w, amt: { halfLib: true } }] : null; }],
     [/^exile the top card of your library( face down)?$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileTop', amt: { n: 1 }, faceDown: !!m[1] }]; }],
     // Fire Nation Palace: "target creature you control gains firebending 4 until end of turn"
     [/^(@t\d+|it|that creature|~) gains? firebending (\d+) until end of turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'grantTrig', to: r, trig: FIREBEND_TRIG(+m[2]) }] : null; }],
@@ -1340,6 +1341,8 @@
     [/^creatures your opponents control attack this turn if able$/, () => [{ op: 'mustAttackOpps' }]],
     [/^chaos warp (@t\d+)$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'chaos', to: r }] : null; }],
     [/^teferi protection$/, () => [{ op: 'protectPlayer', lifeLock: true }, { op: 'phaseOut' }]],
+    // Galadriel's Dismissal: "each creature target player controls phases out"
+    [/^((?:each|all) .+?) phases? out$/, (m) => { const g = readGroup(m[1]); return g ? [{ op: 'phaseOut', to: { group: g } }] : null; }],
     [/^(@t\d+|it|that creature|~) phases? out$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'phaseOut', to }] : null; }],
     // Spellskite, Hydroelectric Specimen: "change the target of target spell or ability to ~" (CR 115.7)
     [/^change (?:the|a) target of (@t\d+)( with a single target)? to ~$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'retarget', to: r, toSelf: true, single: !!m[2] }] : null; }],
@@ -1496,6 +1499,19 @@
     // look at / reveal the top N cards ("dig"): later clauses say what to take and where the rest go
     [new RegExp(`^(look at|reveal) the top ${NUM} cards? of your library$`), (m, ctx) => { const o = { op: 'dig', n: amount(m[2], ctx), reveal: m[1] === 'reveal', take: null, rest: null }; ctx.dig = o; return [o]; }],
     [/^(?:then )?put them back in any order$/, (m, ctx) => { if (!ctx.dig) return null; ctx.dig.rest = 'top'; return []; }],
+    // Explore the Vastlands: "may reveal a land card and/or an instant or sorcery card from among them": up to one of each
+    [/^(?:you may )?reveal an? ([a-z]+(?: or [a-z]+)?) card and\/or an? ([a-z]+(?: or [a-z]+)?) card from among them(?: and put (?:the revealed cards|them) into your hand)?$/, (m, ctx) => {
+      if (!ctx.dig) return null; const g = (s) => s.split(' or '); const ok = (a) => a.every(w => DIG_KINDS.includes(w));
+      if (!ok(g(m[1])) || !ok(g(m[2]))) return null;
+      ctx.dig.take = { n: 2, upTo: true, dest: 'hand', tapped: false, filter: 'card', andOr: [g(m[1]), g(m[2])] }; return [];
+    }],
+    [new RegExp(`^each player looks at the top ${NUM} cards of their library and may reveal an? ([a-z]+(?: or [a-z]+)?) card and\\/or an? ([a-z]+(?: or [a-z]+)?) card from among them$`), (m, ctx) => {
+      const g = (s) => s.split(' or '); const ok = (a) => a.every(w => DIG_KINDS.includes(w)); const n = num(m[1]);
+      if (typeof n !== 'number' || !ok(g(m[2])) || !ok(g(m[3]))) return null;
+      const o = { op: 'digEach', n, andOr: [g(m[2]), g(m[3])] }; ctx.digEach = o; return [o];
+    }],
+    [/^each player puts the cards they revealed this way into their hand(?: and the rest on the bottom of their library in a random order)?$/, (m, ctx) => ctx.digEach ? [] : null],
+    [/^(?:and )?(?:put )?the rest on the bottom of their library in a random order$/, (m, ctx) => ctx.digEach ? [] : null],
     [new RegExp(`^(?:you may )?(?:reveal|choose|put|exile) (up to ${NUM}|any number of|${NUM}) (?:(.+?) )?cards?((?: with .+?)?) from among (?:them|those cards|the revealed cards|the cards revealed this way)( into your hand| onto the battlefield(?: tapped)?| and put (?:it|them) (?:into your hand|onto the battlefield(?: tapped)?))?$`), (m, ctx) => {
       if (!ctx.dig) return null;
       const f = m[4] ? searchFilter(m[4] + ' card' + m[5]) : m[5] ? searchFilter('card' + m[5]) : { filter: 'card' }; if (!f) return null;
@@ -1736,7 +1752,7 @@
       }
     }
     // Valakut Exploration: the cards still exiled with it go to the graveyard, and it deals that much damage to each opponent (CR 607.2a)
-    if (/^put them into their owners?'s? graveyards?\. then ~ deals that much damage to each opponent$/.test(whole)) {
+    if (/^put them into their owners?'s? graveyards?[.,] then ~ deals that much damage to each opponent$/.test(whole)) {
       eff.ops.push({ op: 'exiledWithDump', dmgEachOpp: true }); eff.status = 'auto'; return eff;
     }
     // Meren of Clan Nel Toth: the chosen card's mana value against your experience counters picks battlefield or hand
@@ -2472,6 +2488,11 @@
       if (!sg) return null;
       return { event: ['etbOther'], filter: { kind: sg, ctrl: 'you', other: !!m[1] }, batch: true };
     }],
+    // Losheel, Clockwork Scholar: "whenever one or more artifact creatures you control enter": once for the batch
+    [/^one or more (other )?(nontoken )?(artifact creatures|enchantment creatures|creatures|artifacts|enchantments|planeswalkers|permanents) you control enter(?: the battlefield)?$/, (m) => {
+      const ws = m[3] === 'permanents' ? [] : m[3].replace(/s$/, '').split(' ');
+      return { event: ['etbOther'], filter: Object.assign({ ctrl: 'you', other: !!m[1] }, m[2] ? { nontoken: true } : {}, ws.length ? { kindAll: ws } : {}), batch: true };
+    }],
     [/^you draw a card$/, () => ({ event: ['draw'] })],
     [/^you draw your (second|third) card each turn$/, (m) => ({ event: ['draw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
     [/^a player draws a card$/, () => ({ event: ['draw', 'oppDraw'] })],
@@ -2917,6 +2938,8 @@
     if ((m = new RegExp(`^if an opponent would mill one or more cards, they mill that many cards plus ${NUM} instead$`).exec(line))) return { kind: 'static', text: line, millPlus: num(m[1]), status: 'auto' };
     // Dolmen Gate (CR 615)
     if (line === 'prevent all combat damage that would be dealt to attacking creatures you control') return { kind: 'static', text: line, guardAttackers: true, status: 'auto' };
+    // Losheel, Clockwork Scholar: only the attacking artifact creatures
+    { const m = /^prevent all combat damage that would be dealt to attacking (artifact|enchantment|legendary|token) creatures you control$/.exec(line); if (m) return { kind: 'static', text: line, guardAttackers: { kind: m[1] }, status: 'auto' }; }
     // Iroas: all damage, not only combat damage
     if (line === 'prevent all damage that would be dealt to attacking creatures you control') return { kind: 'static', text: line, guardAttackers: { all: true }, status: 'auto' };
     // Concordant Crossroads: "all creatures have haste"; "all creatures get +1/+1"
@@ -3680,7 +3703,7 @@
       // a state trigger (CR 603.8): "when you control no islands, sacrifice ~" checks all the time, and fires once until it resolves
       // Dark Depths: "when ~ has no ice counters on it, sacrifice it and create ..." checks the counters all the time
       { const nc = /^when ~ has no ([a-z+\-\/0-9]+) counters on it, (.+)$/.exec(body);
-        if (nc) { const eff = parseEffect(nc[2].replace(/^sacrifice it\b/, 'sacrifice ~')); if (eff && eff.status === 'auto') { const n = { kind: 'static', text: body, stateNoCounters: nc[1], effect: eff, status: 'auto' }; out.statics.push(n); out.nodes.push(n); continue; } } }
+        if (nc) { const eff = parseEffect(nc[2].replace(/^sacrifice it\. if you do, /, 'sacrifice ~ and ').replace(/^sacrifice it\b/, 'sacrifice ~')); if (eff && eff.status === 'auto') { const n = { kind: 'static', text: body, stateNoCounters: nc[1], effect: eff, status: 'auto' }; out.statics.push(n); out.nodes.push(n); continue; } } }
       { const sn = /^when you control no (\w+?)s?, sacrifice ~$/.exec(body);
         if (sn) { const n = { kind: 'static', text: body, sacIfNone: sn[1], status: 'auto' }; out.statics.push(n); out.nodes.push(n); continue; } }
       // ∞ (CR 702.183, harness): the ability works only while the permanent is harnessed
