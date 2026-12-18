@@ -15,8 +15,8 @@
   'use strict';
 
   // ── Words and numbers ────────────────────────────────────
-  const NUMS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fifteen: 15, twenty: 20, x: 'X' };
-  const NUM = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fifteen|twenty|x|\\d+)';
+  const NUMS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, x: 'X' };
+  const NUM = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|x|\\d+)';
   const num = (w) => { if (w == null) return 1; if (/^\d+$/.test(w)) return parseInt(w, 10); return NUMS[w] != null ? NUMS[w] : null; };
   const COLORS = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G', colorless: 'C' };
 
@@ -552,6 +552,8 @@
     if (/^creature that died this turn$/.test(t)) return { diedN: true };
     // Fumigate: "you gain 1 life for each creature destroyed this way"
     if (/^(?:creature|permanent|nonland permanent|artifact|land) destroyed this way$/.test(t)) return { destroyedN: true };
+    // Blood Money: "for each nontoken creature destroyed this way"
+    if (/^nontoken (?:creature|permanent) destroyed this way$/.test(t)) return { destroyedNT: true };
     // Seasoned Pyromancer: "for each nonland card discarded this way"
     if (/^nonland card discarded this way$/.test(t)) return { discNonland: true };
     if (/^card discarded this way$/.test(t)) return { discN: true };
@@ -616,6 +618,8 @@
     if (/^you control (?:your commander|a commander)$/.test(t)) return { ctrlCommander: true };
     if ((m = new RegExp(`^there are ${NUM} or more (creatures|artifacts|lands|permanents) on the battlefield$`).exec(t))) return { count: [{ each: m[2].replace(/s$/, ''), adj: [] }], min: num(m[1]) };
     if ((m = new RegExp(`^you control ${NUM} or more lands with different names$`).exec(t))) return { landNamesMin: num(m[1]) };
+    // Massacre Girl, Known Killer: "if its toughness was less than 1" (last known information, CR 608.2h)
+    if ((m = /^its toughness was less than (\d+)$/.exec(t))) return { evLkiToughMax: +m[1] - 1 };
     if (/^that player controls more lands than you$/.test(t)) return { evCtrlMoreLands: true };
     // Keeper of the Accord: "at the beginning of each opponent's end step, if that player controls more creatures than you"
     if ((m = /^that player controls more (creatures|artifacts|enchantments) than you$/.exec(t))) return { thatMore: m[1].replace(/s$/, '') };
@@ -815,7 +819,7 @@
     }
     return out.length ? out : null;
   }
-  const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|fear|intimidate|skulk|indestructible|hexproof|shroud|infect|defender|prowess|decayed|undying|persist|changeling|ward \\{\\d+\\}|ward—pay \\d+ life|ward—discard a card|nonbasic landwalk|(?:island|swamp|forest|mountain|plains)walk|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
+  const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|fear|intimidate|skulk|indestructible|hexproof|shroud|infect|wither|defender|prowess|decayed|undying|persist|changeling|ward \\{\\d+\\}|ward—pay \\d+ life|ward—discard a card|nonbasic landwalk|(?:island|swamp|forest|mountain|plains)walk|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
   const MYRIAD_TRIG = () => ({ kind: 'trigger', text: 'myriad', event: ['attack'], effect: { targets: [], ops: [{ op: 'myriad' }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
   function FIREBEND_TRIG(n) { const t = 'add ' + '{r}'.repeat(n); return { kind: 'trigger', text: 'firebending ' + n, event: ['attack'], effect: { targets: [], ops: [{ op: 'manaNote', text: t, until: 'end of combat' }], unparsed: [], status: 'auto', text: t }, status: 'auto' }; }
   function kwSplit(s, walk) { s = String(s).replace(/protection from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `protection from ${a}&from `).replace(/&from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `&from ${a}&from `);
@@ -1007,6 +1011,14 @@
     // Pest Infestation: "create twice x ..." is two batches of x
     [/^create twice (x|that many) (.+)$/, (m, ctx) => { const ops = subOps('create ' + m[1] + ' ' + m[2], ctx); return ops && ops.length === 1 && ops[0].op === 'tokens' ? [ops[0], Object.assign({}, ops[0])] : null; }],
     [/^create that many (.+?) tokens?$/, (m, ctx) => { if (!ctx.evAmt) return null; const r = readTokens('a ' + m[1] + ' token'); if (!r || r.ptX) return null; const o = { op: 'tokens', amt: { evAmt: true }, tapped: !!r.tapped }; if (r.named) o.named = r.named; else o.def = r.def; return [o]; }],
+    // Allosaurus Shepherd: "until end of turn, each elf creature you control has base power and toughness 5/5 and becomes a dinosaur in addition to its other creature types"
+    [/^(?:until end of turn, )?each ([a-z]+) creature you control has base (?:pt|power and toughness) (\d+)\/(\d+)(?: and becomes an? ([a-z]+) in addition to its other creature types)?(?: until end of turn)?$/, (m) => [Object.assign({ op: 'basePTAll', amt: { n: +m[2] }, amtT: { n: +m[3] }, sub: m[1] }, m[4] ? { addSub: m[4][0].toUpperCase() + m[4].slice(1) } : {})]],
+    // Gingerbrute: "~ can't be blocked this turn except by creatures with haste"
+    [/^~ can't be blocked this turn except by creatures with haste$/, () => [{ op: 'flagEOT', to: { self: true }, flag: 'blockOnlyHaste' }]],
+    // Druid Class: "target land you control becomes a creature with haste and 'this creature's power and toughness are each equal to the number of lands you control.' it's still a land" (no duration: until it leaves, CR 611.2a)
+    [/^(@t\d+) becomes a creature with haste and "~'s power and toughness are each equal to the number of lands you control\.?"\.? it's still a land$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'animatePerm', to, p: 0, t: 0, artifact: false, landsPT: true }] : null; }],
+    // Sword of Truth and Justice: "put a +1/+1 counter on a creature you control" (chosen as it resolves, not targeted)
+    [/^put an? ([+\-]1\/[+\-]1) counter on a creature you control$/, (m) => [{ op: 'counterOwn', kind: m[1], among: 'creature' }]],
     // Mirror Entity: "until end of turn, creatures you control have base power and toughness X/X"
     [/^(?:until end of turn, )?creatures you control have base pt (x|\d+)\/(x|\d+)(?: until end of turn)?$/, (m, ctx) => m[1] === m[2] ? [{ op: 'basePTAll', amt: amount(m[1], ctx) }] : null],
     [/^(you|@t\d+|each opponent|each player|that player) mills? that many cards$/, (m, ctx) => { if (!ctx.evAmt) return null; const w = readRef(m[1], ctx); return w ? [{ op: 'mill', who: w, amt: { evAmt: true } }] : null; }],
@@ -1829,6 +1841,12 @@
       const ya = /^you add ((?:\{[^}]+\})+) and (.+)$/.exec(sents[i]);   // Priest of Forgotten Gods: "you add {b}{b} and draw a card"
       if (ya) sents.splice(i, 1, 'add ' + ya[1], ya[2]);
     }
+    // Traverse the Outlands: "search your library for up to x basic land cards, where x is .... put them onto the battlefield tapped, then shuffle"
+    for (let i = 0; i + 1 < sents.length; i++) {
+      const tm = /^(search your library for up to x [a-z ]+? cards), (where x is .+?)\.?$/.exec(String(sents[i]).trim());
+      const tn = tm && /^put them onto the battlefield( tapped)?(?:, then shuffle)?\.?$/.exec(String(sents[i + 1]).trim());
+      if (tm && tn) sents.splice(i, 2, `${tm[1]}, put them onto the battlefield${tn[1] || ''}, then shuffle, ${tm[2]}`);
+    }
     // Eldritch Evolution, Birthing Pod, Neoform: the found card goes onto the battlefield in the next sentence, and its
     // mana value is counted from the sacrificed creature ("where x is 2 plus ...", "equal to 1 plus ...")
     for (let i = 0; i < sents.length; i++) {
@@ -2329,6 +2347,10 @@
     [/^~ is put into a graveyard$/, () => ({ event: ['dies'] })],
     // Scrap Trawler: "whenever this creature dies or another artifact you control is put into a graveyard from the battlefield"
     [/^~ dies or another (artifact|creature|permanent) you control is put into a graveyard from the battlefield$/, (m) => ({ event: ['permToGy'], filter: { kind: m[1] === 'permanent' ? null : m[1], ctrl: 'you' } })],
+    // Fathom Mage: "a +1/+1 counter is put on ~" triggers once for each counter (CR 603.2c)
+    [/^an? ([+\-]1\/[+\-]1|[a-z]+) counter is put on ~$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[1], any: true, perCounter: true } })],
+    // Soulherder: "a creature is exiled from the battlefield" (anyone's)
+    [/^an? (creature|permanent|nontoken creature) is exiled from the battlefield$/, (m) => ({ event: ['ltbOther'], filter: { kind: /creature/.test(m[1]) ? 'creature' : null, nontoken: /^nontoken/.test(m[1]), exiledOnly: true } })],
     // Evolution Witness: "one or more +1/+1 counters are put on ~"
     [/^one or more ([a-z+\-/0-9]+) counters are put on ~$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[1], any: true } })],
     [/^you put one or more ([a-z+\-/0-9]+) counters on ~$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[1], any: true } })],
@@ -2375,6 +2397,8 @@
     [/^you cast a noncreature spell$/, () => ({ event: ['cast'], filter: { not: 'creature' } })],
     [/^you cast an instant or sorcery spell$/, () => ({ event: ['cast'], filter: { is: ['instant', 'sorcery'] } })],
     [/^you cast a creature spell$/, () => ({ event: ['cast'], filter: { is: ['creature'] } })],
+    // Gwenna, Eyes of Gaea: "you cast a creature spell with power 5 or greater"
+    [/^you cast a creature spell with power (\d+) or greater$/, (m) => ({ event: ['cast'], filter: { is: ['creature'], spPowMin: +m[1] } })],
     [/^you cast a creature spell of the chosen type$/, () => ({ event: ['cast'], filter: { is: ['creature'], chosen: true } })],
     // Door of Destinies: any spell whose type line has the chosen creature type (Kindred spells included)
     [/^you cast a spell of the chosen type$/, () => ({ event: ['cast'], filter: { chosen: true } })],
@@ -2619,6 +2643,8 @@
     if (trig.event.includes('cast') || trig.event.includes('oppCast')) effHint = Object.assign({}, effHint || {}, { castEv: true });
     if (trig.event.includes('activate')) effHint = Object.assign({}, effHint || {}, { actEv: true });   // "copy that spell": the spell that was cast
     if (trig.batch) effHint = Object.assign({}, effHint || {}, { batchEv: true });
+    // Ingenious Artillerist: "whenever one or more artifacts you control enter, ~ deals that much damage" (that many objects, CR 603.2c)
+    if (trig.batch && trig.event.includes('etbOther')) effHint = Object.assign({}, effHint || {}, { evAmt: true });
     if (trig.filter && trig.filter.toYou) effHint = Object.assign({}, effHint || {}, { last: 'ev' });
     if (trig.event.includes('counterAdded') || trig.event.includes('counterPut')) effHint = Object.assign({}, effHint || {}, { evAmt: true });
     if (trig.event.includes('toGraveSelf')) effHint = Object.assign({}, effHint || {}, { selfGy: true });   // Vigor: "it" is the card in the graveyard   // "them": the batch of cards that triggered it
@@ -3314,8 +3340,10 @@
     if ((m = /^(enchanted|equipped) creature can't be blocked(?: and has (.+))?$/.exec(line))) { const kws = m[2] ? kwSplit(m[2]) : []; return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws }, restrict: { who: 'attached', unblockable: true }, status: m[2] && !kws.length ? 'assist' : 'auto' }; }
     // Ethereal Armor: "... for each enchantment you control and has first strike"
     if ((m = /^(?:equipped|enchanted) creature gets \+(\d+)\/\+(\d+) for each (land|artifact|creature|enchantment|artifact and\/or enchantment|artifact and enchantment) you control and has (.+)$/.exec(line))) { const kws = kwSplit(m[4]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws, per: { kind: / and/.test(m[3]) ? 'artifact|enchantment' : m[3], p: +m[1], t: +m[2] } }, status: 'auto' }; }
+    // Jin-Gitaxias, Core Augur: "each opponent's maximum hand size is reduced by seven" (CR 402.2)
+    if ((m = new RegExp(`^each opponent's maximum hand size is reduced by ${NUM}$`).exec(line)) && typeof num(m[1]) === 'number') return { kind: 'static', text: line, oppMaxHandLess: num(m[1]), status: 'auto' };
     // Mantle of the Ancients: "+1/+1 for each aura and equipment attached to it" (itself included)
-    if ((m = /^(?:equipped|enchanted) creature gets \+(\d+)\/\+(\d+) for each (aura and equipment|aura|equipment|aura and\/or equipment) attached to it$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws: [], perAttached: { kinds: m[3].split(/ and(?:\/or)? /), p: +m[1], t: +m[2] } }, status: 'auto' };
+    if ((m = /^(?:equipped|enchanted) creature gets \+(\d+)\/\+(\d+) for each (aura and equipment|aura|equipment|aura and\/or equipment) attached to it(?: and has (.+))?$/.exec(line)) && (!m[4] || kwSplit(m[4]).length)) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws: m[4] ? kwSplit(m[4]) : [], perAttached: { kinds: m[3].split(/ and(?:\/or)? /), p: +m[1], t: +m[2] } }, status: 'auto' };
     if ((m = /^(?:equipped|enchanted) creature gets \+(\d+)\/\+(\d+) for each (land|artifact|creature|enchantment|artifact and\/or enchantment|artifact and enchantment) you control$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws: [], per: { kind: / and/.test(m[3]) ? 'artifact|enchantment' : m[3], p: +m[1], t: +m[2] } }, status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, choose artifact, creature, enchantment, instant, or sorcery$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: 'card type', status: 'auto' };
     if ((m = /^as long as ~ is in your graveyard and you control an? (mountain|forest|plains|island|swamp), creatures you control have ([a-z ]+)$/.exec(line)) && kwSplit(m[2]).length) return { kind: 'static', text: line, graveHaste: m[1], graveKws: kwSplit(m[2]), status: 'auto' };
