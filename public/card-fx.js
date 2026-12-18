@@ -767,6 +767,12 @@
     [/^remove (@t\d+|it|that creature) from combat(?: and untap (?:it|that creature))?$/, (m, ctx) => { const to = readRef(m[1], ctx); if (!to) return null; const out = [{ op: 'removeFromCombat', to }]; if (/ and untap /.test(m[0])) out.push({ op: 'untap', to }); return out; }],
     // Liquimetal Torque, Liquimetal Coating: "target nonland permanent becomes an artifact in addition to its other types until end of turn"
     [/^(it|that creature|that permanent|@t\d+) becomes? an? (artifact|enchantment|creature|land) in addition to its other types( until end of turn)?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'addType', to, type: m[2][0].toUpperCase() + m[2].slice(1), eot: !!m[3] }] : null; }],
+    // Breach the Multiverse
+    [/^nantuko-copy ((?:\{[^}]+\})+)\|(create .+)$/, (m) => { const e = parseEffect(m[2]); return e && e.status === 'auto' && e.ops.length === 1 ? [{ op: 'attachedCopyOr', cost: m[1], orElse: e.ops }] : null; }],
+    [/^chain-copy land$/, () => [{ op: 'chainCopy', sac: 'land' }]],
+    [/^tempt-search ([a-z]+)$/, (m) => [{ op: 'temptSearch', filter: m[1] }]],
+    [/^reanimate-one-per-graveyard (creature or planeswalker|creature|artifact or creature|permanent)$/, (m) => [{ op: 'eachGyReanimate', kind: m[1] }]],
+    [/^(?:then )?each creature you control becomes an? ([a-z]+) in addition to its other types$/, (m) => /^(?:artifact|creature|enchantment|land|planeswalker)$/.test(m[1]) ? null : [{ op: 'addSubtype', to: { group: { each: 'creature', ctrl: 'you', adj: [] } }, sub: m[1][0].toUpperCase() + m[1].slice(1) }]],
     [/^(it|that creature|@t\d+)(?:'s| is) an? ([a-z]+) in addition to its other types$/, (m, ctx) => { const to = readRef(m[1], ctx); return to && !/^(?:artifact|creature|enchantment|land|planeswalker)$/.test(m[2]) ? [{ op: 'addSubtype', to, sub: m[2][0].toUpperCase() + m[2].slice(1) }] : null; }],
     // Tataru Taru: you draw, then the targeted opponent chooses whether to draw
     [/^you draw a card and (@t\d+) may draw a card$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: { you: true }, amt: 1 }, { op: 'draw', who: w, amt: 1, may: true }] : null; }],
@@ -796,6 +802,8 @@
     // life
     [new RegExp(`^(you|@t\\d+|each player|each opponent|that player|defending player|its controller|enchanted creature's controller) (gains?|loses?) ${NUM} life$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: amount(m[3], ctx) }] : null; }],
     [/^(you|its controller|that player|that creature's controller|that permanent's controller|@t\d+) gains? life equal to (?:its|that creature's|the exiled creature's) (power|toughness)$/, (m, ctx) => { const w = readRef(m[1], ctx); return w && ctx.last ? [{ op: 'gainLife', who: w, amt: { [m[2] + 'Of']: { t: +ctx.last.slice(1) } } }] : null; }],
+    // poison counters on players (CR 122.1f): "each opponent gets two poison counters", Etali: "they get that many poison counters"
+    [new RegExp(`^(you|@t\\d+|each player|each opponent|that player|defending player|they|its controller) gets? (${NUM}|that many) poison counters?$`), (m, ctx) => { const w = readRef(m[1] === 'they' ? 'that player' : m[1], ctx); const a = m[2] === 'that many' ? (ctx.evAmt ? { evAmt: true } : null) : amount(m[2], ctx); return w && a ? [{ op: 'poison', who: w, amt: a }] : null; }],
     [/^(each opponent|@t\d+|that player) loses (\w+) life and you gain (\w+) life$/, (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx), b = amount(m[3], ctx); return w && a && b ? [{ op: 'loseLife', who: w, amt: a }, { op: 'gainLife', who: { you: true }, amt: b }] : null; }],
     [/^(?:~ )?deals damage equal to the sacrificed creature's power to (.+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'damage', amt: { sacrificedPower: true }, to, src: { self: true } }] : null; }],
     [/^(you|its controller|@t\d+|that player) (gains?|loses?) life equal to (?:its|that permanent's|that card's|that creature's|the exiled card's|the exiled permanent's|the destroyed creature's|that spell's|the sacrificed creature's) mana value$/, (m, ctx) => { const w = readRef(m[1], ctx); const of = ctx.last && ctx.last !== 'self' && ctx.last[0] === 'T' ? { t: +ctx.last.slice(1) } : null; return w && of ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: { mvOf: of } }] : null; }],
@@ -1377,6 +1385,12 @@
     if (/^its controller may draw a card if its power is greater than each other creature's power$/.test(whole)) sents.splice(0, sents.length, 'selvala draw');
     if (/^reveal the top card of your library and put that card into your hand\. you lose life equal to its mana value\. you may repeat this process any number of times$/.test(whole)) sents.splice(0, sents.length, 'ad nauseam');
     // Braids, Arisen Nightmare: one sacrifice, then each opponent matches a type of it or pays 2 life and you draw
+    // Chain of Vapor, Chain of Plasma-style chains: "then that permanent's controller may sacrifice a land of their choice. if the player does, they may copy this spell and may choose a new target for that copy"
+    for (let si = 1; si + 1 < sents.length; si++) { if (/^then that permanent's controller may sacrifice a land(?: of their choice)?\.?$/.test(String(sents[si]).trim()) && /^if the player does, they may copy (?:this spell|~) and may choose a new target for that copy\.?$/.test(String(sents[si + 1]).trim())) sents.splice(si, 2, 'chain-copy land'); }
+    // Springheart Nantuko: pay to copy the creature it's attached to, otherwise an Insect
+    { const sn = /^you may pay ((?:\{[^}]+\})+) if ~ is attached to a creature you control\. if you do, create a token that's a copy of that creature\. if you didn't create a token this way, (create .+)$/.exec(whole); if (sn) sents.splice(0, sents.length, `nantuko-copy ${sn[1]}|${sn[2]}`); }
+    // Tempt with Discovery (tempting offer, CR 702 none: just its text)
+    if (/^(?:tempting offer [—-] )?search your library for an? (land|creature|artifact|enchantment) card and put it onto the battlefield\. each opponent may search their library for an? \1 card and put it onto the battlefield\. for each opponent who searches a library this way, search your library for an? \1 card and put it onto the battlefield\. then each player who searched a library this way shuffles$/.test(whole)) sents.splice(0, sents.length, 'tempt-search ' + /for an? ([a-z]+) card/.exec(whole)[1]);
     if (/^you may sacrifice an artifact, creature, enchantment, land, or planeswalker\. if you do, each opponent may sacrifice a permanent (?:of their choice |they control )?that shares a card type with it\. for each opponent who doesn't, that player loses 2 life and you draw a card$/.test(whole)) sents.splice(0, sents.length, 'braids');
     // Torment of Hailfire: one repeated choice for each opponent
     { const tm = /^repeat the following process x times\. each opponent loses (\d+) life unless that player sacrifices a nonland permanent(?: of their choice)? or discards a card$/.exec(whole); if (tm) sents.splice(0, sents.length, 'punish x ' + tm[1]); }
@@ -1404,6 +1418,7 @@
     // "put that card into your hand and the rest on the bottom of your library in a random order": two steps (a reveal-until)
     for (let si = 0; si < sents.length; si++) { const rm = /^(put (?:that card|it) (?:into your hand|onto the battlefield(?: tapped)?)) and (?:put )?the rest (on the bottom of your library in a random order|into your graveyard)$/.exec(String(sents[si]).trim().replace(/\.$/, '')); if (rm) sents.splice(si, 1, rm[1], `put the rest ${rm[2]}`); }
     // Brave the Elements: "choose a color. white creatures you control gain protection from the chosen color until end of turn" (one choice, as it resolves)
+    for (let si = 0; si + 1 < sents.length; si++) { if (/^for each player, choose an? [a-z ]+ card in that player's graveyard\.?$/.test(String(sents[si]).trim()) && /^put those cards onto the battlefield under your control\.?$/.test(String(sents[si + 1]).trim())) sents.splice(si, 2, 'reanimate-one-per-graveyard ' + /choose an? ([a-z ]+) card in/.exec(sents[si])[1]); }
     for (let si = 0; si + 1 < sents.length; si++) { if (String(sents[si]).trim().replace(/\.$/, '') === 'choose a color' && /\bgains? protection from the chosen color until end of turn\.?$/.test(String(sents[si + 1]).trim())) { sents.splice(si, 2, String(sents[si + 1]).trim().replace(/the chosen color/, 'the color of your choice')); } }
     // "create a 0/1 ... token. it has "sacrifice this creature: add {c}."": the quoted ability belongs to the token (CR 111.4)
     for (let si = 1; si < sents.length; si++) { const qm = /^(?:it has|they have|they each have|each of them has) ("[^"]+")$/.exec(String(sents[si]).trim()); const prev = String(sents[si - 1]).trim().replace(/\.$/, ''); if (qm && /^(?:.+, )?create .*\btokens?(?: with [a-z, ]+)?$/.test(prev) && !/"/.test(prev) && !new RegExp(`\\b(?:${TOKEN_NAMED.join('|')}) tokens?$`).test(prev)) { sents.splice(si - 1, 2, / tokens? with [a-z, ]+$/.test(prev) ? `${prev} and ${qm[1]}` : `${prev} with ${qm[1]}`); si--; } }
@@ -1868,6 +1883,7 @@
     [/^you attack$/, () => ({ event: ['youAttack'] })],
     [/^~ attacks with another creature with greater power$/, () => ({ event: ['attack'], filter: { withGreater: true } })],
     // Mangara, the Diplomat: "if two or more of those creatures are attacking you and/or planeswalkers you control"
+    [/^an opponent attacks you with (two|three) or more creatures$/, (m) => ({ event: ['youAttack'], filter: { opp: true, atMin: m[1] === 'three' ? 3 : 2 } })],
     [/^an opponent attacks (?:you|with creatures)(?:, if (two|three) or more of those creatures are attacking you(?: and\/or planeswalkers you control)?)?$/, (m) => ({ event: ['youAttack'], filter: { opp: true, atMin: m[1] === 'three' ? 3 : m[1] === 'two' ? 2 : 1 } })],
     [/^(another )?creature you control attacks$/, (m) => ({ event: ['attackOther'], filter: { other: !!m[1] } })],
     // Kolaghan: "whenever a Dragon you control attacks"
@@ -2367,6 +2383,7 @@
     if (/^~ can't attack$|^~ can't attack or block$/.test(line)) return { kind: 'static', text: line, self: { cantAttack: true, cantBlock: /block/.test(line) }, status: 'auto' };
     if (/^~ can't be blocked$/.test(line)) return { kind: 'static', text: line, self: { unblockable: true }, status: 'auto' };
     if ((m = /^you may cast (spells|creature spells|artifact spells|instant and sorcery spells|enchantment spells|noncreature spells|(?:green |blue |white |black |red )?creature spells) as though they had flash$/.exec(line))) { if (m[1] === 'noncreature spells') return { kind: 'static', text: line, flashAll: { kinds: null, not: 'creature' }, status: 'auto' }; const k = /creature/.test(m[1]) ? ['creature'] : /artifact/.test(m[1]) ? ['artifact'] : /enchantment/.test(m[1]) ? ['enchantment'] : /sorcery/.test(m[1]) ? ['sorcery'] : null; return /^(?:green|blue|white|black|red) /.test(m[1]) ? { kind: 'static', text: line, status: 'manual' } : { kind: 'static', text: line, flashAll: { kinds: k }, status: 'auto' }; }
+    if (/^if an opponent would begin an extra turn, that player skips that turn instead$/.test(line)) return { kind: 'static', text: line, oppSkipExtra: true, status: 'auto' };
     if (/^the "legend rule" doesn't apply to (?:permanents|creatures) you control$/.test(line)) return { kind: 'static', text: line, noLegendRule: true, status: 'auto' };
     if (/^creatures you control can boast twice during each of your turns rather than once$/.test(line)) return { kind: 'static', text: line, boastTwice: true, status: 'auto' };
     if (/^creatures you control can boast twice$/.test(line)) return { kind: 'static', text: line, boastTwice: true, status: 'auto' };
@@ -2458,6 +2475,8 @@
     const key = name + '\u0001' + oracle + '\u0001' + typeLine;
     if (cache.has(key)) return cache.get(key);
     const lines = normalise(oracle, name);
+    // Trouble in Pairs: one "whenever an opponent A, B, or C" ability is three triggers that share an effect (CR 603.2)
+    for (let i = 0; i < lines.length; i++) { const tm = /^whenever an opponent ((?:attacks|draws|casts)[^,]+), ((?:attacks|draws|casts)[^,]+),? or ((?:attacks|draws|casts)[^,]+), (.+)$/.exec(lines[i]); if (tm) lines.splice(i, 1, ...[tm[1], tm[2], tm[3]].map(c => `whenever an opponent ${c}, ${tm[4]}`)); }
     const out = { name, keywords: [], spell: null, triggers: [], activated: [], statics: [], nodes: [], typeLine };
     // station (CR 702.184): a Spacecraft's reminder text says at how many charge counters it's an artifact creature
     { const sc = /it(?:'|’)s an artifact creature at (\d+)\+/i.exec(String(oracle)); if (sc) out.stationCreature = +sc[1]; }

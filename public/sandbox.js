@@ -3385,7 +3385,13 @@ const Arena = (() => {
   function passTurn() {
     // extra turns go most recent first, then the normal order picks up where it left off (CR 500.7)
     let next = null;
-    while (state.extraTurns && state.extraTurns.length && !next) { const x = state.extraTurns.pop(); if (P(x) && !P(x).eliminated) next = x; }
+    while (state.extraTurns && state.extraTurns.length && !next) {
+      const x = state.extraTurns.pop(); if (!P(x) || P(x).eliminated) continue;
+      // Trouble in Pairs: "if an opponent would begin an extra turn, that player skips that turn instead"
+      const stop = fxOppsOf(x).map(P).filter(Boolean).flatMap(p => p.zones.battlefield).find(c => !c.faceDown && ((fxOf(c) || {}).statics || []).some(st => st.oppSkipExtra && st.status === 'auto'));
+      if (stop) { log(`${nm(stop)}: ${pname(x)} ${x === 'me' ? 'skip' : 'skips'} that extra turn.`); continue; }
+      next = x;
+    }
     if (next) { if (!state.turnResume) state.turnResume = state.activeSeat; log(`${next === 'me' ? 'You take' : pname(next) + ' takes'} an extra turn.`); }
     else { const from = state.turnResume && P(state.turnResume) ? state.turnResume : state.activeSeat; state.turnResume = null; next = nextAliveSeat(from); }
     const prevSeat = state.activeSeat;
@@ -5566,7 +5572,7 @@ const Arena = (() => {
         requestRender();
         return;
       }
-      case 'bounce': case 'toHand': fxCardsOf(fxRef(op.to, ctx)).forEach(o => { fxBeam(ctx, o); fxMoveTo(o, 'hand'); }); return;
+      case 'bounce': case 'toHand': fxCardsOf(fxRef(op.to, ctx)).forEach(o => { const f0 = findCard(o.uid); if (f0 && f0.zone === 'battlefield') ctx.chainSeat = f0.seat; fxBeam(ctx, o); fxMoveTo(o, 'hand'); }); return;
       case 'animate':
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
           const c = cardByUid(o.uid); if (!c) return;
@@ -6455,6 +6461,68 @@ const Arena = (() => {
         if (op.when === 'dies' || op.when === 'combatDamage') { const w = fxCardsOf(fxRef(op.watch, ctx))[0]; state.fxDelayed[state.fxDelayed.length - 1].watchUid = w ? w.uid : null; }
         log(`${escapeHtml(ctx.srcName)}: a delayed effect waits for ${{ nextUpkeep: 'the next upkeep', nextEnd: 'the next end step', yourUpkeep: 'your next upkeep', yourEnd: 'your next end step', dies: 'that creature to die this turn', combatDamage: 'that creature to deal combat damage to a player this turn' }[op.when] || 'later'}.`);
         return;
+      case 'attachedCopyOr': {
+        // Springheart Nantuko: pay to copy the creature it's attached to; if no token was made that way, the fallback token instead
+        const me0 = ctx.controller, src = cardByUid(ctx.srcUid);
+        const hostF = src && src.attachedTo && findCard(src.attachedTo);
+        let made = false;
+        if (hostF && hostF.zone === 'battlefield' && hostF.seat === me0 && typesOf(hostF.card).isCreature) {
+          const yes = fxHuman(me0) ? await confirmDialog(ctx.srcName, `Pay ${escapeHtml(op.cost.toUpperCase())} to create a token that's a copy of ${nm(hostF.card)}?`, `Pay ${op.cost.toUpperCase()}`) : fxCanPayAI(me0, fxManaCount(op.cost.toUpperCase()));
+          if (yes) { const n0 = P(me0).zones.battlefield.length; await fxRunOp0({ op: 'copyToken', to: { attached: true } }, ctx); made = P(me0).zones.battlefield.length > n0; }
+        }
+        if (!made) for (const o of op.orElse || []) await fxRunOp0(o, ctx);
+        return;
+      }
+      case 'chainCopy': {
+        // Chain of Vapor: the bounced permanent's controller may sacrifice a land to copy this spell with a new target
+        const s0 = ctx.chainSeat; if (!s0 || !P(s0) || P(s0).eliminated) return;
+        if (!state.stack.some(x => x.card.uid === ctx.srcUid)) return;
+        if (!P(s0).zones.battlefield.some(c => typesOf(c).isLand)) return;
+        if (!isLocalSeat(s0)) { advise(`${escapeHtml(ctx.srcName)}: ${pname(s0)} may sacrifice a land to copy it. They do that by hand.`, 'info'); return; }
+        const yes = fxHuman(s0) ? await confirmDialog(ctx.srcName, `Sacrifice a land to copy ${escapeHtml(ctx.srcName)} and choose a new target for the copy?`, 'Sacrifice and copy') : false;
+        if (!yes) return;
+        const got = await fxSacrificeLocal(s0, 1, 'land');
+        if (!got) return;
+        await fxCopySpell({ uid: ctx.srcUid }, Object.assign({}, ctx, { controller: s0, newTargetsOp: true }));
+        return;
+      }
+      case 'temptSearch': {
+        // Tempt with Discovery: you search; each opponent may; you search once more for each one who did; all who searched shuffle
+        const me0 = ctx.controller, base = { op: 'search', amt: { n: 1 }, dest: 'battlefield', tapped: false, filter: op.filter };
+        await fxRunOp0(base, ctx);
+        let took = 0;
+        for (const s of fxOppsOf(me0)) {
+          if (!P(s) || P(s).eliminated) continue;
+          const text = `Search your library for a ${op.filter} card and put it onto the battlefield? If you do, ${pname(me0) === 'You' ? 'the caster' : pname(me0)} searches for another one.`;
+          const yes = await fxDecide(s, { kind: 'yesno', src: ctx.srcName, text: plainText(text), yes: 'Search' }, () => P(s).zones.library.some(x => fxMatches(x, op.filter)), () => confirmDialog(ctx.srcName, `${pname(s)}: ${escapeHtml(text)}`, 'Search'));
+          log(`${pname(s)} ${yes ? 'took' : 'declined'} the offer.`);
+          if (!yes) continue;
+          took++;
+          if (isLocalSeat(s)) await fxSearchLocal(s, { filter: op.filter }, 'battlefield', false, 1, true);
+          else fxRemote({ kind: 'player', seat: s }, 'search', { filter: op.filter, dest: 'battlefield', n: 1 });
+        }
+        for (let i = 0; i < took; i++) if (isLocalSeat(me0)) await fxSearchLocal(me0, { filter: op.filter }, 'battlefield', false, 1, true);
+        return;
+      }
+      case 'eachGyReanimate': {
+        // Breach the Multiverse: one creature or planeswalker card from each player's graveyard, all under your control
+        const me0 = ctx.controller, picked = [];
+        for (const sid of state.seats.filter(x => P(x) && !P(x).eliminated)) {
+          const pool = P(sid).zones.graveyard.filter(x => fxMatches(x, op.kind));
+          if (!pool.length) continue;
+          let pick;
+          if (fxHuman(me0)) { const got = await fxPick({ title: `${ctx.srcName}: choose a ${op.kind} card in ${sid === 'me' ? 'your' : pname(sid) + "'s"} graveyard`, cards: pool.map(card => ({ card })), min: 1, max: 1, ok: 'Choose', allowCancel: false }); pick = got && got[0]; }
+          else pick = pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0))[0];
+          if (pick) picked.push({ uid: pick.uid || pick, seat: sid });
+        }
+        // they enter at the same time (CR 101.4); a card in another table's graveyard is moved by hand
+        for (const pk of picked) {
+          const f = findCard(pk.uid); if (!f || f.zone !== 'graveyard') continue;
+          if (!isLocalSeat(f.seat)) { toast(`Put ${nm(f.card)} onto the battlefield under your control by hand: it's in another player's graveyard.`, 'info'); continue; }
+          moveCard(pk.uid, me0, 'battlefield', {});
+        }
+        return;
+      }
       case 'oppMayTap': {
         // Charismatic Conqueror: the entering permanent's controller may tap it; if they don't, the rest happens
         const t = fxCardsOf(fxRef(op.to, ctx))[0]; const f = t && findCard(t.uid);
@@ -7515,7 +7583,16 @@ const Arena = (() => {
       }
       case 'note': advise(escapeHtml(op.text || ''), 'info'); return;
       case 'mana': return;                        // mana is paid by tapping lands at this table
-      case 'poison': return;
+      case 'poison': {
+        const n = fxAmount(op.amt, ctx); if (!(n > 0)) return;
+        for (const pl of fxPlayersOf(fxRef(op.who, ctx))) {
+          if (!isLocalSeat(pl.seat)) { fxRemote(pl, 'poison', { n }); continue; }
+          const p = P(pl.seat); p.counters.poison = (p.counters.poison || 0) + n;
+          log(`${pname(pl.seat)} ${pl.seat === 'me' ? 'get' : 'gets'} ${n} poison counter${n === 1 ? '' : 's'} (${p.counters.poison} in all).`);
+        }
+        runSBA();
+        return;
+      }
       default: return;
     }
   }
