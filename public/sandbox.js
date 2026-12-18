@@ -5526,6 +5526,16 @@ const Arena = (() => {
     }
     return n;
   }
+  // Vigor (CR 615): damage that would be dealt to another creature its controller controls is prevented and becomes +1/+1 counters.
+  // Returns how much it prevented; apply false only asks.
+  function fxDmgToCounters(victim, n, apply) {
+    if (!(n > 0) || !victim || !fxOn() || state.fxNoPrevTurn === state.turn) return 0;
+    const f = findCard(victim.uid); if (!f || f.zone !== 'battlefield' || !isLocalSeat(f.seat) || !typesOf(victim).isCreature) return 0;
+    const hit = fxStaticsWhere(st => !!st.dmgToCounters && st.status === 'auto').find(h => h.seat === f.seat && !(h.st.dmgToCounters.other && h.card.uid === victim.uid));
+    if (!hit) return 0;
+    if (apply) { log(`${nm(hit.card)}: ${n} damage to ${nm(victim)} was prevented.`); fxCountersLocal(victim, '+1/+1', n); }
+    return n;
+  }
   function fxAddShield(holder, n) { const sh = holder.prevShield && holder.prevShield.turn === state.turn ? holder.prevShield : { turn: state.turn, n: 0 }; sh.n += n; holder.prevShield = sh; }
   function fxDamage(o, n, ctx, srcTypes) {
     if (n <= 0) return 0;
@@ -5550,6 +5560,7 @@ const Arena = (() => {
       if (!f || f.zone !== 'battlefield') return 0;
       const psrc = ctx && ctx.srcUid ? cardByUid(ctx.srcUid) : null;
       if (psrc && fxProtFrom(f.card, psrc) && state.fxNoPrevTurn !== state.turn) { log(`${n} damage to ${nm(f.card)} was prevented: protection.`); return 0; }   // 702.16e
+      if (fxDmgToCounters(f.card, n, true)) return 0;
       if (!isLocalSeat(f.seat)) fxRemote(o, 'damage', { n, dt: dt ? 1 : 0, inf: infect || wither ? 1 : 0 });
       else {
         const c = f.card, t = typesOf(c);
@@ -6821,7 +6832,7 @@ const Arena = (() => {
         return;
       }
       case 'shuffleSelfIn': {
-        const f = findCard(ctx.srcUid); if (!f || f.zone !== 'stack') return;
+        const f = findCard(ctx.srcUid); if (!f || f.zone !== (op.from || 'stack')) return;
         const ow = f.card.owner || ctx.controller;
         moveCard(f.card.uid, ow, 'library', { silent: true }); shuffleLibrary(ow, true);
         log(`${escapeHtml(ctx.srcName)} was shuffled into ${ow === 'me' ? 'your' : pname(ow) + "'s"} library.`);
@@ -9315,7 +9326,8 @@ const Arena = (() => {
     if (op.piles) { await fxPilesLocal(op, ctx, seat, top); return; }
     let taken = [];
     if (op.take) {
-      const spec = op.take.mvMaxAmt ? Object.assign({}, op.take, { mvMax: fxAmount(op.take.mvMaxAmt, ctx) }) : op.take;
+      const xv = (v) => v === 'X' ? (ctx.x || 0) : v;
+      const spec = Object.assign({}, op.take, { mvMax: op.take.mvMaxAmt ? fxAmount(op.take.mvMaxAmt, ctx) : xv(op.take.mvMax), mvMin: xv(op.take.mvMin) });
       const pool = top.filter(c => fxSpecOk(c, spec));
       const want = Math.min(op.take.n, pool.length);
       if (!fxHuman(seat)) taken = pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0)).slice(0, want).map(c => c.uid);
@@ -9326,12 +9338,12 @@ const Arena = (() => {
         if (d === 'battlefield') moveCard(u, seat, 'battlefield', { tapped: !!op.take.tapped, silent: true });
         else moveCard(u, seat, d === 'exile' ? 'exile' : 'hand', { silent: true });
       });
-      if (taken.length && op.take.dest !== 'top') log(`${pname(seat)} put ${taken.length} card${taken.length === 1 ? '' : 's'} into their ${op.take.dest === 'battlefield' ? 'battlefield' : op.take.dest === 'exile' ? 'exile' : 'hand'}.`);
+      if (taken.length && op.take.dest !== 'top') log(`${pname(seat)} put ${taken.length} card${taken.length === 1 ? '' : 's'} ${op.take.dest === 'battlefield' ? 'onto the battlefield' : `into ${seat === 'me' ? 'your' : 'their'} ${op.take.dest === 'exile' ? 'exile' : 'hand'}`}.`);
     }
     let rest = top.filter(c => !taken.includes(c.uid));
     if (!op.take && !op.rest) { if (fxHuman(seat)) await fxPick({ title: `The top ${n} of your library`, sub: 'They stay where they are.', cards: rest.map(card => ({ card })), min: 0, max: 0, ok: 'Done', allowCancel: false }); return; }
     const where = op.rest || 'top';
-    if (where === 'graveyard') { rest.forEach(c => moveCard(c.uid, seat, 'graveyard', { silent: true })); if (rest.length) log(`${pname(seat)} put ${rest.length} into their graveyard.`); return; }
+    if (where === 'graveyard') { rest.forEach(c => moveCard(c.uid, seat, 'graveyard', { silent: true })); if (rest.length) log(`${pname(seat)} put ${rest.length} card${rest.length === 1 ? '' : 's'} into ${seat === 'me' ? 'your' : 'their'} graveyard.`); return; }
     // order matters: let a person choose it, unless the text says random
     if (rest.length > 1 && fxHuman(seat) && !op.random) {
       const order = await fxPick({ title: where === 'top' ? 'Put them back in any order' : 'Put them on the bottom in any order', sub: where === 'top' ? 'Pick them in order: the first you pick ends up on top.' : 'Pick them in order: the first you pick goes deepest.', cards: rest.map(card => ({ card })), min: rest.length, max: rest.length, ok: 'Done', allowCancel: false });
@@ -11350,6 +11362,7 @@ const Arena = (() => {
       case 'damage': {
         let n = int(d.n, 0, 999); if (!n) return;
         { const pv = fxShield(card, n, true); if (pv) { n -= pv; log(`${pv} damage to ${nm(card)} was prevented.`); if (!n) { requestRender(); return; } } }
+        if (fxDmgToCounters(card, n, true)) { requestRender(); return; }
         const t = typesOf(card);
         if (t.isCreature) { if (d.inf) card.counters['-1/-1'] = (card.counters['-1/-1'] || 0) + n; else { card.damage = (card.damage || 0) + n; if (d.dt) card._deathtouched = true; } }
         if (t.isPlaneswalker && card.counters.loyalty != null) card.counters.loyalty = Math.max(0, card.counters.loyalty - n);
@@ -11904,6 +11917,7 @@ const Arena = (() => {
       if (n <= 0 || fogged(src)) return false;
       n = fxDmgRepl(n, src, seatOfC(src), seatOfC(victim), true);
       if (isLocalSeat(seatOfC(victim))) { n -= fxShield(victim, n, apply); if (n <= 0) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; } }
+      if (!noCD(src) && !noCD(victim) && !fxProtFrom(victim, src) && fxDmgToCounters(victim, n, apply)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented and becomes +1/+1 counters`); return false; }
       if (noCD(src) || noCD(victim)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; }
       if (fxProtFrom(victim, src)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented by protection`); return false; }
       const s = simOf(victim);

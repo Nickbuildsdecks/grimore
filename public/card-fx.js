@@ -955,6 +955,7 @@
     [/^(@t\d+) deals damage equal to its power to each other creature( and each opponent)?$/, (m, ctx) => { const t = +m[1].slice(2); const ops = [{ op: 'damage', amt: { powerOf: { t } }, to: { group: { each: 'creature', adj: [], notT: t } }, src: { t } }]; if (m[2]) ops.push({ op: 'damage', amt: { powerOf: { t } }, to: { group: { each: 'opponent' } }, src: { t } }); return ops; }],
     // Green Sun's Zenith, the Beacons
     [/^shuffle ~ into its owner's library$/, () => [{ op: 'shuffleSelfIn' }]],
+    [/^shuffle (?:it|~) into its owner's library$/, (m, ctx) => ctx.selfGy ? [{ op: 'shuffleSelfIn', from: 'graveyard' }] : null],
     [/^you gain life equal to the (?:total )?life lost this way$/, (m, ctx) => [{ op: 'gainLife', who: { you: true }, amt: { lifeLost: true } }]],
     // counters
     // "mill three cards. you may put a land card from among them into your hand" (Six, Satyr Wayfinder)
@@ -1338,6 +1339,8 @@
     }],
     [new RegExp(`^put (up to ${NUM}|${NUM}) of them into your hand$`), (m, ctx) => { if (!ctx.dig) return null; ctx.dig.take = { n: num(m[2] || m[3]), upTo: !!m[2], dest: 'hand', filter: 'card' }; return []; }],
     [/^put (?:it|them|that card|those cards) (into your hand|onto the battlefield( tapped)?)$/, (m, ctx) => { if (!ctx.dig || !ctx.dig.take) return null; ctx.dig.take.dest = /hand/.test(m[1]) ? 'hand' : 'battlefield'; ctx.dig.take.tapped = !!m[2]; return []; }],
+    // Genesis Wave: "then put all cards revealed this way that weren't put onto the battlefield into your graveyard"
+    [/^(?:then )?put all cards revealed this way that weren't put (?:onto the battlefield|into your hand) into your graveyard$/, (m, ctx) => { if (!ctx.dig || !ctx.dig.take) return null; ctx.dig.rest = 'graveyard'; return []; }],
     [/^(?:and )?(?:put )?the (?:rest|other|others) (on the bottom of your library|into your graveyard|on top of your library|back on top of your library)(?: in (any|a random) order)?$/, (m, ctx) => { if (!ctx.dig) return null; ctx.dig.rest = /graveyard/.test(m[1]) ? 'graveyard' : /bottom/.test(m[1]) ? 'bottom' : 'top'; if (m[2] === 'a random') ctx.dig.random = true; return []; }],
     // Malakir Rebirth: "choose target creature" only names the target; the delayed trigger watches it (CR 603.7)
     [/^choose (@t\d+)$/, (m, ctx) => { ctx.last = 'T' + m[1].slice(2); return []; }],
@@ -2214,7 +2217,8 @@
     if (trig.event.includes('cast') || trig.event.includes('oppCast')) effHint = Object.assign({}, effHint || {}, { castEv: true });   // "copy that spell": the spell that was cast
     if (trig.batch) effHint = Object.assign({}, effHint || {}, { batchEv: true });
     if (trig.filter && trig.filter.toYou) effHint = Object.assign({}, effHint || {}, { last: 'ev' });
-    if (trig.event.includes('counterAdded')) effHint = Object.assign({}, effHint || {}, { evAmt: true });   // "them": the batch of cards that triggered it
+    if (trig.event.includes('counterAdded')) effHint = Object.assign({}, effHint || {}, { evAmt: true });
+    if (trig.event.includes('toGraveSelf')) effHint = Object.assign({}, effHint || {}, { selfGy: true });   // Vigor: "it" is the card in the graveyard   // "them": the batch of cards that triggered it
     const eff = parseEffect(body, null, effHint);
     // a triggered "add {G}{G}": the table keeps no mana pool, so the trigger tells its controller what to add (CR 605.5b)
     if (eff.status === 'none' && eff.manaOnly && /^add (?:\{[^}]+\})+$/.test(body)) { eff.ops = [{ op: 'manaNote', text: body }]; eff.status = 'auto'; }
@@ -2503,6 +2507,8 @@
     if (/^if one or more \+1\/\+1 counters would be put on a (?:creature|permanent) you control, that many plus one \+1\/\+1 counters are put on (?:it|that (?:creature|permanent)) instead$/.test(line)) return { kind: 'static', text: line, repl: /a permanent you control/.test(line) ? { plusOneAdd: 1, perm: true } : { plusOneAdd: 1 }, status: 'auto' };
     // Blightsteel Colossus, Darksteel Colossus, Progenitus: the card shuffles into its owner's library instead (CR 614.1a)
     // Ulamog's Crusher-style self replacement: "if ~ would be put into a graveyard from anywhere, exile it instead" (CR 614.1a)
+    // Vigor: damage to your other creatures becomes +1/+1 counters (CR 615, prevention)
+    if (/^if damage would be dealt to another creature you control, prevent that damage\. put a \+1\/\+1 counter on that creature for each 1 damage prevented this way$/.test(line)) return { kind: 'static', text: line, dmgToCounters: { other: true }, status: 'auto' };
     if (/^if ~ would be put into a graveyard from anywhere, exile it instead$/.test(line)) return { kind: 'static', text: line, selfExile: true, status: 'auto' };
     if (/^if ~ would be put into a graveyard from anywhere, (?:reveal ~ and )?shuffle it into its owner's library instead$/.test(line)) return { kind: 'static', text: line, selfShuffle: true, status: 'auto' };
     // Annie Joins Up, Harmonic Prodigy: triggers of some of your creatures trigger an additional time (CR 603.2d)
