@@ -227,6 +227,8 @@
     [/^ without flying/, (s) => { s.withoutKw = 'flying'; }],
     [/^ with defender/, (s) => { s.withKw = 'defender'; }],
     // Bojuka Bog style hate: "up to two target cards from a single graveyard" (all from one graveyard)
+    // The Darkness Crystal: "target creature card exiled with ~": only a card this permanent exiled (CR 607.2a)
+    [/^ exiled with ~/, (s) => { s.zone = 'exile'; s.exiledWith = true; }],
     [/^ from a single graveyard/, (s) => { s.zone = 'graveyard'; s.sameGy = true; }],
     [/^ (?:in|from) (?:a|your|an opponent's|target player's|their) graveyard/, (s, m) => { s.zone = 'graveyard'; if (/your/.test(m[0])) s.ctrl = 'you'; if (/opponent/.test(m[0])) s.ctrl = 'opp'; }],
     [/^ (?:that's|that is) attacking or blocking/, (s) => { s.combat = true; }],
@@ -513,6 +515,7 @@
     if ((m = /^you put an? ([a-z]+) onto the battlefield this way$/.exec(t))) return { foundIs: m[1] };
     if (/^it's the first combat phase of the turn$/.test(t)) return { firstCombat: true };
     if (/^it's your main phase$/.test(t)) return { yourMain: true };
+    if (/^it's your combat phase$/.test(t)) return { yourCombat: true };   // Great Train Heist
     // Mechanized Production
     if ((m = new RegExp(`^you control ${NUM} or more artifacts with the same name as one another$`).exec(t))) return { sameNameArtMin: num(m[1]) };
     // Essence Flux: "if it's a spirit, ..." asks about the card the sentence before acted on
@@ -707,6 +710,8 @@
     // Aggravated Assault, Relentless Assault: one more combat this turn (CR 500.8)
     [/^after (?:this|the) (?:main )?phase, there is an additional combat phase(?: followed by an additional main phase)?$/, () => [{ op: 'extraCombat' }]],
     [/^there(?:'s| is) an additional combat phase after this phase$/, () => [{ op: 'extraCombat' }]],
+    // Great Train Heist: "choose target opponent. whenever a creature you control deals combat damage to that player this turn, create a tapped treasure token" (a delayed trigger, CR 603.7)
+    [/^whenever a creature you control deals combat damage to (that player|@t\d+) this turn, (.+)$/, (m, ctx) => { const w = readRef(m[1], ctx); const sub = w && parseEffect(m[2], null, { evAmt: true }); return sub && sub.status === 'auto' && sub.ops.length && !(sub.targets || []).length ? [{ op: 'delayed', when: 'combatDamageBy', watch: w, ops: sub.ops }] : null; }],
     // Time Warp, Temporal Mastery, Nexus of Fate: an extra turn after this one (CR 500.7)
     [/^(?:you )?take an extra turn after this one$/, () => [{ op: 'extraTurn', to: 'you' }]],
     [/^(@t\d+) takes an extra turn after this one$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'extraTurn', to }] : null; }],
@@ -761,6 +766,8 @@
     [/^return (@t\d+|~) (?:from your graveyard )?to (?:your|its owner's) hand$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'toHand', to: r }] : null; }],
     [/^return that card to the battlefield under your control( tapped)?$/, (m, ctx) => ctx.attachedEv ? [{ op: 'reanimate', to: { ev: true }, tapped: !!m[1] }] : null],
     [/^return (@t\d+|~) (?:from your graveyard )?to the battlefield(?: under (?:your|its owner's) control)?( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
+    // The Darkness Crystal: "put target creature card exiled with ~ onto the battlefield tapped under your control with two additional +1/+1 counters on it" (CR 122.6)
+    [/^put (@t\d+) onto the battlefield( tapped)? under your control(?: with (a|an|one|two|three) (?:additional )?([+-]1\/[+-]1) counters? on it)?$/, (m, ctx) => { const r = readRef(m[1], ctx); const n = m[3] ? num(m[3]) : 0; return r ? [{ op: 'reanimate', to: r, tapped: !!m[2], enterCounter: n ? { kind: m[4], n } : null }] : null; }],
     [/^put (@t\d+) onto the battlefield under your control( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
     // Ojer Taq: "when ~ dies, return it to the battlefield tapped and transformed under its owner's control" (CR 712.14)
     [/^return (it|~) (?:from your graveyard )?to the battlefield( tapped)?(?: and)? transformed under (your|its owner's) control$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2], transformed: true, owner: m[3] !== 'your' }] : null; }],
@@ -2040,6 +2047,8 @@
     [/^you draw your (second|third) card each turn$/, (m) => ({ event: ['draw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
     [/^a player draws a card$/, () => ({ event: ['draw', 'oppDraw'] })],
     [/^you attack$/, () => ({ event: ['youAttack'] })],
+    // Anim Pakal: "whenever you attack with one or more non-gnome creatures"
+    [/^you attack with one or more non-([a-z]+) creatures$/, (m) => ({ event: ['youAttack'], filter: { nonSub: m[1] } })],
     // Duelist's Heritage: any player's attack
     [/^one or more creatures attack$/, () => ({ event: ['youAttack'], filter: { anyone: true } })],
     [/^~ attacks with another creature with greater power$/, () => ({ event: ['attack'], filter: { withGreater: true } })],
@@ -2146,6 +2155,7 @@
       else if (/^sacrifice (a|an|another) ((?:(?:white|blue|black|red|green|nonblack|nonwhite|nonred|nongreen|nonblue) )?[a-z]+|nonland permanent|nontoken creature)$/.test(part) && !/^sacrifice \w+ (this|that|it)$/.test(part)) { const r = /^sacrifice (\w+) (.+)$/.exec(part); c.sac = { kind: r[2], other: r[1] === 'another' }; }
       else if (/^sacrifice (two|three|four|five|six|seven|eight|nine|ten) (other )?(creatures|artifacts|lands|enchantments|permanents|nonland permanents|tokens|nontoken creatures)$/.test(part)) { const r = /^sacrifice (\w+) (other )?(.+)$/.exec(part); c.sac = { kind: r[3].replace(/s$/, ''), other: !!r[2], n: num(r[1]) }; }
       else if (/^sacrifice (two|three|four|five|six|seven|eight|nine|ten) (other )?([a-z]+s)$/.test(part) && !/^sacrifice \w+ (other )?(creatures|artifacts|lands|enchantments|permanents|tokens)$/.test(part)) { const r = /^sacrifice (\w+) (other )?([a-z]+)$/.exec(part); c.sac = { kind: singular(r[3]), other: !!r[2], n: num(r[1]) }; }
+      else if (/^sacrifice (an?|another) ([a-z]+) or ([a-z]+)$/.test(part) && !/\b(?:artifacts?|creatures?|enchantments?|lands?)\b/.test(part)) { const r = /^sacrifice (\S+) ([a-z]+) or ([a-z]+)$/.exec(part); c.sac = { kind: r[2] + ' or ' + r[3], other: r[1] === 'another', n: 1 }; }   // Kalitas: "sacrifice another Vampire or Zombie"
       else if (/^sacrifice x (other )?([a-z]+s)$/.test(part)) { const r = /^sacrifice x (other )?([a-z]+)$/.exec(part); c.sac = { kind: singular(r[2]), other: !!r[1], n: 'X' }; }   // Grim Hireling: "sacrifice X Treasures"
       else if (/^sacrifice (an?|another|two|three) (other )?(artifacts?|creatures?|enchantments?|lands?)(?: and\/or | or )(artifacts?|creatures?|enchantments?|lands?)$/.test(part)) { const r = /^sacrifice (\S+) (other )?(\w+?)s?(?: and\/or | or )(\w+?)s?$/.exec(part); c.sac = { kind: r[3] + ' or ' + r[4], other: !!r[2] || r[1] === 'another', n: /^an?$|^another$/.test(r[1]) ? 1 : num(r[1]) }; }
       else if (/^put (a|one|two|three) ([+-]1\/[+-]1|\w+) counters? on ~$/.test(part)) { const r = /^put (\w+) (\S+)/.exec(part); c.putCounters = { n: num(r[1]), kind: r[2] }; }
@@ -2281,6 +2291,8 @@
     if (/^if you control a commander, you may cast (?:~|this spell) without paying its mana cost$/.test(line)) return { kind: 'static', text: line, freeIfCommander: true, status: 'none' };
     // Rest in Peace, Leyline of the Void, Dauthi Voidwalker: a replacement effect on the way to a graveyard (CR 614.1a)
     if ((m = /^if a card(?: or token)? would be put into (a|an opponent's) graveyard from anywhere, (?:exile it instead|instead exile it with a void counter on it)$/.exec(line))) return { kind: 'static', text: line, graveExile: { who: m[1] === 'a' ? 'all' : 'opp', counter: /void counter/.test(line) ? 'void' : null }, status: 'auto' };
+    // The Darkness Crystal, Kalitas: an opponent's nontoken creature is exiled instead of dying (CR 614.1a), so it never dies
+    if ((m = /^if a nontoken creature an opponent controls would die, instead exile (?:it|that card)(?: and you gain (\d+) life| and create a tapped 2\/2 black zombie creature token)$/.exec(line))) return { kind: 'static', text: line, oppDieExile: { gain: m[1] ? +m[1] : 0, zombie: /zombie/.test(line) }, status: 'auto' };
     // the Leylines (CR 103.6a)
     if (/^if ~ is in your opening hand, you may begin the game with it on the battlefield$/.test(line)) return { kind: 'static', text: line, leyline: true, status: 'auto' };
     // Gemstone Caverns (CR 103.6b): only a player who isn't starting, and it costs a card from hand
@@ -2415,6 +2427,8 @@
     // Realmwalker, Vivien's Arkbow-style: creature spells of the chosen type from the top
     // Augur of Autumn: "coven — as long as you control three or more creatures with different powers, you may cast ... from the top of your library"
     if ((m = /^(?:coven — )?as long as you control three or more creatures with different powers, (you may .+ from the top of your library)$/.exec(line))) { const sub = parseStatic(m[1]); if (sub && sub.top && sub.status === 'auto') return Object.assign({}, sub, { text: line, top: Object.assign({}, sub.top, { coven: true }) }); }
+    // The Reality Chip: "as long as ~ is attached to a creature, you may play lands and cast spells from the top of your library"
+    if ((m = /^as long as ~ is attached to a creature, (you may .+ from the top of your library)$/.exec(line))) { const sub = parseStatic(m[1]); if (sub && sub.top && sub.status === 'auto') return Object.assign({}, sub, { text: line, top: Object.assign({}, sub.top, { attached: true }) }); }
     if (/^you may cast creature spells of the chosen type from the top of your library$/.test(line)) return { kind: 'static', text: line, top: { lands: false, spells: ['@chosen'] }, status: 'auto' };
     if ((m = /^you may (play lands|cast ([a-z, ]+?) spells|play lands and cast ([a-z, ]+?)spells|play lands and cast spells|play the top card of your library|cast spells) from the top of your library$/.exec(line)) || (m = /^you may (play the top card) of your library$/.exec(line))) {
       const lands = /play lands|play the top card/.test(m[1]);
@@ -3217,9 +3231,10 @@
     words.push(...(spec.adj || []));
     if (spec.notSubtype) words.push('non-' + spec.notSubtype);
     if (spec.subtype) words.push(spec.subtype);
-    const kinds = (spec.zone === 'graveyard' && spec.cardTypes && spec.cardTypes.length ? [spec.cardTypes.join(' or ') + ' card'] : (spec.kinds || ['target']));
+    const kinds = ((spec.zone === 'graveyard' || spec.zone === 'exile') && spec.cardTypes && spec.cardTypes.length ? [spec.cardTypes.join(' or ') + ' card'] : (spec.kinds || ['target']));
     words.push(kinds.map((k, i) => plural && i === kinds.length - 1 ? k + 's' : k).join(' or '));
     if (spec.zone === 'graveyard') words.push(spec.ctrl === 'you' ? 'in your graveyard' : 'in a graveyard');
+    if (spec.exiledWith) words.push('exiled with this');
     else if (spec.ctrl === 'you') words.push('you control');
     if (spec.ctrl === 'opp') words.push('an opponent controls');
     if (spec.powLtSrc) words.push('with lesser power');
