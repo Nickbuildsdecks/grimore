@@ -197,6 +197,8 @@
   const POST = [
     // Siren Stormtamer, Spellskite-style: "spell or ability that targets you or a creature you control"
     [/^ that targets (you or a creature you control|you or another creature you control|a creature you control|you)(?= |$)/, (s, m) => { s.targetsYour = /^you or/.test(m[1]) ? 'youOrCreature' : m[1] === 'you' ? 'you' : 'creature'; }],
+    // Ugin, the Ineffable: "permanent that's one or more colors"
+    [/^ that's one or more colors(?= |$)/, (s) => { s.adj.push('colored'); }],
     [/^ tokens?(?= |$)/, (s) => { if (!s.adj.includes('token')) s.adj.push('token'); }],
     [/^ you control/, (s) => { s.ctrl = 'you'; }],
     [/^ you don't control/, (s) => { s.ctrl = 'opp'; }],
@@ -543,6 +545,11 @@
       if (m[3]) return { count: [g], max: num(m[3]) };
       return { count: [g], min: 1 };
     }
+    // Valakut: "if you control at least five other Mountains" (other than the one that entered)
+    if ((m = new RegExp(`^you control at least ${NUM} other ([a-z]+)$`).exec(t))) {
+      const g = parseCond(`you control ${m[1]} or more ${m[2]}`);
+      if (g && g.count) return Object.assign(g, { exceptEv: true });
+    }
     if (/^~ is tapped$/.test(t)) return { selfTapped: true };
     if (/^~ is untapped$/.test(t)) return { selfTapped: false };
     if ((m = /^you have (\d+) or (more|less|fewer) life$/.exec(t))) return m[2] === 'more' ? { lifeMin: +m[1] } : { lifeMax: +m[1] };
@@ -556,6 +563,8 @@
     if (/^you cast it$/.test(t)) return { castIt: true };
     if ((m = /^creatures you control have total power (\d+) or greater$/.exec(t))) return { totalPowerMin: +m[1] };
     if (/^a library has twenty or fewer cards in it$/.test(t)) return { libMax: 20 };
+    // Jace, Wielder of Mysteries: "if your library has no cards in it"
+    if (/^your library has no cards in it$/.test(t)) return { yourLibMax: 0 };
     if (/^it's your turn$/.test(t)) return { yourTurn: true };
     if ((m = /^you attacked with (two|three|four) or more creatures this turn$/.exec(t))) return { attackedMin: num(m[1]) };
     if (/^you attacked this turn$/.test(t)) return { attackedMin: 1 };
@@ -1009,6 +1018,7 @@
     [new RegExp(`^put (up to ${NUM}|${NUM}) of them on top of your library$`), (m, ctx) => { if (!ctx.dig) return null; ctx.dig.take = { n: num(m[2] || m[3]), upTo: !!m[2], dest: 'top', filter: 'card' }; return []; }],
     [/^ad nauseam$/, () => [{ op: 'adNauseam' }]],
     [/^void play$/, () => [{ op: 'voidPlay', assist: true }]],
+    [/^scroll rack$/, () => [{ op: 'scrollRack' }]],
     // the table keeps no mana pool between steps: mana you add is spent by hand, so keeping it is already the case
     [/^keep mana this turn$/, () => [{ op: 'mana' }]],
     // Cyberdrive Awakener, Rise and Shine: noncreature artifacts become creatures with a base size
@@ -1484,6 +1494,8 @@
     { const tm = /^repeat the following process x times\. each opponent loses (\d+) life unless that player sacrifices a nonland permanent(?: of their choice)? or discards a card$/.exec(whole); if (tm) sents.splice(0, sents.length, 'punish x ' + tm[1]); }
     // Dauthi Voidwalker: in a live game the card sits on its owner's screen, so that case is by hand
     if (/^choose an exiled card an opponent owns with a void counter on it\. you may play it this turn without paying its mana cost$/.test(whole)) sents.splice(0, sents.length, 'void play');
+    // Scroll Rack: swap any number of cards in hand for the same number from the top, then put the old ones back on top
+    if (/^exile any number of cards from your hand face down\. put that many cards from the top of your library into your hand\. then look at the exiled cards and put them on top of your library in any order$/.test(whole)) sents.splice(0, sents.length, 'scroll rack');
     // Cut a Deal: every opponent draws, so you draw one for each of them
     if (/^each opponent draws a card, then you draw a card for each opponent who drew a card this way$/.test(whole)) sents.splice(0, sents.length, 'each opponent draws a card', 'you draw cards equal to the number of opponents you have');
     // Approach of the Second Sun: the second one cast from your hand wins, otherwise it goes seventh from the top
@@ -1586,6 +1598,10 @@
       if (/^the flashback cost is equal to its mana cost$/.test(s) && eff.ops.some(o => o.op === 'grantFlashback' || o.op === 'grantFlashbackAll')) continue;
       // Twinflame: "for each of them, create a token that's a copy of that creature" (one copy per target)
       if (/^for each of (?:them|those creatures), create a token that's a copy of (?:that creature|it)$/.test(s)) { const to = readRef('them', ctx); if (to) { eff.ops.push({ op: 'copyToken', to, amt: { n: 1 } }); ctx.last = 'created'; continue; } }
+      // Ugin, the Ineffable: you may look at a card you exiled face down (CR 406.3), so "and look at it" needs nothing more
+      s = s.replace(/^(exile the top card of your library face down) and look at it$/, '$1');
+      // Ugin, the Ineffable: a delayed trigger watching the token (CR 603.7)
+      if (/^when that token leaves the battlefield, put the exiled card into your hand$/.test(s) && eff.ops.some(o => o.op === 'exileTop') && eff.ops.some(o => o.op === 'tokens')) { eff.ops.push({ op: 'delayed', when: 'ltb', watch: { created: true }, ops: [{ op: 'bounce', to: { exiled: true } }] }); continue; }
       // Coveted Jewel: "that player draws three cards and gains control of ~. it untaps."
       { const gj = new RegExp(`^that player draws (${NUM}) cards? and gains control of ~$`).exec(s); if (gj && ctx.thatPlayer === 'caster') { eff.ops.push({ op: 'draw', who: { caster: true }, amt: amount(gj[1], ctx) }, { op: 'giveControl', to: 'caster' }); ctx.last = 'self'; continue; } }
       if (/^(?:it|~) untaps$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'giveControl') { eff.ops[eff.ops.length - 1].untap = true; continue; }
@@ -1769,6 +1785,8 @@
       let perOpp = false;
       { const po = /^for each opponent, (.+?\bup to one target [a-z ]+?) that player controls(.*)$/.exec(s); if (po) { s = `${po[1]} an opponent controls${po[2]}`; perOpp = true; } }
       if (/^you may /.test(s)) { optional = true; s = s.replace(/^you may /, ''); }
+      // Valakut: "you may have ~ deal 3 damage to any target"
+      if (optional) s = s.replace(/^have ~ deal (\d+|x) damage /, '~ deals $1 damage ');
       ctx.mayNow = optional;
       if (/^(if|as long as|unless|for each(?! (?:token|creature token|artifact token) you control, create a token that's a copy)|where|this ability|activate|spend|cast(?! (?:a|an) (?:[a-z]+(?:,? (?:or|and\/or) [a-z]+)? )?spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b| any number of spells from among\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
       const nT0 = eff.targets.length;
@@ -2249,6 +2267,8 @@
     if (/^if ~ is in your opening hand and you're not the starting player, you may begin the game with ~ on the battlefield with a luck counter on it\. if you do, exile a card from your hand$/.test(line)) return { kind: 'static', text: line, leyline: true, notFirst: true, luck: true, gemExile: true, status: 'auto' };
     // Leyline of Sanctity, True Believer (CR 702.11c)
     if ((m = /^you have (hexproof|shroud)$/.exec(line))) return { kind: 'static', text: line, playerHexproof: m[1], status: 'auto' };
+    // Shalai, Voice of Plenty: the player, their planeswalkers and their other creatures
+    if ((m = /^you, planeswalkers you control, and other creatures you control have (hexproof|shroud)$/.exec(line))) return { kind: 'static', text: line, playerHexproof: m[1], buff: { who: 'mine', other: true, p: 0, t: 0, kws: [m[1]], perms: true, subtype: 'creature|planeswalker' }, status: 'auto' };
     // Necropotence
     if (/^skip your draw step$/.test(line)) return { kind: 'static', text: line, skipDraw: true, status: 'auto' };
     // Grafdigger's Cage
@@ -3139,6 +3159,7 @@
       if (col[a] && !String(obj.colors || '').includes(col[a])) return false;
       if (a.startsWith('non') && col[a.slice(3)] && String(obj.colors || '').includes(col[a.slice(3)])) return false;
       if (a === 'colorless' && obj.colors && obj.colors !== 'C') return false;
+      if (a === 'colored' && !/[WUBRG]/.test(String(obj.colors || ''))) return false;   // "that's one or more colors" (CR 105.2)
     }
     if (spec.combat && !(obj.attacking || obj.blocking)) return false;
     if (spec.attacking && !obj.attacking) return false;
