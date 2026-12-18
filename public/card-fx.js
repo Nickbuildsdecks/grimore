@@ -1850,6 +1850,8 @@
     [/^spells have flash this turn$/, () => [{ op: 'flashTurn' }]],
     [/^until your next turn, you may cast sorcery spells as though they had flash$/, () => [{ op: 'flashSorc' }]],
     [/^creatures without flying can't block this turn$/, () => [{ op: 'groundNoBlock' }]],
+    // Mirri, Weatherlight Duelist: "each opponent can't block with more than one creature this combat"
+    [/^each opponent can't block with more than (one|two) creatures? this combat$/, (m) => [{ op: 'blockCapOpp', n: num(m[1]) }]],
     // Veil of Summer, Mistrise Village (CR 101.2)
     [/^spells you control can't be countered this turn$/, () => [{ op: 'uncounterTurn' }]],
     [/^the next spell you cast this turn can't be countered$/, () => [{ op: 'uncounterNext' }]],
@@ -2581,6 +2583,12 @@
         if (pm && lo && lo.op === 'exile' && lo.optional && lo.to && lo.to.ev) { eff.ops.pop(); const ask = eff._lastText; delete lo.optional; delete lo.og; delete lo._sent; lo.track = true; eff.ops.push({ op: 'ifDo', ops: [lo], then: [Object.assign({ op: 'playExiled' }, pm[1] === 'cast' ? { castOnly: true } : {})], optional: true, ask }); continue; } }
       // Ancient Brass Dragon: after the d20, creature cards from any graveyards whose mana values add up to the result or less (targets chosen once the roll is known, CR 603.12)
       if (ctx.rolled && /^when you do, put any number of target creature cards with total mana value x or less from graveyards onto the battlefield under your control, where x is the result$/.test(s)) { eff.ops.push({ op: 'reanimateMvTotal', kind: 'creature', amt: { roll: true } }); continue; }
+      // Ancient Bronze Dragon: "when you do, put x +1/+1 counters on each of up to two target creatures, where x is the result" (targets chosen once the roll is known, CR 603.12)
+      if (ctx.rolled && /^when you do, put x \+1\/\+1 counters on each of up to (one|two|three) target creatures, where x is the result$/.test(s)) {
+        const rn = num(/up to (\w+) target/.exec(s)[1]);
+        eff.ops.push({ op: 'ifDo', ops: [], mandatory: true, reflex: { targets: [{ kinds: ['creature'], ctrl: null, adj: [], upTo: true, count: rn, each: true }], ops: [{ op: 'counters', to: { t: 0 }, kind: '+1/+1', amt: { roll: true } }], unparsed: [], status: 'auto', text: 'put x +1/+1 counters on each of up to ' + rn + ' target creatures' } });
+        continue;
+      }
       // "you may discard a card. when you do, X": a reflexive trigger (CR 603.12); its targets are chosen when it triggers
       if ((m0 = /^when you do, (.+)$/.exec(s)) && eff.ops.length) {
         const prev = [];
@@ -3069,6 +3077,8 @@
     [/^one or more (nontoken )?creatures (?:your opponents control|an opponent controls) die$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', nontoken: !!m[1], ctrl: 'opp' }, batch: true })],
     [/^one or more (other )?(nontoken )?creatures you control die$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you' }, batch: true })],
     [/^one or more creatures you control deal combat damage to a player$/, () => ({ event: ['youCombatDamage'] })],
+    // Prosperous Thief: "one or more ninja or rogue creatures you control deal combat damage to a player"
+    [/^one or more ([a-z]+)(?: or ([a-z]+))? creatures you control deal combat damage to a player$/, (m) => /^(?:artifact|enchantment|legendary|token|nontoken|white|blue|black|red|green|colorless|multicolored|other|attacking|tapped|untapped)$/.test(m[1]) ? null : ({ event: ['youSubCombatDamage'], filter: { subs: [m[1], m[2]].filter(Boolean) } })],
     [/^(?:equipped|enchanted) creature attacks$/, () => ({ event: ['attack'], attached: true })],
     [/^(?:equipped|enchanted) creature deals combat damage to a player(?: or planeswalker)?$/, () => ({ event: ['combatDamagePlayer'], attached: true })],
     // any damage, combat or not (Curiosity, Ophidian Eye)
@@ -4088,6 +4098,8 @@
       if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], subtype: COLORS[m[2]] ? null : m[2], color: COLORS[m[2]] || null, p: 0, t: 0, kws }, status: 'auto' };
     }
     // Herald of Secret Streams: "creatures you control with +1/+1 counters on them can't be blocked"
+    // Gold-Forged Thopteryx: "each legendary permanent you control has ward {2}"
+    if ((m = /^each legendary (permanent|creature) you control has (ward \{\d+\})$/.exec(line))) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: Object.assign({ who: 'mine', other: false, p: 0, t: 0, kws, legendary: true }, m[1] === 'permanent' ? { perms: true } : {}), status: 'auto' }; }
     // Innkeeper's Talent, Rishkar: "creatures/permanents you control with (+1/+1) counters on them have ward {1}"
     if ((m = /^(other )?(creatures|permanents) you control with (?:(?:a|one or more) )?(?:(\+1\/\+1|-1\/-1|[a-z]+) )?counters? on (?:it|them) (?:have|gain) (.+)$/.exec(line)) && !/"/.test(line)) { const kws = kwSplit(m[4]); if (kws.length) return { kind: 'static', text: line, buff: Object.assign({ who: 'mine', other: !!m[1], p: 0, t: 0, kws, withCounter: m[3] || '*' }, m[2] === 'permanents' ? { perms: true } : {}), status: 'auto' }; }
     if ((m = /^(other )?creatures you control with (?:a |one or more )?(?:(\+1\/\+1|-1\/-1|[a-z]+) )?counters? on (?:it|them) get ([+-]\d+)\/([+-]\d+)$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: +m[3], t: +m[4], kws: [], withCounter: m[2] || '*' }, status: 'auto' };
