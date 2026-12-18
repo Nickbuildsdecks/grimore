@@ -5616,6 +5616,8 @@ const Arena = (() => {
       const c = cardByUid(ctx.evUid); if (!c) return 0;
       return [...state.attackers.keys()].filter(u => u !== c.uid).map(u => cardByUid(u)).filter(Boolean).filter(x => fxSharesCreatureType(c, x)).length;
     }
+    // Generous Plunderer: "the number of artifacts they control" for the defending player
+    if (a.permsOf) { const pl = fxRef(a.permsOf, ctx).find(o => o.kind === 'player'); const q = pl && P(pl.seat); return q ? q.zones.battlefield.filter(x => !x.faceDown && (a.kind === 'permanent' || new RegExp('\\b' + a.kind + '\\b', 'i').test(fxTypeLine(x)))).length : 0; }
     if (a.handOf) { const pl = fxRef(a.handOf, ctx).find(o => o.kind === 'player'); const q = pl && P(pl.seat); return q ? (q.isRemote ? q.handCount || 0 : q.zones.hand.length) : 0; }
     if (a.opponents) return fxOppsOf(ctx.controller).length;
     if (a.tgtPlayersPerms) return fxRef({ t: 0 }, ctx).filter(o => o.kind === 'player').reduce((s, o) => s + ((P(o.seat) || { zones: { battlefield: [] } }).zones.battlefield.filter(c => a.tgtPlayersPerms === 'permanent' || typesOf(c)['is' + a.tgtPlayersPerms[0].toUpperCase() + a.tgtPlayersPerms.slice(1)]).length), 0);
@@ -6188,7 +6190,21 @@ const Arena = (() => {
         requestRender();
         return;
       }
-      case 'bounce': case 'toHand': fxCardsOf(fxRef(op.to, ctx)).forEach(o => { const f0 = findCard(o.uid); if (f0 && f0.zone === 'battlefield') ctx.chainSeat = f0.seat; fxBeam(ctx, o); fxMoveTo(o, 'hand'); }); return;
+      case 'toHand': if (op.insteadBf) {
+        // Emeria Shepherd: from the graveyard to the hand, or to the battlefield if the land that entered has that subtype
+        const land = ctx.evUid ? (cardByUid(ctx.evUid) || (ctx.lki && ctx.lki[ctx.evUid] && ctx.lki[ctx.evUid].card)) : null;
+        const sub = land && new RegExp('\\b' + op.insteadBf.evSub + '\\b', 'i').test(fxTypeLine(land));
+        for (const o of fxCardsOf(fxRef(op.to, ctx))) {
+          const f = findCard(o.uid); if (!f) continue;
+          let bf = false;
+          if (sub && isLocalSeat(f.seat)) { const text = `Put ${nm(f.card)} onto the battlefield instead of into your hand?`; bf = await fxDecide(ctx.controller, { kind: 'yesno', src: ctx.srcName, text: plainText(text), yes: 'Battlefield' }, () => true, () => confirmDialog(ctx.srcName, escapeHtml(text), 'Battlefield')); }
+          fxBeam(ctx, o);
+          if (bf) moveCard(o.uid, ctx.controller, 'battlefield', {}); else fxMoveTo(o, 'hand');
+        }
+        return;
+      }
+      // falls through
+      case 'bounce': fxCardsOf(fxRef(op.to, ctx)).forEach(o => { const f0 = findCard(o.uid); if (f0 && f0.zone === 'battlefield') ctx.chainSeat = f0.seat; fxBeam(ctx, o); fxMoveTo(o, 'hand'); }); return;
       case 'animate':
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
           const c = cardByUid(o.uid); if (!c) return;
@@ -10386,6 +10402,7 @@ const Arena = (() => {
     if (cond.exiledWithAny) { const src = cardByUid(ctx.srcUid); if (!src || !(src.exiledWith || []).some(u => { const f = findCard(u); return f && f.zone === 'exile' && f.card._exiledBy === src.uid; })) return false; }
     if (cond.redNcMin != null) { const r = p && p.redNc; if (!r || r.turn !== state.turn || r.n < cond.redNcMin) return false; }
     if (cond.selfSaddled != null) { const c = cardByUid(ctx.srcUid); if (!c || !!(c.eotFlags && c.eotFlags.saddled) !== cond.selfSaddled) return false; }
+    if (cond.selfAttacking) { if (!state.attackers || !state.attackers.has(ctx.srcUid)) return false; }
     if (cond.selfTapped != null) { const c = cardByUid(ctx.srcUid); if (!c || !!c.tapped !== cond.selfTapped) return false; }
     if (cond.soulbond) {
       const sf = findCard(ctx.srcUid); if (!sf || sf.zone !== 'battlefield' || fxPartner(sf.card)) return false;
@@ -11522,6 +11539,7 @@ const Arena = (() => {
       case 'oppUnblockedYou': return ev.seat === seat && ev.attSeat && ev.attSeat !== seat;
       case 'youCombatDamage': return ev.seat === seat;
       case 'youArtCombatDamage': return ev.seat === seat;
+      case 'youTrampleCombatDamage': return ev.seat === seat;
       case 'dmgPlayer':
         if (f.toYou) { if (ev.damaged !== seat) return false; const sc = cardByUid(ev.uid); return !!sc && new RegExp(`\\b${f.srcSub}s?\\b`).test(fxTypeLine(sc).toLowerCase()); }
         if (f.opp && (!ev.damaged || ev.damaged === seat)) return false;
@@ -13532,6 +13550,8 @@ const Arena = (() => {
       if (doAtt && !ycd.has(def)) { ycd.add(def); fxEvent('youCombatDamage', { seat: attSeat, damaged: def }); }
       // Thopter Spy Network: one or more artifact creatures dealt combat damage to that player
       if (doAtt && !ycd.has('art:' + def) && typesOf(a).isArtifact) { ycd.add('art:' + def); fxEvent('youArtCombatDamage', { seat: attSeat, damaged: def }); }
+      // Quartzwood Crasher: one event per damaged player, carrying the total trample damage (the queue flushes after this damage step)
+      if (doAtt && k.tr) { const key = 'trm:' + def; if (!ycd.has(key)) { ycd.add(key); fxEvent('youTrampleCombatDamage', { seat: attSeat, damaged: def, n: 0 }); ycd.trm = ycd.trm || {}; ycd.trm[def] = fxQueue[fxQueue.length - 1]; } const qe = ycd.trm && ycd.trm[def]; if (qe && qe.name === 'youTrampleCombatDamage') qe.n = (qe.n || 0) + n; }
       if (doAtt && P(def).monarch && isLocalSeat(attSeat)) fxSetMonarch(attSeat);
       if (doAtt && P(def).initiative && isLocalSeat(attSeat) && !ycd.has('ini:' + def)) { ycd.add('ini:' + def); fxTakeInitiative(attSeat); }
       if (doAtt && k.ll) changeLife(attSeat, n, { noCheckpoint: true, repl: true, silentLog: true });

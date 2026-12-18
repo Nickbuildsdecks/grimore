@@ -546,6 +546,8 @@
     if ((m = /^the number of (?:(creature|land|artifact|enchantment|instant|sorcery|permanent|instant and sorcery|instant and\/or sorcery|instant or sorcery) )?cards in your graveyard$/.exec(t))) return { gyCards: m[1] ? m[1].split(/ and\/or | and | or /) : true };
     if ((m = /^the number of cards in (their|that player's|target player's|@t\d+'s) hand$/.exec(t))) { const r = m[1] === 'their' || m[1] === "that player's" ? readRef('that player', ctx) : readRef(m[1].replace(/'s$/, ''), ctx); return r ? { handOf: r } : null; }
     if (/^that spell's mana value$/.test(t)) return { evMv: true };
+    // Quartzwood Crasher: "the amount of damage those creatures dealt to that player"
+    if (/^the amount of damage (?:those creatures|they) dealt(?: to that player)?$/.test(t)) return { evAmt: true };
     if ((m = /^the number of ([+-]1\/[+-]1|\w+) counters on ~$/.exec(t))) return { countersOn: m[1] };
     if (/^the number of opponents you have$/.test(t)) return { opponents: true };
     // Call the Coppercoats: "the number of creatures those opponents control" (the targeted players)
@@ -684,6 +686,8 @@
       if (g && g.count) return Object.assign(g, { exceptEv: true });
     }
     if (/^~ is tapped$/.test(t)) return { selfTapped: true };
+    // Glint-Horn Buccaneer: "activate only if ~ is attacking"
+    if (/^~ is attacking$/.test(t)) return { selfAttacking: true };
     if (/^~ is untapped$/.test(t)) return { selfTapped: false };
     // Righteous Valkyrie: "you have at least 7 life more than your starting life total" (CR 103.4)
     if ((m = new RegExp(`^you have at least ${NUM} life more than your starting life total$`).exec(t))) return { lifeAboveStart: num(m[1]) };
@@ -1094,6 +1098,8 @@
     [/^(you|its controller|@t\d+|that player|each opponent) (gains?|loses?) life equal to (.+)$/, (m, ctx) => { const w = readRef(m[1], ctx); const a = readCount(m[3], ctx); return w && a ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: a }] : null; }],
     // Sword of War and Peace: "deals damage to that player equal to the number of cards in their hand"
     [/^(?:~ )?deals damage to (that player|@t\d+|each opponent) equal to (the number of .+?)$/, (m, ctx) => { const to = readRef(m[1], ctx); const a = to && readCount(m[2], ctx); return a ? [{ op: 'damage', amt: a, to, src: { self: true } }] : null; }],
+    // Generous Plunderer: "it deals damage to defending player equal to the number of artifacts they control"
+    [/^(?:~|it) deals damage to defending player equal to the number of (artifacts|creatures|lands|enchantments|permanents) they control$/, (m, ctx) => ctx.defending ? [{ op: 'damage', amt: { permsOf: { defending: true }, kind: m[1].replace(/s$/, '') }, to: { defending: true }, src: { self: true } }] : null],
     [/^(?:~ )?deals damage equal to (the number of .+?|~'s power|the greatest power among .+?|the total mana value of .+?|that spell's mana value) to (.+)$/, (m, ctx) => { const a = readCount(m[1], ctx); const to = readRef(m[2], ctx); return a && to ? [{ op: 'damage', amt: a, to, src: { self: true } }] : null; }],
     // Call Forth the Tempest: "~ deals damage to each creature your opponents control equal to ..."
     [/^(?:~ )?deals damage to (each [^,]+?) equal to (.+)$/, (m, ctx) => { const a = readCount(m[2], ctx); const to = readRef(m[1], ctx); return a && to && to.group ? [{ op: 'damage', amt: a, to, src: { self: true } }] : null; }],
@@ -1142,6 +1148,8 @@
     [/^(@t\d+) deals damage equal to its power to each other creature( and each opponent)?$/, (m, ctx) => { const t = +m[1].slice(2); const ops = [{ op: 'damage', amt: { powerOf: { t } }, to: { group: { each: 'creature', adj: [], notT: t } }, src: { t } }]; if (m[2]) ops.push({ op: 'damage', amt: { powerOf: { t } }, to: { group: { each: 'opponent' } }, src: { t } }); return ops; }],
     // Green Sun's Zenith, the Beacons
     [/^shuffle ~ into its owner's library$/, () => [{ op: 'shuffleSelfIn' }]],
+    // Perpetual Timepiece: "shuffle any number of target cards from your graveyard into your library"
+    [/^shuffle (@t\d+) into your library$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'tuck', to: r }, { op: 'shuffle' }] : null; }],
     // Elixir of Immortality: it goes to its owner's library, your graveyard to yours, each shuffled (CR 701.24)
     [/^shuffle ~ and your graveyard into their owner's library$/, () => [{ op: 'shuffleSelfIn', from: 'battlefield' }, { op: 'shuffleGraveIn', who: { you: true } }]],
     // Gleaming Splendor, Priest of Forgotten Gods: "two target players each draw a card", "any number of target players each lose 2 life and sacrifice a creature"
@@ -1378,6 +1386,8 @@
     [/^proliferate$/, () => [{ op: 'proliferate' }]],
     // Contagion Engine: "proliferate, then proliferate again"
     [/^proliferate again$/, () => [{ op: 'proliferate' }]],
+    // Contagion Engine: "proliferate twice"
+    [/^proliferate twice$/, () => [{ op: 'proliferate' }, { op: 'proliferate' }]],
     // Fists of Flame: "+1/+0 for each card you've drawn this turn" counts at resolution, after its own draw (CR 608.2h)
     [/^(@t\d+) gains (\w+) and gets \+1\/\+0 for each card you've drawn this turn until end of turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r && KEYWORDS[m[2]] ? [{ op: 'pump', to: r, p: { drewTurn: true }, t: 0, kws: [m[2]] }] : null; }],
     // Ripples of Potential: "proliferate, then choose any number of permanents you control that had a counter put on them this way. those permanents phase out."
@@ -2137,6 +2147,8 @@
       // "... get +1/+1 until end of turn. Untap them." (Valley Floodcaller)
       if (/^untap them$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].to && eff.ops[eff.ops.length - 1].to.group) { eff.ops.push({ op: 'untap', to: eff.ops[eff.ops.length - 1].to }); continue; }
       // Ram Through: with trample, damage past lethal goes to the creature's controller (CR 702.19)
+      // Emeria Shepherd: "if that land is a plains, you may return that nonland permanent card to the battlefield instead"
+      { const im = /^if that land is an? (plains|island|swamp|mountain|forest), you may return that (?:nonland permanent |creature |permanent )?card to the battlefield instead$/.exec(s); const lo = eff.ops[eff.ops.length - 1]; if (im && lo && lo.op === 'toHand') { lo.insteadBf = { evSub: im[1] }; continue; } }
       if (/^if the creature you control has trample, excess damage is dealt to that creature's controller instead$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'damage') { eff.ops[eff.ops.length - 1].trampleExcess = true; continue; }
       if (/^each (?:player|opponent) who can't discards a card$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'sacrifice') { eff.ops[eff.ops.length - 1].orDiscard = 1; continue; }   // Cabal Ritual: mana is tapped by hand
       // "choose target creature card in your graveyard": the target was chosen on cast (CR 601.2c)
@@ -2566,6 +2578,8 @@
     [/^a creature token you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { token: true } })],
     [/^a modified creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { modified: true } })],
     [/^one or more artifact creatures you control deal combat damage to a player$/, () => ({ event: ['youArtCombatDamage'] })],
+    // Quartzwood Crasher: the event carries the total combat damage those trample creatures dealt that player
+    [/^one or more creatures you control with trample deal combat damage to a player$/, () => ({ event: ['youTrampleCombatDamage'] })],
     [/^one or more creatures you control (?:each )?with power greater than (?:their|its) base power deals? combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { pumped: true }, batch: true })],
     // Defiler of Vigor: "whenever you cast a green permanent spell"
     [/^you cast an? (white|blue|black|red|green) permanent spell$/, (m) => ({ event: ['cast'], filter: { color: { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' }[m[1]], permSpell: true } })],
