@@ -5289,7 +5289,9 @@ const Arena = (() => {
     if (typeof a === 'number') return a;
     if (!a) return 0;
     const b = fxAmountBase(a, ctx);
-    const v = a.mul != null && b != null ? a.mul * b : b;
+    let v = a.mul != null && b != null ? a.mul * b : b;
+    // Wan Shi Tong: "half X, rounded down"
+    if (a.half && v != null) v = a.half === 'up' ? Math.ceil(v / 2) : Math.floor(v / 2);
     return a.plus && v != null ? v + a.plus : v;   // "2 plus the sacrificed creature's mana value"
   }
   // a count of things on the table right now ("for each artifact you control", "the number of ...")
@@ -5320,6 +5322,8 @@ const Arena = (() => {
       if ((!f || f.zone !== 'battlefield') && ctx.evCounters && (!ctx.evUid || ctx.evUid === ctx.srcUid)) return ctx.evCounters[a.countersOn] || 0;
       const c = (f && f.card) || (ctx.lki && ctx.lki[ctx.srcUid] && ctx.lki[ctx.srcUid].card); return c && c.counters ? (c.counters[a.countersOn] || 0) : 0;
     }
+    // Summon: Bahamut: the total mana value of a group of permanents
+    if (a.sumMv) return a.sumMv.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).reduce((t, o) => { const c = cardByUid(o.uid); return t + (c && !c.faceDown ? (c.cmc || 0) : 0); }, 0), 0);
     if (a.maxTough) return fxCardsOf(fxGroup(a.maxTough, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); const pt = c ? effectivePT(c) : null; return Math.max(m, pt ? pt.toughness : 0); }, 0);
     if (a.maxPower) return fxCardsOf(fxGroup(a.maxPower, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); const pt = c ? effectivePT(c) : null; return Math.max(m, pt ? pt.power : 0); }, 0);
     if (a.mvOf) {
@@ -7109,7 +7113,12 @@ const Arena = (() => {
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => fxGainControl(o, ctx, op));
         return;
       }
-      case 'proliferate': await fxProliferate(ctx); return;
+      case 'proliferate': {
+        // Tekuthal, Inquiry Dominus: each "proliferate twice instead" doubles it (CR 614.1a, 616.1)
+        const dbl = fxStaticsWhere(st => !!st.prolifTwice).filter(h => h.seat === ctx.controller).length;
+        for (let i = 0; i < Math.pow(2, Math.min(dbl, 3)); i++) await fxProliferate(ctx);
+        return;
+      }
       case 'chooseProlif': {
         // Ripples of Potential: any number of your permanents that got a counter this way
         const seat = ctx.controller; ctx.found = [];
@@ -10432,6 +10441,32 @@ const Arena = (() => {
       if (fxHuman(seat)) { const pk = await fxPick({ title: `${name}: station`, sub: 'Tap another creature. Its power is how many charge counters go on.', cards: pool.map(card => ({ card, note: `power ${pw(card)}` })), min: 1, max: 1, ok: 'Tap it' }); if (!pk || !pk.length) return; stationUid = pk[0]; }
       else stationUid = pool.slice().sort((a, b) => pw(b) - pw(a))[0].uid;
     }
+    // Tekuthal: "remove three counters from among other artifacts, creatures, and planeswalkers you control" (CR 118.3)
+    let rmAmong = [];
+    if (cost.rmAmong) {
+      const ra = cost.rmAmong;
+      const pool = P(seat).zones.battlefield.filter(x => (!ra.other || x.uid !== c.uid) && ra.kinds.some(k => fxMatches(x, k)) && x.counters && Object.values(x.counters).some(v => v > 0));
+      const left = new Map(pool.map(x => [x.uid, Object.assign({}, x.counters)]));
+      const total = () => [...left.values()].reduce((s, cs) => s + Object.values(cs).reduce((a, v) => a + Math.max(0, v), 0), 0);
+      if (total() < ra.n) { toast(`You need ${ra.n} counters among your other ${escapeHtml(ra.kinds.join('s, ') + 's')} to activate ${escapeHtml(name)}.`, 'warn', '118.3'); return; }
+      for (let i = 0; i < ra.n; i++) {
+        const has = pool.filter(x => Object.values(left.get(x.uid)).some(v => v > 0));
+        let uid, kind;
+        if (fxHuman(seat)) {
+          const pk = await fxPick({ title: `${name}: remove a counter (${i + 1} of ${ra.n})`, cards: has.map(card => ({ card, note: Object.entries(left.get(card.uid)).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${k}`).join(', ') })), min: 1, max: 1, ok: 'Remove one' });
+          if (!pk || !pk.length) return;
+          uid = pk[0];
+          const kinds = Object.keys(left.get(uid)).filter(k => left.get(uid)[k] > 0);
+          kind = kinds[0];
+          if (kinds.length > 1) { const v = await ask({ title: `${name}: which counter?`, ok: 'Remove it', fields: [{ key: 'k', type: 'select', label: 'Counter', value: kinds[0], options: kinds.map(k => ({ label: k, value: k })) }] }); if (!v) return; kind = v.k || kinds[0]; }
+        } else {
+          const best = has.map(x => ({ x, ks: Object.keys(left.get(x.uid)).filter(k => left.get(x.uid)[k] > 0) })).sort((a, b) => (a.x.controller === seat ? 0 : 1) - (b.x.controller === seat ? 0 : 1))[0];
+          uid = best.x.uid; kind = best.ks.includes('-1/-1') ? '-1/-1' : best.ks.find(k => k !== '+1/+1' && k !== 'loyalty') || best.ks[0];
+        }
+        left.get(uid)[kind]--;
+        rmAmong.push({ uid, kind });
+      }
+    }
     if (cost.energy && ((P(seat).counters.energy || 0) < cost.energy)) { toast(`You need ${cost.energy} energy, and you have ${P(seat).counters.energy || 0}.`, 'warn', '107.14'); return; }
     if ((cost.discardSelf || cost.fromHand) && loc.zone !== 'hand') { toast(`${escapeHtml(name)}'s ability is used from your hand.`, 'warn'); return; }
     checkpoint(`Activate ${name}`);
@@ -10450,6 +10485,8 @@ const Arena = (() => {
     if (ab.limitOnce) { const again = c._abUsed && c._abUsed[idx] === state.turn; c._abUsedN = Object.assign({}, c._abUsedN, { [idx]: again ? ((c._abUsedN && c._abUsedN[idx]) || 1) + 1 : 1 }); c._abUsed = Object.assign({}, c._abUsed, { [idx]: state.turn }); }
     if (cost.putCounters) fxCountersLocal(c, cost.putCounters.kind, cost.putCounters.n);   // Devoted Druid: "put a -1/-1 counter on ~" is part of the cost (CR 118.3)
     if (cost.removeCounters) { c.counters[cost.removeCounters.kind] -= cost.removeCounters.n; if (c.counters[cost.removeCounters.kind] <= 0) delete c.counters[cost.removeCounters.kind]; }
+    rmAmong.forEach(({ uid, kind }) => { const x = cardByUid(uid); if (!x || !x.counters) return; x.counters[kind] = (x.counters[kind] || 0) - 1; if (x.counters[kind] <= 0) delete x.counters[kind]; });
+    if (rmAmong.length) log(`${pname(seat)} removed ${rmAmong.length} counters (${rmAmong.map(r => r.kind + ' from ' + nm(cardByUid(r.uid))).join(', ')}) to activate ${nm(c)}.`);
     if (cost.life) changeLife(seat, -cost.life, { noCheckpoint: true });
     if (cost.energy) { P(seat).counters.energy = (P(seat).counters.energy || 0) - cost.energy; if (P(seat).counters.energy <= 0) delete P(seat).counters.energy; }
     if (cost.lifeCmdColors) { const n = fxCmdColors(seat); if (n) changeLife(seat, -n, { noCheckpoint: true }); }

@@ -100,6 +100,8 @@
       names.sort((a, b) => b.length - a.length).forEach(n => { t = t.replace(new RegExp(`(^|[^\\w])${escRe(n)}(?![\\w])`, 'g'), '$1~'); });
     }
     t = t.toLowerCase().replace(/\bnon-human\b/g, 'nonhuman');
+    // Wan Shi Tong: "put x +1/+1 counters on him" means the card itself
+    t = t.replace(/^(when ~ enters[^.]*?, put (?:a|an|one|two|three|x) [^.]*?counters? on )(?:him|her)\b/gm, '$1~');
     t = t.replace(/\bdiscards a noncreature, nonland card\b/g, 'discards a noncreature nonland card');   // Waste Not: keep the trigger's condition whole
     t = t.replace(/\bsacrifice (~|this enchantment|this artifact|this creature), (search your library)\b/g, 'sacrifice $1. $2');   // Defense of the Heart: two steps, no "if you do"
     t = t.replace(/\bthis (creature|spell|artifact|enchantment|land|permanent|equipment|aura|vehicle|planeswalker|card|battle|saga|class|siege|token|case|room|attraction|contraption|spacecraft|planet)\b/g, '~');
@@ -469,6 +471,8 @@
     if (/^the sacrificed creature's power$/.test(t)) return { sacrificedPower: true };
     // Eldritch Evolution, Birthing Pod: "2 plus the sacrificed creature's mana value"
     if ((m = /^(?:(\d+) plus )?the sacrificed (?:creature|permanent|artifact)'s mana value(?: plus (\d+))?$/.exec(t))) { const r = { sacrificedMv: true }; const k = +(m[1] || m[2] || 0); if (k) r.plus = k; return r; }
+    // Summon: Bahamut: "the total mana value of other permanents you control"
+    if ((m = /^the total mana value of (.+)$/.exec(t))) { const gs = readGroups(m[1]); return gs ? { sumMv: gs } : null; }
     if ((m = /^the greatest power among (.+)$/.exec(t))) { const g = readGroup(m[1]); return g && g !== 'you' && g.each !== 'player' ? { maxPower: g } : null; }
     if ((m = /^the greatest toughness among (.+)$/.exec(t))) { const g = readGroup(m[1]); return g && g !== 'you' && g.each !== 'player' ? { maxTough: g } : null; }
     if ((m = /^the number of (.+)$/.exec(t))) { const gs = readGroups(m[1]); return gs ? { count: gs } : null; }
@@ -810,6 +814,8 @@
     [new RegExp(`^(.+?) gains? (.+?) until end of turn$`), (m, ctx) => { const to = readRef(m[1], ctx); const kws = kwSplit(m[2]); return to && kws.length ? [{ op: 'pump', to, p: 0, t: 0, kws }] : null; }],
     // cards
     [new RegExp(`^(?:you )?draws? ${NUM} cards?$`), (m, ctx) => [{ op: 'draw', who: { you: true }, amt: amount(m[1], ctx) }]],
+    // Wan Shi Tong, Librarian: "draw half x cards, rounded down"
+    [/^(?:you )?draw half x cards, rounded (down|up)$/, (m, ctx) => { ctx.x = true; return [{ op: 'draw', who: { you: true }, amt: { x: true, half: m[1] } }]; }],
     [new RegExp(`^(@t\\d+|each player|each opponent|that player|its controller) (?:may )?draws? up to ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: w, amt: amount(m[2], ctx), upTo: true }] : null; }],
     [/^(?:you )?draw cards equal to (.+)$/, (m, ctx) => { const a = readCount(m[1], ctx); return a ? [{ op: 'draw', who: { you: true }, amt: a }] : null; }],
     [new RegExp(`^(@t\\d+|each player|each opponent|that player|its controller) draws? ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: w, amt: amount(m[2], ctx) }] : null; }],
@@ -872,7 +878,7 @@
     [/^(you|its controller|@t\d+|that player|each opponent) (gains?|loses?) life equal to (.+)$/, (m, ctx) => { const w = readRef(m[1], ctx); const a = readCount(m[3], ctx); return w && a ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: a }] : null; }],
     // Sword of War and Peace: "deals damage to that player equal to the number of cards in their hand"
     [/^(?:~ )?deals damage to (that player|@t\d+|each opponent) equal to (the number of .+?)$/, (m, ctx) => { const to = readRef(m[1], ctx); const a = to && readCount(m[2], ctx); return a ? [{ op: 'damage', amt: a, to, src: { self: true } }] : null; }],
-    [/^(?:~ )?deals damage equal to (the number of .+?|~'s power|the greatest power among .+?) to (.+)$/, (m, ctx) => { const a = readCount(m[1], ctx); const to = readRef(m[2], ctx); return a && to ? [{ op: 'damage', amt: a, to, src: { self: true } }] : null; }],
+    [/^(?:~ )?deals damage equal to (the number of .+?|~'s power|the greatest power among .+?|the total mana value of .+?) to (.+)$/, (m, ctx) => { const a = readCount(m[1], ctx); const to = readRef(m[2], ctx); return a && to ? [{ op: 'damage', amt: a, to, src: { self: true } }] : null; }],
     [/^you gain life equal to the damage dealt this way$/, (m, ctx) => [{ op: 'gainLife', who: { you: true }, amt: { lastDamage: true } }]],
     // Thoughtseize, Duress: "@t0 reveals their hand. you choose a nonland card from it. that player discards that card"
     // "reveal cards from the top of your library until you reveal a creature card. put that card into your hand and the rest on the bottom of your library in a random order" (CR 701.20)
@@ -2135,7 +2141,9 @@
     const c = { tap: false, untap: false, mana: '', sacSelf: false, life: 0, discard: 0, loyalty: null, removeCounters: null, other: [], exileSelf: false };
     const lm = /^([+-]?\d+|[+-]?x)$/.exec(cost.trim());
     if (lm) { c.loyalty = lm[1].toLowerCase() === 'x' || /x/.test(lm[1]) ? 'X' : parseInt(lm[1], 10); return c; }
+    cost = cost.replace(/remove \w+ counters? from among (?:other )?[a-z, ]+? you control/, q => q.replace(/, /g, ' ; '));
     for (let part of cost.split(/,\s*/)) {
+      part = part.replace(/ ; /g, ', ');
       part = part.trim();
       if (part === '{t}') c.tap = true;
       else if (part === '{q}') c.untap = true;
@@ -2159,6 +2167,8 @@
       else if (/^sacrifice x (other )?([a-z]+s)$/.test(part)) { const r = /^sacrifice x (other )?([a-z]+)$/.exec(part); c.sac = { kind: singular(r[2]), other: !!r[1], n: 'X' }; }   // Grim Hireling: "sacrifice X Treasures"
       else if (/^sacrifice (an?|another|two|three) (other )?(artifacts?|creatures?|enchantments?|lands?)(?: and\/or | or )(artifacts?|creatures?|enchantments?|lands?)$/.test(part)) { const r = /^sacrifice (\S+) (other )?(\w+?)s?(?: and\/or | or )(\w+?)s?$/.exec(part); c.sac = { kind: r[3] + ' or ' + r[4], other: !!r[2] || r[1] === 'another', n: /^an?$|^another$/.test(r[1]) ? 1 : num(r[1]) }; }
       else if (/^put (a|one|two|three) ([+-]1\/[+-]1|\w+) counters? on ~$/.test(part)) { const r = /^put (\w+) (\S+)/.exec(part); c.putCounters = { n: num(r[1]), kind: r[2] }; }
+      // Tekuthal, Inquiry Dominus: "remove three counters from among other artifacts, creatures, and planeswalkers you control"
+      else if (/^remove (a|one|two|three|four|five) counters? from among (other )?([a-z, ]+?) you control$/.test(part)) { const r = /^remove (\w+) counters? from among (other )?([a-z, ]+?) you control$/.exec(part); c.rmAmong = { n: num(r[1]), other: !!r[2], kinds: r[3].split(/,? and |,? or |, /).map(w => w.trim().replace(/s$/, '')).filter(Boolean) }; }
       else if (/^remove (a|one|two|three|x) ([+-]1\/[+-]1|\w+) counters? from ~$/.test(part)) { const r = /^remove (\w+) (\S+)/.exec(part); c.removeCounters = { n: num(r[1]), kind: r[2] }; }
       else c.other.push(part);
     }
@@ -2598,12 +2608,14 @@
     if (/^if an opponent would begin an extra turn, that player skips that turn instead$/.test(line)) return { kind: 'static', text: line, oppSkipExtra: true, status: 'auto' };
     if (/^the "legend rule" doesn't apply to (?:permanents|creatures) you control$/.test(line)) return { kind: 'static', text: line, noLegendRule: true, status: 'auto' };
     if (/^creatures you control can boast twice during each of your turns rather than once$/.test(line)) return { kind: 'static', text: line, boastTwice: true, status: 'auto' };
+    // Tekuthal, Inquiry Dominus (CR 614.1a: a replacement for your proliferating)
+    if (/^if you would proliferate, proliferate twice instead$/.test(line)) return { kind: 'static', text: line, prolifTwice: true, status: 'auto' };
     if (/^creatures you control can boast twice$/.test(line)) return { kind: 'static', text: line, boastTwice: true, status: 'auto' };
     if ((m = /^you may cast (aura|equipment|aura and equipment|equipment and aura) spells as though they had flash$/.exec(line))) return { kind: 'static', text: line, flashAll: { kinds: null, subs: m[1].split(' and ') }, status: 'auto' };
     if (/^~ can't block and can't be blocked$/.test(line)) return { kind: 'static', text: line, self: { cantBlock: true, unblockable: true }, status: 'auto' };
     // Clone, Phyrexian Metamorph, Spark Double (CR 707.2, 614.1c)
     if (/^as ~ enters(?: the battlefield)?, you may have it become a copy of any creature on the battlefield until end of turn, except it has haste$/.test(line)) return { kind: 'static', text: line, clone: { kind: 'creature', mine: false, eot: true, haste: true }, status: 'auto' };
-    if ((m = /^you may have ~ enter(?: the battlefield)?( tapped)? as a copy of (?:any|a|an|another) (artifact or creature|creature or planeswalker|creature|artifact|enchantment|land|permanent|nonland permanent)( you control)?(?: on the battlefield)?( with mana value less than or equal to the amount of mana spent to cast ~)?(?:, except (.+))?$/.exec(line))) {
+    if ((m = /^you may have ~ enter(?: the battlefield)?( tapped)? as a copy of (?:any|a|an|another) (artifact or creature|artifact or enchantment|creature or planeswalker|creature|artifact|enchantment|land|permanent|nonland permanent)( you control)?(?: on the battlefield)?( with mana value less than or equal to the amount of mana spent to cast ~)?(?:, except (.+))?$/.exec(line))) {
       const tapped = !!m[1]; const spentCap = !!m[4]; m = [m[0], m[2], m[3], m[5]];
       const clone = { kind: m[1], mine: !!m[2] }; if (tapped) clone.tapped = true; if (spentCap) clone.mvMaxSpent = true;
       let ex = m[3] || '', ok = true;
@@ -2756,6 +2768,8 @@
         const nums = chm[1].split(', ').map(x => R[x]);
         out.sagaMax = Math.max(out.sagaMax || 0, ...nums);
         // Urza's Saga: "~ gains \"{2}, {t}: ...\"" adds that ability from this chapter on
+        // Summon: Bahamut: "IV — Mega Flare — ...": a flavor word before the chapter's text has no rules meaning (CR 714.2b)
+        if (!/^choose\b/.test(chm[2])) chm[2] = chm[2].replace(/^[a-z][a-z' -]{0,40}? — (?=\S)/, '');
         const gm = /^~ gains "(.+?)\.?"$/.exec(chm[2].replace(/\.$/, ''));
         if (gm) {
           const inner = gm[1].replace(/'/g, '"');
