@@ -1160,10 +1160,21 @@
     [/^exile (?:that card|it)$/, (m, ctx) => { if (!ctx._reveal || !ctx._reveal.choose || ctx._reveal.choose.dest) return null; ctx._reveal.choose.dest = 'exile'; return []; }],
     [/^double the power and toughness of (each creature you control|@t\d+|~|each other creature you control)(?: until end of turn)?$/, (m, ctx) => { const to = readRef(m[1].replace(/^each (other )?creature you control$/, (q, o) => (o ? 'other ' : '') + 'creatures you control'), ctx); return to ? [{ op: 'pump', to, double: 'pt', p: 0, t: 0, kws: [] }] : null; }],
     // Legion Leadership: "double target creature's power"
+    // Oko's +1, Turn to Frog, Ovinize, Merfolk Trickster: "loses all abilities" and, often, a new body (CR 613.1d-f, 613.4b)
+    // Sudden Spoiling: "creatures target player controls lose all abilities and have base power and toughness 0/2"
+    [/^(until end of turn, )?(.+?) (?:loses|lose) all abilities(?: and (?:becomes|become) (an? .+?)| and (?:has|have) base power and toughness (\d+)\/(\d+))?( until end of turn)?$/, (m, ctx) => {
+      const to = readRef(m[2], ctx); if (!to) return null;
+      let ov = { loseAll: true };
+      if (m[3]) { ov = parseOverlay(`enchanted creature loses all abilities and is ${m[3]}`); if (!ov) return null; }
+      if (m[4]) ov.pt = [+m[4], +m[5]];
+      return [{ op: 'overlay', to, ov, eot: !!(m[1] || m[6]) }];
+    }],
     [/^(double|triple) (@t\d+|~)'s power( and toughness)?(?: until end of turn)?$/, (m, ctx) => { const to = readRef(m[2], ctx); return to ? [Object.assign({ op: 'pump', to, double: m[3] ? 'pt' : 'p', p: 0, t: 0, kws: [] }, m[1] === 'triple' ? { triple: true } : {})] : null; }],
     [/^double the power of (each creature you control|@t\d+|~)(?: until end of turn)?$/, (m, ctx) => { const to = readRef(m[1] === 'each creature you control' ? 'creatures you control' : m[1], ctx); return to ? [{ op: 'pump', to, double: 'p', p: 0, t: 0, kws: [] }] : null; }],
     [/^choose a creature type$/, (m, ctx) => { ctx.typeChosen = true; return [{ op: 'chooseType' }]; }],
     [/^return all creatures that aren't of the chosen type to their owners' hands$/, (m, ctx) => ctx.typeChosen ? [{ op: 'bounce', to: { group: { each: 'creature', adj: [], notSubtype: '@chosen' } } }] : null],
+    // Crippling Fear: "creatures that aren't of the chosen type get -3/-3 until end of turn"
+    [/^(creatures|other creatures) (?:that are|that aren't) of the chosen type get ([+-]\d+)\/([+-]\d+) until end of turn$/, (m, ctx) => ctx.typeChosen ? [{ op: 'pump', to: { group: Object.assign({ each: 'creature', adj: m[1] === 'other creatures' ? ['other'] : [] }, /aren't/.test(m[0]) ? { notSubtype: '@chosen' } : { subtype: '@chosen' }) }, p: +m[2], t: +m[3], kws: [] }] : null],
     [/^destroy all creatures that aren't of the chosen type$/, (m, ctx) => ctx.typeChosen ? [{ op: 'destroy', to: { group: { each: 'creature', adj: [], notSubtype: '@chosen' } } }] : null],
     [/^draw a card for each (permanent|creature) you control of that type$/, (m, ctx) => ctx.typeChosen ? [{ op: 'draw', who: { you: true }, amt: { count: [{ each: m[1], adj: [], ctrl: 'you', subtype: '@chosen' }] } }] : null],
     // adapt N: +1/+1 counters only if it has none (CR 701.46)
@@ -1621,6 +1632,8 @@
     [/^distribute (\w+) ([+-]\d+\/[+-]\d+) counters among (@t\d+)$/, (m, ctx) => { const to = readRef(m[3], ctx); const n = num(m[1]); return to && to.t != null && n ? [{ op: 'counters', kind: m[2], amt: { n }, to, divided: true }] : null; }],
     [/^(~|it|[a-z]+) deals (\d+|x) damage divided as you choose among (@t\d+)$/, (m, ctx) => { const to = readRef(m[3], ctx); return to && to.t != null ? [{ op: 'damage', amt: m[2] === 'x' ? { x: true } : { n: +m[2] }, to, divided: true }] : null; }],
     [/^an opponent gains control of ~$/, () => [{ op: 'giveControl' }]],
+    // Oko's −5, Switcheroo, Juxtapose-style swaps: "exchange control of target A and target B" (CR 701.12)
+    [/^exchange control of (@t\d+) and (@t\d+)$/, (m, ctx) => { const a = readRef(m[1], ctx), b = readRef(m[2], ctx); return a && b ? [{ op: 'exchangeControl', a, b }] : null; }],
     // Legion Warboss: "that token gains haste until end of turn and attacks this combat if able"
     [/^(?:it|that token|the token|those tokens|they) gains? haste until end of turn and attacks? this combat if able$/, (m, ctx) => ctx.last === 'created' ? [{ op: 'pump', to: { created: true }, p: 0, t: 0, kws: ['haste'] }, { op: 'flagEOT', to: { created: true }, flag: 'mustAttack' }] : null],
     // Insurrection: "untap all creatures and gain control of them until end of turn. they gain haste until end of turn."
@@ -1911,6 +1924,11 @@
     if (/^search your library for up to four cards with different names and reveal them\. target opponent chooses two of those cards\. put the chosen cards into your graveyard and the rest into your hand(?:, then shuffle|\. then shuffle)$/.test(whole)) {
       eff.targets = [{ kinds: ['opponent'], ctrl: null, adj: [] }];
       eff.ops.push({ op: 'gifts', n: 4, k: 2, opp: { t: 0 } }); eff.status = 'auto'; return eff;
+    }
+    // Intuition: three cards (any names); the opponent picks one for your hand, the rest go to your graveyard
+    if (/^search your library for three cards and reveal them\. target opponent chooses one of them\. put that card into your hand and the rest into your graveyard(?:, then shuffle|\. then shuffle)$/.test(whole)) {
+      eff.targets = [{ kinds: ['opponent'], ctrl: null, adj: [] }];
+      eff.ops.push({ op: 'gifts', n: 3, k: 1, opp: { t: 0 }, toHand: true, anyNames: true }); eff.status = 'auto'; return eff;
     }
     // Odric, Lunarch Marshal: each listed keyword is shared if any creature you control has it, checked as it resolves (CR 608.2h)
     { const od = /^creatures you control gain ([a-z ]+) until end of turn if a creature you control has \1\. the same is true for ((?:[a-z ]+, )+and [a-z ]+)$/.exec(whole);
@@ -3189,6 +3207,8 @@
     }
     // Propaganda, Ghostly Prison (CR 508.1h)
     if ((m = /^creatures can't attack you(?: or planeswalkers you control)? unless their controller pays \{(\d+)\} for each (?:creature they control that's attacking you|of those creatures)$/.exec(line))) return { kind: 'static', text: line, attackTax: +m[1], status: 'auto' };
+    // Archangel of Tithes, Ghostly Prison's blocking twin: a tax on each blocker (CR 509.1d)
+    if ((m = /^creatures can't block unless their controller pays \{(\d+)\} for each (?:of those creatures|creature they control that's blocking)$/.exec(line))) return { kind: 'static', text: line, blockTax: +m[1], status: 'auto' };
     // Platinum Angel, Lich's Mastery, Abyssal Persecutor (CR 104.3, 104.2)
     if ((m = /^you can't lose the game(?: and your opponents can't win the game)?$/.exec(line))) return { kind: 'static', text: line, cantLose: true, oppCantWin: /opponents can't win/.test(line), status: 'auto' };
     if (/^your opponents can't win the game$/.test(line)) return { kind: 'static', text: line, oppCantWin: true, status: 'auto' };
@@ -3251,6 +3271,7 @@
     if (line === '~ has protection from the chosen color') return { kind: 'static', text: line, protChosenColor: true, status: 'auto' };
     // Serra's Emissary: "you have protection from the chosen card type", "creatures you control have protection from the chosen card type" (CR 702.16)
     if (line === 'you have protection from the chosen card type') return { kind: 'static', text: line, protChosenTypeYou: true, status: 'auto' };
+    if (line === 'you and creatures you control have protection from the chosen card type') return { kind: 'static', text: line, protChosenTypeYou: true, protChosenTypeMine: true, status: 'auto' };
     if (line === 'creatures you control have protection from the chosen card type') return { kind: 'static', text: line, protChosenTypeMine: true, status: 'auto' };
     // Heraldic Banner, Caged Sun: "creatures you control of the chosen color get +1/+0"
     if ((m = /^(other )?creatures you control of the chosen color get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; if (!m[4] || kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], color: '@chosen', p: +m[2], t: +m[3], kws }, status: 'auto' }; }
@@ -3335,8 +3356,8 @@
     if (/^if one or more tokens would be created, twice that many of those tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { tokenMultAll: 2 }, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on a creature, twice that many \+1\/\+1 counters are put on that creature instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneMultAll: 2 }, status: 'auto' };
     // Winding Constrictor: counters of any kind on your artifacts and creatures, and counters you get (CR 614.1a)
-    if (/^if one or more counters would be put on an artifact or creature you control, that many plus one of each of those kinds of counters are put on it instead$/.test(line)) return { kind: 'static', text: line, repl: { counterAddArtCr: 1 }, status: 'auto' };
-    if (/^if you would get one or more counters, you get that many plus one instead$/.test(line)) return { kind: 'static', text: line, repl: { counterAddMe: 1 }, status: 'auto' };
+    if (/^if one or more counters would be put on an artifact or creature you control, that many plus one of each of those kinds of counters are put on (?:it|that permanent) instead$/.test(line)) return { kind: 'static', text: line, repl: { counterAddArtCr: 1 }, status: 'auto' };
+    if (/^if you would get one or more counters, you get that many plus one(?: of each of those kinds of counters)? instead$/.test(line)) return { kind: 'static', text: line, repl: { counterAddMe: 1 }, status: 'auto' };
     // Bruvac the Grandiloquent: an opponent mills twice that many
     if (/^if an opponent would mill one or more cards, they mill twice that many cards instead$/.test(line)) return { kind: 'static', text: line, millMult: 2, status: 'auto' };
     // Thunderfoot Baloth: "~ gets +2/+2 and other creatures you control get +2/+2 and have trample"
