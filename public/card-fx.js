@@ -714,6 +714,8 @@
     [/^return that card to the battlefield under your control( tapped)?$/, (m, ctx) => ctx.attachedEv ? [{ op: 'reanimate', to: { ev: true }, tapped: !!m[1] }] : null],
     [/^return (@t\d+|~) (?:from your graveyard )?to the battlefield(?: under (?:your|its owner's) control)?( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
     [/^put (@t\d+) onto the battlefield under your control( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
+    // Ojer Taq: "when ~ dies, return it to the battlefield tapped and transformed under its owner's control" (CR 712.14)
+    [/^return (it|~) (?:from your graveyard )?to the battlefield( tapped)?(?: and)? transformed under (your|its owner's) control$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2], transformed: true, owner: m[3] !== 'your' }] : null; }],
     [/^return (@t\d+|those cards|them|it|the chosen cards?|that card) (?:from your graveyard )?to the battlefield( tapped)?(?: under (?:your|its owner's|their owners?'s?) control)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
     [/^exile (@t\d+|each opponent|each player|that player)'s graveyard$|^exile all graveyards$|^exile all cards from (@t\d+)'s graveyard$/, (m, ctx) => { const who = m[1] || m[2] ? readRef(m[1] || m[2], ctx) : { group: { each: 'player' } }; return who ? [{ op: 'exileGy', who }] : null; }],
     [new RegExp(`^untap up to ${NUM} (lands|creatures|permanents|artifacts)$`), (m, ctx) => [{ op: 'untapChoose', amt: amount(m[1], ctx), kind: m[2].replace(/s$/, '') }]],
@@ -1136,6 +1138,7 @@
     [/^venture into undercity$/, () => [{ op: 'venture', undercity: true }]],
     [/^(?:you )?take the initiative$/, () => [{ op: 'initiative' }]],
     [/^prevent all combat damage that would be dealt this turn$/, () => [{ op: 'fog' }]],
+    [/^prevent all combat damage that would be dealt to you this turn$/, () => [{ op: 'fogYou' }]],
     // Snapcaster Mage: "@t gains flashback until end of turn. the flashback cost is equal to its mana cost"
     [/^(@t\d+) gains flashback until end of turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'grantFlashback', to: r }] : null; }],
     // Stomp, Skullcrack: "damage can't be prevented this turn" (CR 615.12)
@@ -1604,6 +1607,12 @@
       // Entish Restoration: "if you control a creature with power 4 or greater, instead search your library for up to three ..."
       // Delver of Secrets: "you may reveal that card. if an instant or sorcery card is revealed this way, transform ~"
       if (/^you may reveal (?:that card|it)$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'topCard') { eff.ops[eff.ops.length - 1].mayReveal = true; continue; }
+      // Inkshield: "for each 1 damage prevented this way, create a 2/1 ... token" after a fog that covers only you
+      { const lo = eff.ops[eff.ops.length - 1]; const ik = lo && lo.op === 'fogYou' && /^for each 1 damage prevented this way, (create .+)$/.exec(s);
+        if (ik) { const sub = parseEffect(ik[1], null, {}); const tk = sub && sub.ops.length === 1 && !sub.unparsed.length && sub.ops[0].op === 'tokens' && sub.ops[0].amt && sub.ops[0].amt.n === 1 ? sub.ops[0] : null; if (tk) { lo.each = tk.def; continue; } } }
+      // Charismatic Conqueror: "they may tap that permanent. if they don't, you create a 1/1 ... token" (the entering permanent's controller decides)
+      if (/^(?:they|that player) may tap that permanent$/.test(s)) { eff._mt = { op: 'oppMayTap', to: { ev: true }, else: [] }; continue; }
+      if (eff._mt && (m0 = /^if (?:they|the player) do(?:es)?n't, (.+)$/.exec(s))) { const sub = parseEffect(m0[1], null, {}); if (sub && sub.ops.length && !sub.unparsed.length && !sub.targets.length) { eff._mt.else = sub.ops; eff.ops.push(eff._mt); delete eff._mt; continue; } }
       // Combustible Gearhulk: "target opponent may have you draw three cards. if the player doesn't, mill three cards, then ~ deals damage to that player equal to the total mana value of those cards"
       { const gh = /^target opponent may have you draw (\w+) cards?$/.exec(s);
         if (gh && num(gh[1])) { extractTargets('target opponent', eff.targets); const ti = eff.targets.length - 1; ctx.last = 'T' + ti; eff._gh = { op: 'oppMayDraw', who: { t: ti }, n: num(gh[1]), millBurn: 0 }; continue; }
@@ -1847,6 +1856,7 @@
     [/^you take the initiative$/, () => ({ event: ['initiativeTaken'] })],
     [/^an opponent searches their library$/, () => ({ event: ['oppSearch'] })],
     [/^an opponent draws their (second|third) card each turn$/, (m) => ({ event: ['oppDraw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
+    [/^an? (artifact|creature|land|enchantment)(?: or (?:an? )?(artifact|creature|land|enchantment))? enters(?: the battlefield)? untapped and under an opponent's control$/, (m) => ({ event: ['etbOther'], filter: { kinds: [m[1], m[2]].filter(Boolean), ctrl: 'opp', untapped: true } })],
     [/^(?:a|an) (creature|artifact|land|permanent|nontoken creature) an opponent controls enters(?: the battlefield)?$|^(?:a|an) (creature|artifact|land|permanent) enters(?: the battlefield)? under an opponent's control$/, (m) => ({ event: ['etbOther'], filter: { kind: (m[1] || m[2]).replace(/^nontoken /, '').replace('permanent', ''), nontoken: /nontoken/.test(m[0]), ctrl: 'opp' } })],
     // Dragon Tempest: "a creature you control with flying enters"
     [/^a creature (?:you control )?with (flying|haste|trample|deathtouch|lifelink|vigilance|reach|menace|defender) (?:you control )?enters(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', kw: m[1] } })],
@@ -2357,18 +2367,22 @@
     if (/^~ can't attack$|^~ can't attack or block$/.test(line)) return { kind: 'static', text: line, self: { cantAttack: true, cantBlock: /block/.test(line) }, status: 'auto' };
     if (/^~ can't be blocked$/.test(line)) return { kind: 'static', text: line, self: { unblockable: true }, status: 'auto' };
     if ((m = /^you may cast (spells|creature spells|artifact spells|instant and sorcery spells|enchantment spells|noncreature spells|(?:green |blue |white |black |red )?creature spells) as though they had flash$/.exec(line))) { if (m[1] === 'noncreature spells') return { kind: 'static', text: line, flashAll: { kinds: null, not: 'creature' }, status: 'auto' }; const k = /creature/.test(m[1]) ? ['creature'] : /artifact/.test(m[1]) ? ['artifact'] : /enchantment/.test(m[1]) ? ['enchantment'] : /sorcery/.test(m[1]) ? ['sorcery'] : null; return /^(?:green|blue|white|black|red) /.test(m[1]) ? { kind: 'static', text: line, status: 'manual' } : { kind: 'static', text: line, flashAll: { kinds: k }, status: 'auto' }; }
+    if (/^the "legend rule" doesn't apply to (?:permanents|creatures) you control$/.test(line)) return { kind: 'static', text: line, noLegendRule: true, status: 'auto' };
+    if (/^creatures you control can boast twice during each of your turns rather than once$/.test(line)) return { kind: 'static', text: line, boastTwice: true, status: 'auto' };
     if (/^creatures you control can boast twice$/.test(line)) return { kind: 'static', text: line, boastTwice: true, status: 'auto' };
     if ((m = /^you may cast (aura|equipment|aura and equipment|equipment and aura) spells as though they had flash$/.exec(line))) return { kind: 'static', text: line, flashAll: { kinds: null, subs: m[1].split(' and ') }, status: 'auto' };
     if (/^~ can't block and can't be blocked$/.test(line)) return { kind: 'static', text: line, self: { cantBlock: true, unblockable: true }, status: 'auto' };
     // Clone, Phyrexian Metamorph, Spark Double (CR 707.2, 614.1c)
     if (/^as ~ enters(?: the battlefield)?, you may have it become a copy of any creature on the battlefield until end of turn, except it has haste$/.test(line)) return { kind: 'static', text: line, clone: { kind: 'creature', mine: false, eot: true, haste: true }, status: 'auto' };
-    if ((m = /^you may have ~ enter(?: the battlefield)?( tapped)? as a copy of (?:any|a|an) (artifact or creature|creature or planeswalker|creature|artifact|enchantment|land|permanent|nonland permanent)( you control)?(?: on the battlefield)?( with mana value less than or equal to the amount of mana spent to cast ~)?(?:, except (.+))?$/.exec(line))) {
+    if ((m = /^you may have ~ enter(?: the battlefield)?( tapped)? as a copy of (?:any|a|an|another) (artifact or creature|creature or planeswalker|creature|artifact|enchantment|land|permanent|nonland permanent)( you control)?(?: on the battlefield)?( with mana value less than or equal to the amount of mana spent to cast ~)?(?:, except (.+))?$/.exec(line))) {
       const tapped = !!m[1]; const spentCap = !!m[4]; m = [m[0], m[2], m[3], m[5]];
       const clone = { kind: m[1], mine: !!m[2] }; if (tapped) clone.tapped = true; if (spentCap) clone.mvMaxSpent = true;
       let ex = m[3] || '', ok = true;
       ex = ex.replace(/it's an? (artifact|enchantment|creature) in addition to its other types/, (_, t) => { clone.addType = t[0].toUpperCase() + t.slice(1); return ''; });
       ex = ex.replace(/it enters with an additional \+1\/\+1 counter on it if it's a creature, it enters with an additional loyalty counter on it if it's a planeswalker/, () => { clone.plus = true; return ''; });
       ex = ex.replace(/(?:,? and )?it isn't legendary/, () => { clone.notLegendary = true; return ''; });
+      // Sakashima of a Thousand Faces: "except it has ~'s other abilities" (CR 707.9b)
+      ex = ex.replace(/(?:,? and )?it has ~'s other abilities/, () => { clone.keepOwn = true; return ''; });
       // Mockingbird: "it's a Bird in addition to its other types and it has flying"
       ex = ex.replace(/it's an? ([a-z]+) in addition to its other types(?:,? and it has ([a-z ]+))?/, (_, t, k) => { clone.addSub = t[0].toUpperCase() + t.slice(1); if (k) clone.addKws = kwSplit(k); return ''; });
       if (ex.replace(/[ ,]|and/g, '')) ok = false;
@@ -2805,6 +2819,10 @@
           const e2 = parseEffect(t2);
           if (e2.status === 'auto' && !e2.targets.length) { out.overload = { cost: ov.param, eff: e2 }; ov.status = 'auto'; const kn = out.nodes.find(n => n.keyword === ov); if (kn) kn.status = 'auto'; }
         }
+        // splice onto Arcane (CR 702.47): reveal it as you cast an Arcane spell and pay the cost to add its text to that spell
+        const sp = out.keywords.find(k => k.name === 'splice');
+        const spm = sp && /^onto (arcane|instant or sorcery) ((?:\{[^}]+\})+)$/.exec(sp.param);
+        if (spm && (out.spell.status === 'auto' || out.spell.status === 'none') && !out.spell.modal) { out.splice = { onto: spm[1], cost: spm[2] }; sp.status = 'auto'; const kn = out.nodes.find(n => n.keyword === sp); if (kn) kn.status = 'auto'; }
       }
     }
     // aura: "enchant creature" targets on cast

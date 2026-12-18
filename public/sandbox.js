@@ -1439,7 +1439,9 @@ const Arena = (() => {
       });
       // 704.5j legend rule — the player chooses, so offer the choice instead of guessing
       const legends = {};
-      p.zones.battlefield.forEach(c => { if (typesOf(c).isLegendary && !c.faceDown && !c.isToken) (legends[c.name] = legends[c.name] || []).push(c); });
+      // Sakashima, Mirror Gallery: "the legend rule doesn't apply to permanents you control"
+      const noLegend = p.zones.battlefield.some(x => !x.faceDown && ((fxOf(x) || {}).statics || []).some(st => st.noLegendRule && st.status === 'auto'));
+      if (!noLegend) p.zones.battlefield.forEach(c => { if (typesOf(c).isLegendary && !c.faceDown && !c.isToken) (legends[c.name] = legends[c.name] || []).push(c); });
       Object.entries(legends).forEach(([name, copies]) => {
         if (copies.length > 1 && !copies.every(c => c._legendWarned)) {
           copies.forEach(c => { c._legendWarned = true; });
@@ -5415,6 +5417,16 @@ const Arena = (() => {
     const cs = c && c._ov && typeof c._ov.colors === 'string' ? c._ov.colors : String((c && (faceOf(c).colors || c.colors)) || '');
     return cs.toUpperCase().includes(letter);
   }
+  // one effect with a second effect's text added after it: the second one's target numbers move past the first's (splice, CR 702.47b)
+  function fxMergeEff(a, b) {
+    const off = (a.targets || []).length;
+    const shift = (v) => {
+      if (Array.isArray(v)) return v.map(shift);
+      if (v && typeof v === 'object') { const o = {}; for (const k of Object.keys(v)) o[k] = shift(v[k]); if (!('op' in v) && typeof v.t === 'number') o.t = v.t + off; return o; }
+      return v;
+    };
+    return Object.assign({}, a, { targets: (a.targets || []).concat(b.targets || []), ops: (a.ops || []).concat(shift(b.ops || [])), text: [a.text, b.text].filter(Boolean).join('. '), x: a.x || b.x });
+  }
   function fxMatches(c, filter) {
     let tl = fxTypeLine(c).toLowerCase();
     if (c.chosen && FX) { const cf = fxOf(c); if (cf && cf.statics.some(s => s.selfChosenType)) tl += ' ' + String(c.chosen).toLowerCase(); }
@@ -5605,7 +5617,10 @@ const Arena = (() => {
           const f = findCard(o.uid); if (!f) return;
           if (op.fromGrave && f.zone !== 'graveyard') return;
           if (!isLocalSeat(f.seat)) { toast(`Put ${nm(f.card)} onto the battlefield by hand: it's in another player's graveyard.`, 'info'); return; }
+          // "return it ... transformed": it comes back with its back face up (CR 712.14); a card with no back face stays put (CR 712.14b)
+          if (op.transformed) { if (f.card.isToken || !(hasBackFace(f.card) || f.card.sid)) { log(`${nm(f.card)} has no back face, so it stays where it is.`); return; } f.card.flipped = true; }
           moveCard(o.uid, op.owner ? (f.card.owner || f.seat) : ctx.controller, 'battlefield', { tapped: !!op.tapped });
+          if (op.transformed) { const x = cardByUid(o.uid); if (x) { x.flipped = true; log(`${escapeHtml(f.card.name)} returned transformed as <strong>${escapeHtml(faceOf(x).name || 'its back face')}</strong>.`); } }
         });
         return;
       case 'counter':
@@ -6440,6 +6455,18 @@ const Arena = (() => {
         if (op.when === 'dies' || op.when === 'combatDamage') { const w = fxCardsOf(fxRef(op.watch, ctx))[0]; state.fxDelayed[state.fxDelayed.length - 1].watchUid = w ? w.uid : null; }
         log(`${escapeHtml(ctx.srcName)}: a delayed effect waits for ${{ nextUpkeep: 'the next upkeep', nextEnd: 'the next end step', yourUpkeep: 'your next upkeep', yourEnd: 'your next end step', dies: 'that creature to die this turn', combatDamage: 'that creature to deal combat damage to a player this turn' }[op.when] || 'later'}.`);
         return;
+      case 'oppMayTap': {
+        // Charismatic Conqueror: the entering permanent's controller may tap it; if they don't, the rest happens
+        const t = fxCardsOf(fxRef(op.to, ctx))[0]; const f = t && findCard(t.uid);
+        if (!f || f.zone !== 'battlefield') { for (const o of op.else || []) await fxRunOp0(o, ctx); return; }
+        if (f.card.tapped) return;
+        const who = f.seat, text = `Tap ${f.card.name}? If you don't, ${ctx.srcName}'s controller gets the effect.`;
+        const yes = await fxDecide(who, { kind: 'yesno', src: ctx.srcName, text: plainText(text), yes: 'Tap it' }, () => !typesOf(f.card).isCreature, () => confirmDialog(ctx.srcName, `${pname(who)}: ${escapeHtml(text)}`, 'Tap it'));
+        log(`${pname(who)} chose ${yes ? `to tap ${nm(f.card)}` : `not to tap ${nm(f.card)}`}.`);
+        if (yes) { if (isLocalSeat(who)) fxTapLocal(f.card, 'tap'); else fxRemote(t, 'tap', {}); return; }
+        for (const o of op.else || []) await fxRunOp0(o, ctx);
+        return;
+      }
       case 'oppMayDraw': {
         // Combustible Gearhulk: the opponent chooses; a "no" mills the caster and burns the opponent for the total mana value
         const o = fxPlayersOf(fxRef(op.who, ctx))[0]; if (!o || !P(o.seat)) return;
@@ -7301,6 +7328,11 @@ const Arena = (() => {
         state.fxNoPrevTurn = state.turn;
         Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'noPrev' }); });
         log(`${escapeHtml(ctx.srcName)}: damage can't be prevented this turn.`);
+        return;
+      case 'fogYou':
+        // Inkshield, Holy Day for one player: combat damage to this player is prevented this turn (CR 615)
+        P(ctx.controller).fogYou = { turn: state.turn, each: op.each || null, src: ctx.srcName };
+        log(`${ctx.srcName}: all combat damage that would be dealt to ${pname(ctx.controller) === 'You' ? 'you' : pname(ctx.controller)} this turn will be prevented.`);
         return;
       case 'fog':
         state.fogTurn = state.turn;
@@ -8800,6 +8832,8 @@ const Arena = (() => {
     if (spec.notLegendary) c.typeLine = c.typeLine.replace(/\bLegendary /, '');
     if (spec.addSub && !new RegExp(`\\b${spec.addSub}\\b`, 'i').test(c.typeLine)) c.typeLine = /—/.test(c.typeLine) ? c.typeLine + ' ' + spec.addSub : c.typeLine + ' — ' + spec.addSub;
     if (spec.addKws && spec.addKws.length) c._cloneKws = spec.addKws.slice();
+    // Sakashima: it keeps its own other abilities on top of the copied ones (CR 707.9b)
+    if (spec.keepOwn) { const own = String(orig.oracle || '').split('\n').filter(l => l.trim() && !/enter(?: the battlefield)?(?: tapped)? as a copy of/i.test(l)); if (own.length) c.oracle = [c.oracle, ...own].filter(Boolean).join('\n'); }
     if (spec.tapped) c.tapped = true;
     if (spec.eot) c._cloneEOT = spec.haste ? 'haste' : true;
     if (spec.plus) { if (/creature/i.test(c.typeLine)) c._clonePlus = '+1/+1'; else if (/planeswalker/i.test(c.typeLine) && c.loyalty != null) c.loyalty = (+c.loyalty || 0) + 1; }
@@ -8983,6 +9017,20 @@ const Arena = (() => {
         const v = await ask({ title: `${extra.srcName}: additional cost`, message: `As an additional cost to cast it, ${escapeHtml(addl0.additionalCost)}.`, fields: [{ key: 'k', type: 'select', label: 'Pay', options: opts0, value: opts0[0].value }], ok: 'Choose' });
         if (!v) return false;
         extra._orPick = +v.k;
+      }
+    }
+    // splice (CR 702.47): reveal spliceable cards from your hand as you cast; their text is added to this spell, and they stay in your hand
+    if (eff && !eff.modal && isSpell && fxHuman(seat)) {
+      const tl0 = String(faceOf(c).typeLine || c.typeLine || '').toLowerCase();
+      const can = P(seat).zones.hand.filter(x => x.uid !== c.uid).filter(x => { const xf = fxOf(x); return xf && xf.splice && (xf.splice.onto === 'arcane' ? /\barcane\b/.test(tl0) : /\b(instant|sorcery)\b/.test(tl0)); });
+      for (const x of can) {
+        const xf = fxOf(x);
+        const v = await ask({ title: `${extra.srcName}: splice`, message: `Splice ${escapeHtml(x.name)} onto it? Pay its splice cost of ${escapeHtml(xf.splice.cost.toUpperCase())} and its text is added to this spell. ${escapeHtml(x.name)} stays in your hand.`, fields: [{ key: 's', type: 'select', label: 'Splice', options: [{ label: "Don't splice", value: '0' }, { label: `Splice ${x.name}`, value: '1' }], value: '0' }] });
+        if (!v) return false;
+        if (v.s !== '1') continue;
+        eff = fxMergeEff(eff, xf.spell);
+        extra.spliced = (extra.spliced || []).concat(x.name);
+        log(`${pname(seat)} spliced ${nm(x)} onto ${nm(c)}.`);
       }
     }
     // modes
@@ -9293,6 +9341,8 @@ const Arena = (() => {
         if (f.nontoken && ev.isToken) return false;
         if (f.token && !ev.isToken) return false;
         if (f.tapped) { const c = cardByUid(ev.uid); if (!c || !c.tapped) return false; }   // Amulet of Vigor: "enters tapped"
+        if (f.untapped) { const c = cardByUid(ev.uid); if (!c || c.tapped) return false; }   // Charismatic Conqueror: "enters untapped"
+        if (f.kinds && !f.kinds.some(k => new RegExp(`\\b${k}\\b`).test(String(ev.typeLine || '').toLowerCase()))) return false;
         if (f.attacking && !ev.wasAttacking) return false;   // Kardur: "whenever an attacking creature dies"
         const tl = String(ev.typeLine || '').toLowerCase();
         if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(tl)) return false;
@@ -10807,6 +10857,12 @@ const Arena = (() => {
     const ycd = new Set();
     const hitPlayer = (a, k, def, n) => {
       if (n <= 0 || !P(def) || fog) return;
+      const fy = P(def).fogYou;
+      if (fy && fy.turn === state.turn && state.fxNoPrevTurn !== state.turn) {
+        lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`);
+        if (fy.each && isLocalSeat(def) && doDef) fxMakeTokens(fy.each, n, def);
+        return;
+      }
       n = fxDmgRepl(n, a, seatOfC(a), def, true);
       if (noCD(a)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`); return; }
       if (fxProtected(def)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`); return; }
