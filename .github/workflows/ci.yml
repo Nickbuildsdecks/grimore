@@ -34,6 +34,9 @@ jobs:
           npm i --no-save playwright@1.56.1
           npx playwright install --with-deps chromium
       - run: npm run test:playrealm
+      # Two browsers: a spell that asks the other player to decide waits for their answer.
+      - if: always()
+        run: node execution/playrealm_e2e/verify_mp_ask.js
       - if: always()
         uses: actions/upload-artifact@v4
         with:
