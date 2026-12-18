@@ -7353,6 +7353,41 @@ const Arena = (() => {
         for (const [s2, k] of Object.entries(per)) await fxRunOp0({ op: 'tokens', amt: { n: k * Math.max(1, fxAmount(op.amt || { n: 1 }, ctx)) }, def: op.def, tapped: op.tapped, who: { seatList: [s2] } }, ctx);
         return;
       }
+      case 'gifts': {
+        // Gifts Ungiven: search up to N cards with different names, reveal them, an opponent chooses K for the graveyard, the rest go to hand (CR 701.23)
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const lib = P(seat).zones.library;
+        let found = [];
+        if (fxHuman(seat)) {
+          const got = await fxPick({ title: `${ctx.srcName}: search your library for up to ${op.n} cards with different names`, sub: 'Cards with the same name count once.', cards: lib.map(card => ({ card })), min: 0, max: Math.min(op.n, lib.length), ok: 'Reveal' });
+          const seen = new Set();
+          (got || []).map(u => lib.find(c => c.uid === u)).filter(Boolean).forEach(c => { const k = String(c.name || '').toLowerCase(); if (seen.has(k)) return; seen.add(k); found.push(c); });
+          if ((got || []).length > found.length) toast('Cards with the same name were left in your library.', 'warn', '701.23');
+        } else {
+          const seen = new Set();
+          lib.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0)).forEach(c => { const k = String(c.name || '').toLowerCase(); if (found.length >= op.n || seen.has(k)) return; seen.add(k); found.push(c); });
+        }
+        if (!found.length) { shuffleLibrary(seat, true); log(`${pname(seat)} found nothing with ${escapeHtml(ctx.srcName)}.`); return; }
+        log(`${pname(seat)} revealed ${found.map(c => nm(c)).join(', ')}.`);
+        const oppSeat = (fxPlayersOf(fxRef(op.opp, ctx))[0] || {}).seat || fxOppsOf(seat)[0];
+        const k = Math.min(op.k, found.length);
+        const wire = (cs) => cs.map(c => ({ n: String(c.name || '').slice(0, 120), s: c.sid || null, t: String(fxTypeLine(c) || '').slice(0, 120) }));
+        const val = (c) => typesOf(c).isLand ? 1.5 : (c.cmc || 0) + 1;
+        let pickIdx = found.length <= k ? found.map((c, i) => i) : null;
+        if (!pickIdx) {
+          const ans = await fxDecide(oppSeat, { kind: 'chooseN', src: ctx.srcName, n: k, cards: wire(found), goes: `${P(seat).name}'s graveyard` },
+            () => found.map((c, i) => [val(c), i]).sort((a, b) => b[0] - a[0]).slice(0, k).map(x => x[1]),
+            async () => { const got = await fxPick({ title: `${ctx.srcName}: choose ${k} for ${pname(seat) === 'You' ? 'your' : pname(seat) + "'s"} graveyard`, sub: 'The rest go to their hand.', cards: found.map(card => ({ card })), min: k, max: k, ok: 'Choose', allowCancel: false }); return (got || []).map(u => found.findIndex(c => c.uid === u)); });
+          const idx = [...new Set((Array.isArray(ans) ? ans : []).map(i => parseInt(i)).filter(i => i >= 0 && i < found.length))].slice(0, k);
+          pickIdx = idx.length === k ? idx : found.map((c, i) => [val(c), i]).sort((a, b) => b[0] - a[0]).slice(0, k).map(x => x[1]);
+        }
+        const gy = found.filter((c, i) => pickIdx.includes(i)), hand = found.filter((c, i) => !pickIdx.includes(i));
+        gy.forEach(c => moveCard(c.uid, seat, 'graveyard', { silent: true }));
+        hand.forEach(c => moveCard(c.uid, seat, 'hand', { silent: true }));
+        shuffleLibrary(seat, true);
+        log(`${P(oppSeat) ? pname(oppSeat) : 'An opponent'} chose ${gy.map(c => nm(c)).join(', ') || 'nothing'} for the graveyard; ${hand.map(c => nm(c)).join(', ') || 'nothing'} went to ${seat === 'me' ? 'your' : 'their'} hand.`);
+        return;
+      }
       case 'loseGame': {
         // Final Fortune: the player who set it up loses (CR 104.3a)
         const seat = ctx.controller; if (!isLocalSeat(seat) || state.gameOver) return;
@@ -8511,6 +8546,8 @@ const Arena = (() => {
     if (!FX || !P(seat) || !fxOn()) return 0;
     let n = 0;
     P(seat).zones.battlefield.forEach(p => { const fx = !p.faceDown && fxOf(p); if (fx) fx.statics.forEach(s => { if (s.extraLands && s.status === 'auto') n += s.extraLands; }); });
+    // Rites of Flourishing: wherever it is, each player gets the extra land
+    Object.values(state.players).forEach(pl => pl.zones.battlefield.forEach(p => { const fx = !p.faceDown && fxOf(p); if (fx) fx.statics.forEach(s => { if (s.extraLandsAll && s.status === 'auto') n += s.extraLandsAll; }); }));
     return n;
   }
   // Academy Manufactor: a Clue, Food or Treasure becomes one of each (CR 614.1a)
@@ -8797,7 +8834,7 @@ const Arena = (() => {
     const hand = p.zones.hand.slice(), gy = p.zones.graveyard.slice();
     hand.concat(gy).forEach(c => moveCard(c.uid, seat, 'library', { silent: true }));
     shuffleLibrary(seat, true);
-    log(`${pname(seat)} shuffled their hand (${hand.length}) and graveyard (${gy.length}) into their library.`);
+    { const yr = seat === 'me' ? 'your' : 'their'; log(`${pname(seat)} shuffled ${yr} hand (${hand.length}) and graveyard (${gy.length}) into ${yr} library.`); }
     drawCard(seat, n, { noCheckpoint: true });
   }
   function fxShuffleGraveLocal(seat) {
@@ -8805,7 +8842,8 @@ const Arena = (() => {
     const n = p.zones.graveyard.length;
     p.zones.graveyard.slice().forEach(c => moveCard(c.uid, seat, 'library', { silent: true }));
     shuffleLibrary(seat, true);
-    log(`${pname(seat)} shuffled their graveyard (${n} card${n === 1 ? '' : 's'}) into their library.`);
+    const yr = seat === 'me' ? 'your' : 'their';
+    log(`${pname(seat)} shuffled ${yr} graveyard (${n} card${n === 1 ? '' : 's'}) into ${yr} library.`);
   }
   // devour N (CR 702.82): sacrifice any number of other creatures as it enters; it gets N +1/+1 counters for each
   async function fxDevour(c, seat, n) {
@@ -12300,6 +12338,11 @@ const Arena = (() => {
       const a = askCards(d.a), b = askCards(d.b);
       const v = await ask({ title: `${src}: choose a pile`, message: `${who} separated the cards. The pile you choose goes to ${escapeHtml(str(d.goes, 40) || 'its hand')}.`, fields: [{ key: 'p', type: 'select', label: 'Pile', options: [{ label: `Pile 1 (${a.length}): ${a.map(c => c.name).join(', ') || 'empty'}`, value: '0' }, { label: `Pile 2 (${b.length}): ${b.map(c => c.name).join(', ') || 'empty'}`, value: '1' }] }], ok: 'Choose' });
       reply(v && v.p === '1' ? 1 : 0);
+    } else if (d.kind === 'chooseN') {
+      // Gifts Ungiven: an opponent chooses some of the revealed cards
+      const cards = askCards(d.cards), k = Math.max(1, Math.min(cards.length, parseInt(d.n) || 1));
+      const got = await fxPick({ title: `${src}: choose ${k} for ${escapeHtml(str(d.goes, 60) || 'the graveyard')}`, sub: `${who} revealed these. The rest go to their hand.`, cards: cards.map(card => ({ card })), min: k, max: k, ok: 'Choose', allowCancel: false });
+      reply((got || []).map(u => cards.findIndex(c => c.uid === u)).filter(i => i >= 0));
     } else if (d.kind === 'yesno') {
       reply(!!(await confirmDialog(src, escapeHtml(str(d.text, 300)), plainText(str(d.yes, 40) || 'Yes'))));
     } else reply(null);

@@ -693,6 +693,8 @@
     if (cond && cond.xGeLib) { if (!ctx.xIsLast) return false; cond = { geLib: Object.assign({}, ctx.xIsLast) }; }
     if (cond && cond.itSub) { const r = readRef('it', ctx); if (!r) return false; cond = { refSub: { ref: r, sub: cond.itSub } }; }
     let t = String(text).trim();
+    // Finale of Revelation: "if x is 10 or more, instead shuffle ..., draw x cards, ..."
+    if (/^instead /.test(t)) t = t.slice(8) + ' instead';
     const instead = / instead$/.test(t);
     if (instead) t = t.replace(/ instead$/, '');
     // "if it was cast from a graveyard, you may copy it": the choice is made as it resolves
@@ -700,6 +702,8 @@
     if (may) t = t.replace(/^you may /, '');
     const t2 = extractTargets(t, eff.targets);
     let ops = subOps(t2, ctx);
+    // a serial list of acts: "shuffle ..., draw x cards, untap up to five lands, and you have ..."
+    if (!ops && /, .+, and /.test(t2)) { const parts = t2.split(/, (?:and )?/); const got = parts.map(p => subOps(p, ctx)); if (got.every(g => g && g.length)) ops = [].concat(...got); }
     if (may && ops && ops.length) ops = ops.map(o => Object.assign({}, o, { optional: true, og: 'c' + eff.ops.length }));
     const prevStart = eff._lastStart != null ? eff._lastStart : eff.ops.length;
     const prev = instead ? eff.ops.slice(prevStart) : [];
@@ -996,6 +1000,8 @@
     // "mill three cards. you may put a land card from among them into your hand" (Six, Satyr Wayfinder)
     [/^(?:put|return) (?:a|an|one|up to one) ((?:[a-z]+ )*?)card from among (?:them|those cards|the milled cards|the cards milled this way) (?:into|to) your hand$/, (m) => [{ op: 'fromMilled', filter: m[1].trim(), dest: 'hand' }]],
     [/^double the number of ([+-]1\/[+-]1|\w+) counters on (.+)$/, (m, ctx) => { const to = readRef(m[2], ctx); return to ? [{ op: 'counters', to, kind: m[1], amt: { n: 1 }, double: true }] : null; }],
+    // Guide of Souls: "put two +1/+1 counters and a flying counter on target attacking creature"
+    [new RegExp(`^put ${NUM} ([+-]1/[+-]1|\\w+) counters? and ${NUM} ([+-]1/[+-]1|\\w+) counters? on (.+)$`), (m, ctx) => { const to = readRef(m[5], ctx); return to && !to.group ? [{ op: 'counters', to, kind: m[2], amt: amount(m[1], ctx) }, { op: 'counters', to, kind: m[4], amt: amount(m[3], ctx) }] : null; }],
     [new RegExp(`^put ${NUM} ([+-]1/[+-]1|\\w+) counters? on (.+)$`), (m, ctx) => { const to = readRef(m[3].replace(/^each of (@t\d+)$/, '$1'), ctx); if (to && to.group) ctx.lastGroup = to.group; return to ? [{ op: 'counters', to, kind: m[2], amt: amount(m[1], ctx) }] : null; }],
     [new RegExp(`^(@t\\d+|~) gets? ${NUM} ([+-]1/[+-]1) counters?$`), (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'counters', to, kind: m[3], amt: amount(m[2], ctx) }] : null; }],
     // tap / untap
@@ -1539,6 +1545,11 @@
       eff.ops.push({ op: 'conduitCast', to: { t: 0 } });
       eff.status = 'auto'; return eff;
     }
+    // Gifts Ungiven: up to four cards with different names; the opponent picks two for the graveyard (CR 701.23)
+    if (/^search your library for up to four cards with different names and reveal them\. target opponent chooses two of those cards\. put the chosen cards into your graveyard and the rest into your hand(?:, then shuffle|\. then shuffle)$/.test(whole)) {
+      eff.targets = [{ kinds: ['opponent'], ctrl: null, adj: [] }];
+      eff.ops.push({ op: 'gifts', n: 4, k: 2, opp: { t: 0 } }); eff.status = 'auto'; return eff;
+    }
     // Odric, Lunarch Marshal: each listed keyword is shared if any creature you control has it, checked as it resolves (CR 608.2h)
     { const od = /^creatures you control gain ([a-z ]+) until end of turn if a creature you control has \1\. the same is true for ((?:[a-z ]+, )+and [a-z ]+)$/.exec(whole);
       if (od) { const kws = [od[1]].concat(od[2].replace(/, and /, ', ').split(', ').map(x => x.trim())); eff.ops.push({ op: 'shareKws', kws }); eff.status = 'auto'; return eff; } }
@@ -1957,6 +1968,8 @@
         const n = sub && sub.status === 'auto' && !(sub.targets || []).length ? sub.ops.length : 0;
         const tail = n ? eff.ops.slice(-n) : [];
         if (n && tail.length === n && tail.every((o, i) => o.op === sub.ops[i].op)) { eff.ops.splice(-n, n); eff.ops.push({ op: 'if', cond, ops: sub.ops, orElse: tail }); continue; }
+        // Finale of Revelation: a different list of acts replaces the whole sentence before
+        if (cond && cond.xMin != null && condOps(cond, m0[2] + ' instead', eff, ctx)) continue;
         eff.unparsed.push(raw); continue;
       }
       if ((m0 = /^if (.+?), (.+)$/.exec(s)) && !/^if (?:you do|you don't|~ was kicked|this spell was kicked|it was kicked|~ was bargained|this spell was bargained|it was bargained|the gift was promised)/.test(s)) {
@@ -2555,6 +2568,8 @@
     if (line === '~ has protection from the chosen color') return { kind: 'static', text: line, protChosenColor: true, status: 'auto' };
     // Heraldic Banner, Caged Sun: "creatures you control of the chosen color get +1/+0"
     if ((m = /^(other )?creatures you control of the chosen color get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; if (!m[4] || kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], color: '@chosen', p: +m[2], t: +m[3], kws }, status: 'auto' }; }
+    // Cover of Darkness: "creatures of the chosen type have fear" (everyone's)
+    if ((m = /^creatures of the chosen type (?:get ([+-]\d+)\/([+-]\d+)(?: and have (.+))?|have (.+))$/.exec(line))) { const kt = m[3] || m[4]; const kws = kt ? kwSplit(kt) : []; if (!kt || kws.length) return { kind: 'static', text: line, buff: { who: 'all', other: false, subtype: '@chosen', p: +(m[1] || 0), t: +(m[2] || 0), kws }, status: 'auto' }; }
     if ((m = /^(other )?creatures you control of the chosen type get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], subtype: '@chosen', p: +m[2], t: +m[3], kws }, status: m[4] && !kws.length ? 'assist' : 'auto' }; }
     // Fireblast: "you may sacrifice two mountains rather than pay this spell's mana cost" (CR 118.9)
     if ((m = new RegExp(`^you may (sacrifice|return) ${NUM} (plains|islands?|swamps?|mountains?|forests?|lands?|artifacts?|creatures?)(?: you control)?( to (?:its|their) owner's hand)? rather than pay (?:~'s|this spell's) mana cost$`).exec(line)) && (m[1] === 'sacrifice') === !m[4]) {
@@ -2697,6 +2712,8 @@
     if (/^if you cast a spell this way, pay life equal to its mana value rather than pay its mana cost$/.test(line)) return { kind: 'static', text: line, top: { payLife: true }, status: 'auto' };
     if ((m = /^spells your opponents cast that target ~ cost an additional (\d+) life to cast$/.exec(line))) return { kind: 'static', text: line, targetLifeTax: +m[1], status: 'auto' };
     if ((m = /^you may play (an|two) additional lands? on each of your turns$/.exec(line))) return { kind: 'static', text: line, extraLands: m[1] === 'two' ? 2 : 1, status: 'auto' };
+    // Rites of Flourishing, Ghirapur Orrery: every player gets the extra land drop
+    if ((m = /^each player may play (an|two) additional lands? on each of their turns$/.exec(line))) return { kind: 'static', text: line, extraLandsAll: m[1] === 'two' ? 2 : 1, status: 'auto' };
     // Wight of the Reliquary: "~ gets +1/+1 for each creature card in your graveyard"
     if ((m = /^~ gets \+(\d+)\/\+(\d+) for each (?:(creature|land|artifact|enchantment|instant|sorcery|instant and sorcery|instant and\/or sorcery|instant or sorcery) )?card in your graveyard$/.exec(line))) return { kind: 'static', text: line, self: { perGy: { p: +m[1], t: +m[2], kinds: m[3] ? m[3].split(/ and\/or | and | or /) : null } }, status: 'auto' };
     if ((m = /^~ gets \+(\d+)\/\+(\d+) for each (other )?(artifact|creature|land|enchantment|equipment|aura)s? you control$/.exec(line))) return { kind: 'static', text: line, self: { per: { p: +m[1], t: +m[2], kind: m[4], other: !!m[3] } }, status: 'auto' };
