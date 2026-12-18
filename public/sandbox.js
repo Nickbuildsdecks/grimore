@@ -6638,7 +6638,7 @@ const Arena = (() => {
           // Persist: "with a -1/-1 counter on it": it enters with the counter (CR 614.1c, 122.6)
           // The Darkness Crystal: "with two additional +1/+1 counters on it" (CR 122.6)
           // Nine-Lives Familiar: "with one fewer revival counter" than it died with (CR 603.10a)
-          if (op.enterCounter) { const x = cardByUid(o.uid); const fx2 = x && findCard(o.uid); const en = op.enterCounter.n && op.enterCounter.n.evCounterLess ? Math.max(0, ((ctx.evCounters || {})[op.enterCounter.n.evCounterLess] || 0) - 1) : op.enterCounter.n; if (x && fx2 && fx2.zone === 'battlefield' && en > 0) fxCountersLocal(x, op.enterCounter.kind, en); }
+          if (op.enterCounter) { const x = cardByUid(o.uid); const fx2 = x && findCard(o.uid); const en = op.enterCounter.n && op.enterCounter.n.evCounterLess ? Math.max(0, ((ctx.evCounters || {})[op.enterCounter.n.evCounterLess] || 0) - 1) : op.enterCounter.n; if (x && fx2 && fx2.zone === 'battlefield' && en > 0 && !(op.enterCounter.ifCreature && !typesOf(x).isCreature)) fxCountersLocal(x, op.enterCounter.kind, en); }
           if (op.withCounter) { const x = cardByUid(o.uid); const fx2 = x && findCard(o.uid); if (x && fx2 && fx2.zone === 'battlefield') fxCountersLocal(x, op.withCounter.kind, op.withCounter.n); }
           if (op.transformed) { const x = cardByUid(o.uid); if (x) { x.flipped = true; log(`${escapeHtml(f.card.name)} returned transformed as <strong>${escapeHtml(faceOf(x).name || 'its back face')}</strong>.`); } }
           // Alesha, Who Smiles at Death: "tapped and attacking" (CR 508.4): it attacks what the source attacks, and was never declared
@@ -8227,8 +8227,8 @@ const Arena = (() => {
         return;
       }
       case 'copySpell':
-        ctx.newTargetsOp = !!op.newTargets;
-        try { for (const o of fxCardsOf(fxRef(op.to, ctx))) { await fxCopySpell(o, ctx); await fxCopyExtra(o, ctx); } } finally { ctx.newTargetsOp = false; }
+        ctx.newTargetsOp = !!op.newTargets; ctx.copyHasteSac = !!op.permHasteSac;
+        try { for (const o of fxCardsOf(fxRef(op.to, ctx))) { await fxCopySpell(o, ctx); await fxCopyExtra(o, ctx); } } finally { ctx.newTargetsOp = false; ctx.copyHasteSac = false; }
         return;
       case 'storm':
         for (let i = 0; i < (op.n || 0) + (op.n > 0 ? fxCopyPlusN(ctx.controller) : 0); i++) {
@@ -10073,6 +10073,7 @@ const Arena = (() => {
       const card = Object.assign(JSON.parse(JSON.stringify(src)), { uid: 'cp' + (state.nextUid++), owner: ctx.controller, isToken: true, isCopy: true, counters: {}, ptMod: { p: 0, t: 0 } });
       const it = { id: 's' + (state.nextUid++), card, controller: ctx.controller, at: fxNextAt() };
       if (item.fx) it.fx = Object.assign({}, item.fx, { srcUid: card.uid, copy: true, flashback: false, targets: [] });   // a kicked creature's copy is kicked too (CR 707.10)
+      if (ctx.copyHasteSac) card._copyHasteSac = true;   // Nalfeshnee
       state.stack.push(it); ctx.copied = it;
       log(`${pname(ctx.controller)} copied ${nm(src)}. The copy goes on the stack and enters as a token.`);
       playAudioSound('spell_cast'); requestRender();
@@ -11539,6 +11540,8 @@ const Arena = (() => {
       Object.assign(c, { tapped: false, sick: true, damage: 0, attachedTo: null, row: typesOf(c).isCreature ? 'front' : 'back', _enter: Date.now() });
       P(seat).zones.battlefield.push(c);
       fxOnEnter(c, seat, 'stack');
+      // Nalfeshnee: the copy gains haste and "At the beginning of the end step, sacrifice this permanent."
+      if (c._copyHasteSac) { delete c._copyHasteSac; fxPumpLocal(c, 0, 0, ['haste']); state.fxDelayed = state.fxDelayed || []; state.fxDelayed.push({ when: 'nextEnd', ops: [{ op: 'sacRef', to: { created: true } }], controller: seat, srcUid: c.uid, srcName: c.name, targets: [], created: [c.uid], found: [], exiled: [] }); log(`${nm(c)} has haste and is sacrificed at the beginning of the end step.`); }
       fxDirty(); requestRender();
       log(`${nm(c)} (a copy) entered as a token.`);
       advise(`${nm(c)} resolved.`, 'success');
