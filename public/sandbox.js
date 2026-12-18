@@ -1184,7 +1184,7 @@ const Arena = (() => {
   function setTapped(c, val, silent) {
     if (c.tapped === val) return;
     c.tapped = val;
-    if (val && typeof fxEvent === 'function') { const f = findCard(c.uid); if (f && f.zone === 'battlefield' && isLocalSeat(f.seat)) fxEvent('tapped', { uid: c.uid, seat: f.seat }); }
+    if (val && typeof fxEvent === 'function') { const f = findCard(c.uid); if (f && f.zone === 'battlefield' && isLocalSeat(f.seat)) { fxEvent('tapped', { uid: c.uid, seat: f.seat }); fxEvent('tappedOther', { uid: c.uid, seat: f.seat, typeLine: fxTypeLine(c), isToken: !!c.isToken }); } }
     if (!val) fxNoteUntap([c]);
     if (!silent) playAudioSound(val ? 'tap' : 'untap');
   }
@@ -2815,7 +2815,7 @@ const Arena = (() => {
     { const mk = c.faceDown && fxOn() ? fxMorphKw(fxFaceUpOf(c)) : null;
       items.push({ label: c.faceDown ? (mk ? `Turn face up (${mk.name} ${String(mk.param).toUpperCase()})` : 'Turn face up') : 'Turn face down', fn: () => toggleFaceDown(c.uid) }); }
     if (c.attachedTo) items.push({ label: 'Detach', fn: () => { checkpoint('Detach'); c.attachedTo = null; requestRender(); } });
-    else items.push({ label: t.isAura ? 'Enchant...' : /\breconfigure\b/i.test(String(faceOf(c).oracle || c.oracle || '')) ? 'Reconfigure (attach)...' : t.isEquipment ? (fxOn() && (fxOf(c) || { activated: [] }).activated.some(a => a.equip) ? 'Attach manually (no cost)...' : 'Equip...') : 'Attach to...', fn: () => setMode({ kind: 'attach', uid: c.uid }) });
+    else items.push({ label: t.isAura ? 'Enchant...' : /\breconfigure\b/i.test(String(faceOf(c).oracle || c.oracle || '')) ? 'Attach manually (no cost)...' : t.isEquipment ? (fxOn() && (fxOf(c) || { activated: [] }).activated.some(a => a.equip) ? 'Attach manually (no cost)...' : 'Equip...') : 'Attach to...', fn: () => setMode({ kind: 'attach', uid: c.uid }) });
     items.push({ label: 'Draw arrow from this', kbd: 'A', fn: () => setMode({ kind: 'arrow', from: { seat, uid: c.uid } }) });
     items.push({ label: 'Create token copy', fn: () => tokenCopy(c.uid) });
     items.push({ label: 'Move row', fn: () => { checkpoint('Move row'); uids.forEach(u => { const x = cardByUid(u); x.row = x.row === 'front' ? 'back' : 'front'; }); requestRender(); } });
@@ -5396,6 +5396,15 @@ const Arena = (() => {
     }
     if (r.caster) return ctx.caster ? [{ kind: 'player', seat: ctx.caster }] : [];
     if (r.damagedPlayer) return ctx.damagedPlayer ? [{ kind: 'player', seat: ctx.damagedPlayer }] : [];
+    // Kediss: each opponent other than the one that was dealt the damage
+    if (r.oppsButDamaged) return Object.keys(state.players).filter(s => s !== ctx.controller && s !== ctx.damagedPlayer && P(s) && !P(s).eliminated && !P(s).isDummy).map(s => ({ kind: 'player', seat: s }));
+    // Steel Hellkite: nonland permanents with mana value X whose controllers it dealt combat damage to this turn
+    if (r.hellkiteX) {
+      const H = state.fxCombatHits && state.fxCombatHits.turn === state.turn ? (state.fxCombatHits.by[ctx.srcUid] || []) : [];
+      const out = [];
+      H.forEach(s => { if (!P(s)) return; P(s).zones.battlefield.forEach(c => { if (c.isAbility || typesOf(c).isLand) return; const mv = c.faceDown ? 0 : (c.cmc || 0); if (mv === (ctx.x || 0)) out.push({ kind: 'card', uid: c.uid, seat: s, zone: 'battlefield' }); }); });
+      return out;
+    }
     if (r.defending) return ctx.defending ? [{ kind: 'player', seat: ctx.defending }] : [];
     if (r.attached || r.attachedController) {
       const src = cardByUid(ctx.srcUid);
@@ -6417,6 +6426,10 @@ const Arena = (() => {
         live.filter(x => !isLocalSeat(x)).forEach(x => fxRemote({ kind: 'player', seat: x }, 'livingDeath', {}));
         fxLivingDeathLocal(live.filter(x => isLocalSeat(x)));
         return;
+      }
+      case 'unattach': {
+        fxCardsOf(fxRef(op.to, ctx)).forEach(o => { const f = findCard(o.uid); if (!f || f.zone !== 'battlefield' || !isLocalSeat(f.seat) || !f.card.attachedTo) return; f.card.attachedTo = null; log(`${nm(f.card)} was unattached.`); });
+        fxDirty(); return;
       }
       case 'attach': {
         const a = fxCardsOf(fxRef(op.src, ctx))[0], b = fxCardsOf(fxRef(op.to, ctx))[0];
@@ -10010,7 +10023,7 @@ const Arena = (() => {
         // Toski: any creature you control; Kutzil: only one whose power is above its base power
         // training: another attacking creature has greater power (CR 702.149a)
         if (f.withGreater) { if (ev.uid !== perm.uid) return false; const mp = (effectivePT(perm) || { power: 0 }).power; return [...state.attackers.keys()].some(u => u !== perm.uid && cardByUid(u) && ((effectivePT(cardByUid(u)) || { power: 0 }).power > mp)); }
-        if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.modified && !fxIsModified(cardByUid(ev.uid), seat)) return false; if (f.sub) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || !(new RegExp('\\b' + f.sub + '\\b', 'i').test(fxTypeLine(c)) || /\bchangeling\b/i.test(faceOf(c).oracle || ''))) return false; } if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
+        if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.commander && !(cardByUid(ev.uid) || {}).isCommander) return false; if (f.opp && (!ev.damaged || ev.damaged === seat)) return false; if (f.modified && !fxIsModified(cardByUid(ev.uid), seat)) return false; if (f.sub) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || !(new RegExp('\\b' + f.sub + '\\b', 'i').test(fxTypeLine(c)) || /\bchangeling\b/i.test(faceOf(c).oracle || ''))) return false; } if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
         return ev.uid === perm.uid;
       case 'dealtDmg': return ev.uid === perm.uid;
       case 'turnedUp': return ev.uid === perm.uid;
@@ -10020,6 +10033,7 @@ const Arena = (() => {
       case 'mutated': return ev.uid === perm.uid;
       case 'exploits': return ev.uid === perm.uid;
       case 'flanked': return ev.uid === perm.uid;
+      case 'tappedOther': { if (f.ctrl === 'you' && ev.seat !== seat) return false; if (f.other && ev.uid === perm.uid) return false; if (f.nontoken && ev.isToken) return false; const c = cardByUid(ev.uid); return !!c && (!f.kind || fxMatches(c, f.kind)); }
       case 'tappedManaAny': { if (f.mine && ev.seat !== seat) return false; if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(String(ev.typeLine || '').toLowerCase())) return false; return true; }
       case 'etb': case 'dies': case 'ltb': case 'block': case 'blocked': case 'unblocked': case 'tapped': case 'tappedMana': case 'attachedDies': case 'attachedExiled':
         return ev.uid === perm.uid && (!f.attacking || !!ev.wasAttacking);
@@ -10429,6 +10443,7 @@ const Arena = (() => {
     }
     if (ab.limitCond && !ab.limitCond.text && !rulesGate(fxCond(ab.limitCond, { controller: seat, srcUid: c.uid, x: 0 }), `${escapeHtml(name)}: ${escapeHtml(String(ab.limit).replace(/~/g, name))}.`, '602.5b')) return;
     if (ab.limitCond && ab.limitCond.text && fxHuman(seat) && !(await confirmDialog(name, `Activate only if ${ab.limitCond.text}. Is that true now?`, 'Activate'))) return;
+    if (ab.reconfigure === 'off' && !rulesGate(!!c.attachedTo, `${escapeHtml(name)} isn't attached to a creature, so there's nothing to unattach.`, '702.151a')) return;
     const abLock = fxAbilityLock(seat, c);
     if (abLock && !rulesGate(false, `${abLock} stops you activating that ability during its controller's turn.`, '101.2')) return;
     if (cost.tap && c.tapped && !rulesGate(false, `${escapeHtml(name)} is already tapped.`, '602.5a')) return;
@@ -10437,7 +10452,7 @@ const Arena = (() => {
     if (typeof cost.loyalty === 'number' && cost.loyalty < 0 && (c.counters.loyalty || 0) < -cost.loyalty && !rulesGate(false, `${escapeHtml(name)} doesn't have enough loyalty.`, '606.6')) return;
     if (cost.removeCounters && (c.counters[cost.removeCounters.kind] || 0) < cost.removeCounters.n && !rulesGate(false, `${escapeHtml(name)} doesn't have enough counters.`, '602.5a')) return;
     let x = 0;
-    if (cost.loyalty === 'X' || ab.effect.x) { const n = await askNumber(`${name}: choose X`, 1, 'X', 0, 99); if (n === null) return; x = n; }
+    if (cost.loyalty === 'X' || ab.effect.x || /\{x\}/i.test(cost.mana || '')) { const n = await askNumber(`${name}: choose X`, 1, 'X', 0, 99); if (n === null) return; x = n; }
     // a modal ability chooses its modes as it's activated (CR 700.2)
     let abEff = ab.effect;
     if (abEff && abEff.modal) { const picks = await fxChooseModes(abEff.modal, c, seat, name); if (!picks || !picks.length) return; abEff = fxMergeModes(abEff.modal, picks); }
@@ -11771,7 +11786,8 @@ const Arena = (() => {
       if (doAtt && P(def).monarch && isLocalSeat(attSeat)) fxSetMonarch(attSeat);
       if (doAtt && P(def).initiative && isLocalSeat(attSeat) && !ycd.has('ini:' + def)) { ycd.add('ini:' + def); fxTakeInitiative(attSeat); }
       if (doAtt && k.ll) changeLife(attSeat, n, { noCheckpoint: true, repl: true, silentLog: true });
-      if (doAtt) { fxEvent('combatDamagePlayer', { uid: a.uid, seat: attSeat, damaged: def, n }); fxEvent('dmgPlayer', { uid: a.uid, seat: attSeat, damaged: def, n }); }
+      if (doAtt) { const CH = state.fxCombatHits && state.fxCombatHits.turn === state.turn ? state.fxCombatHits : (state.fxCombatHits = { turn: state.turn, by: {} }); const hb = CH.by[a.uid] || (CH.by[a.uid] = []); if (!hb.includes(def)) hb.push(def);
+        fxEvent('combatDamagePlayer', { uid: a.uid, seat: attSeat, damaged: def, n }); fxEvent('dmgPlayer', { uid: a.uid, seat: attSeat, damaged: def, n }); }
       if (!doDef) { lines.push(`${nm(a)} hits ${pname(def)} for ${n}`); return; }
       // toxic N (CR 702.164): combat damage to a player also gives that player N poison counters
       const tox = fxToxicN(a);

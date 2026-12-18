@@ -803,6 +803,10 @@
     [/^extra land drop (\d)$/, (m) => [{ op: 'extraLand', n: +m[1] }]],
     [/^wheel (greatest|\d+)$/, (m) => [{ op: 'wheel', n: m[1] === 'greatest' ? 'greatest' : +m[1] }]],
     [/^attach (~|it|that equipment|that aura|@t\d+) to (@t\d+)$/, (m, ctx) => { const a = /^that /.test(m[1]) ? { ev: true } : m[1] === 'it' ? (ctx.last === 'ev' ? { ev: true } : { self: true }) : readRef(m[1], ctx); const b = readRef(m[2], ctx); return a && b ? [{ op: 'attach', src: a, to: b }] : null; }],
+    // Kediss: "it deals that much damage to each other opponent" (the creature that dealt the combat damage)
+    [/^(?:it|that creature) deals that much damage to each other opponent$/, () => [{ op: 'damage', amt: { evAmt: true }, to: { oppsButDamaged: true }, src: { ev: true } }]],
+    // Steel Hellkite: "destroy each nonland permanent with mana value x whose controller was dealt combat damage by ~ this turn"
+    [/^destroy each nonland permanent with mana value x whose controller was dealt combat damage by ~ this turn$/, () => [{ op: 'destroy', to: { hellkiteX: true } }]],
     // Azorius Charm: "on top or bottom of its owner's library" (the caster picks)
     [/^put (@t\d+) on (?:the )?top or (?:the )?bottom of (?:its|their) owner's library$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'tuck', to: r, choose: true }] : null; }],
     [/^put (@t\d+|~) on (top|the bottom) of (?:(?:its|their) owner's|your) library$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'tuck', to: r, bottom: m[2] !== 'top' }] : null; }],
@@ -1768,7 +1772,15 @@
       // "where x is ..."
       let xIs = null;
       ctx._xBefore = ctx.x;
-      if ((m0 = /, where x is (.+)$/.exec(s))) { xIs = readCount(m0[1], ctx); if (!xIs) { eff.unparsed.push(raw); continue; } s = s.slice(0, m0.index); }
+      if ((m0 = /, where x is (.+)$/.exec(s))) {
+        // "target creature gets +x/+x, where x is its power" / "that creature's power": the one target of this same sentence (Xenagos)
+        const head = s.slice(0, m0.index), ts = head.match(/@t\d+/g), tw = head.match(/\btarget\b/g);
+        const own = /^(?:its|that creature's) (power|toughness)$/.exec(m0[1]);
+        const ti = ts && !tw && new Set(ts).size === 1 ? +ts[0].slice(2) : !ts && tw && tw.length === 1 && /^(?:another )?target creature\b/.test(head) ? eff.targets.length : null;
+        if (own && ti != null) xIs = { [own[1] === 'power' ? 'powerOf' : 'toughnessOf']: { t: ti } };
+        else xIs = readCount(m0[1], ctx);
+        if (!xIs) { eff.unparsed.push(raw); continue; } s = s.slice(0, m0.index);
+      }
       // "if <condition>, X"
       // "~ deals 4 damage instead if you control three or more artifacts"
       if ((m0 = /^(.+) instead if (.+)$/.exec(s))) {
@@ -1944,6 +1956,8 @@
     [/^~ is turned face up$/, () => ({ event: ['turnedUp'] })],
     [/^~ deals combat damage to a player(?: or (?:battle|planeswalker))?$/, () => ({ event: ['combatDamagePlayer'] })],
     [/^~ deals combat damage to an opponent$/, () => ({ event: ['combatDamagePlayer'] })],
+    // Kediss, Emberclaw Familiar: "whenever a commander you control deals combat damage to an opponent"
+    [/^a commander you control deals combat damage to an opponent$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { commander: true, opp: true } })],
     [/^~ is put into a graveyard from anywhere$/, () => ({ event: ['toGraveSelf'] })],
     // Bloodchief Ascension: any card (not a token) reaching an opponent's graveyard, from any zone
     [/^a card is put into an opponent's graveyard from anywhere$/, () => ({ event: ['cardToGy'], filter: { opp: true } })],
@@ -2009,6 +2023,8 @@
     [/^(?:a|another) creature (?:you control )?with power (\d+) or greater (?:you control )?enters(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', powMin: +m[1], other: /another/.test(m[0]) } })],
     [/^(?:a|another) creature (?:you control )?with power (\d+) or less (?:you control )?enters(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', powMax: +m[1], other: /another/.test(m[0]) } })],
     [/^~ becomes tapped$/, () => ({ event: ['tapped'] })],
+    // Magda, Brazen Outlaw: "whenever a Dwarf you control becomes tapped"
+    [/^(?:a|an|another) (nontoken )?([a-z]+) you control becomes tapped$/, (m, x, line) => ({ event: ['tappedOther'], filter: { kind: m[2], nontoken: !!m[1], other: /^another /.test(m[0]), ctrl: 'you' } })],
     // Forbidden Orchard; Mana Reflection-style "whenever you tap a Forest for mana"
     [/^you tap ~ for mana$/, () => ({ event: ['tappedMana'] })],
     [/^(you|a player) taps? an? (land|island|forest|swamp|mountain|plains|creature|artifact|permanent) for mana$/, (m) => ({ event: ['tappedManaAny'], filter: { mine: m[1] === 'you', kind: m[2] === 'permanent' ? null : m[2] } })],
@@ -2861,6 +2877,16 @@
                 k.status = 'auto';
                 out.activated.push({ kind: 'activated', text: 'equip ' + k.param, costText: em[2], cost: parseCost(em[2]), effect: eff, sorcery: true, equip: true, status: 'auto' });
               } else k.status = 'assist';
+            } else k.status = 'assist';
+          }
+          // reconfigure (CR 702.151): attach to another target creature you control, or unattach; each only as a sorcery
+          if (k.name === 'reconfigure' && /^(\{[^}]+\})+$/.test(String(k.param || '').trim())) {
+            const rc = String(k.param).trim();
+            const on = parseEffect('attach ~ to another target creature you control');
+            if (on.status === 'auto') {
+              k.status = 'auto';
+              out.activated.push({ kind: 'activated', text: 'reconfigure ' + rc + ' (attach)', costText: rc, cost: parseCost(rc), effect: on, sorcery: true, reconfigure: 'on', status: 'auto' });
+              out.activated.push({ kind: 'activated', text: 'reconfigure ' + rc + ' (unattach)', costText: rc, cost: parseCost(rc), effect: { targets: [], ops: [{ op: 'unattach', to: { self: true } }], unparsed: [], status: 'auto', text: 'unattach ~' }, sorcery: true, reconfigure: 'off', status: 'auto' });
             } else k.status = 'assist';
           }
           if (k.name === 'crew' && /^\d+$/.test(k.param)) {
