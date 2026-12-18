@@ -31,7 +31,7 @@
     convoke: 'auto', delve: 'auto', improvise: 'auto', affinity: 'none', 'split second': 'none',
     devoid: 'none', 'can\'t be countered': 'none',
     hideaway: 'manual', protection: 'assist', kicker: 'assist', multikicker: 'assist', exalted: 'auto', landfall: 'auto',
-    cascade: 'manual', storm: 'auto', annihilator: 'auto', crew: 'assist', ninjutsu: 'auto', 'commander ninjutsu': 'auto',
+    cascade: 'manual', storm: 'auto', annihilator: 'auto', firebending: 'auto', crew: 'assist', ninjutsu: 'auto', 'commander ninjutsu': 'auto',
     madness: 'auto', evoke: 'assist', escape: 'manual', bestow: 'manual', dash: 'assist', unearth: 'assist',
     embalm: 'manual', eternalize: 'manual', mutate: 'manual', morph: 'auto', megamorph: 'auto',
     disguise: 'auto', cloak: 'manual', suspend: 'auto', 'living weapon': 'auto', reconfigure: 'auto',
@@ -532,6 +532,8 @@
     t = String(t || '').trim();
     let m;
     if ((m = /^([+-]1\/[+-]1|\w+) counters? on ~$/.exec(t))) return { countersOn: m[1] };
+    // Twitching Doll: "for each counter on ~" counts every kind
+    if (/^counter on ~$/.test(t)) return { countersOn: '*' };
     if (/^card in your hand$/.test(t)) return { hand: true };
     if ((m = /^(?:(creature|land|artifact|enchantment|instant|sorcery|permanent|instant and sorcery|instant and\/or sorcery|instant or sorcery) )?card in your graveyard$/.exec(t))) return { gyCards: m[1] ? m[1].split(/ and\/or | and | or /) : true };
     if (/^opponent you have$/.test(t)) return { opponents: true };
@@ -569,6 +571,9 @@
     // Grab the Prize: the card discarded to pay the additional cost
     if (/^the discarded card wasn't a land card$/.test(t)) return { costDiscNonland: true };
     let m;
+    if (/^there are cards exiled with ~$/.test(t)) return { exiledWithAny: true };
+    // Temple of Power
+    if ((m = /^red sources you controlled dealt (\d+) or more noncombat damage this turn$/.exec(t))) return { redNcMin: +m[1] };
     if (/^it was a creature$/.test(t)) return { evWasCreature: true };
     if (/^you (?:win|won) the flip$/.test(t)) return { flipWon: true };
     if (/^you lose the flip$|^you lost the flip$/.test(t)) return { flipWon: false };
@@ -789,6 +794,7 @@
   }
   const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|fear|intimidate|skulk|indestructible|hexproof|shroud|infect|defender|prowess|decayed|undying|persist|changeling|ward \\{\\d+\\}|ward—pay \\d+ life|ward—discard a card|nonbasic landwalk|(?:island|swamp|forest|mountain|plains)walk|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
   const MYRIAD_TRIG = () => ({ kind: 'trigger', text: 'myriad', event: ['attack'], effect: { targets: [], ops: [{ op: 'myriad' }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
+  function FIREBEND_TRIG(n) { const t = 'add ' + '{r}'.repeat(n); return { kind: 'trigger', text: 'firebending ' + n, event: ['attack'], effect: { targets: [], ops: [{ op: 'manaNote', text: t, until: 'end of combat' }], unparsed: [], status: 'auto', text: t }, status: 'auto' }; }
   function kwSplit(s, walk) { s = String(s).replace(/protection from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `protection from ${a}&from `).replace(/&from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `&from ${a}&from `);
   // Strict: every part must be a keyword, so "gains flying and gets +2/+2" never silently drops the pump
     const parts = s.split(/,? and |, /).map(x => x.trim()).filter(Boolean); const re = new RegExp(`^${KWLIST}$`); const wk = /^(?:island|swamp|forest|mountain|plains)walk$/; return parts.every(x => re.test(x) || (walk && wk.test(x))) ? parts : []; }
@@ -865,6 +871,8 @@
     [/^return (@t\d+) (?:from your graveyard )?to the battlefield attached to (enchanted creature|equipped creature)$/, (m, ctx) => { const r = readRef(m[1], ctx), a = readRef(m[2], ctx); return r && a ? [{ op: 'reanimate', to: r, tapped: false, attachTo: a }] : null; }],
     // The Darkness Crystal: "put target creature card exiled with ~ onto the battlefield tapped under your control with two additional +1/+1 counters on it" (CR 122.6)
     [/^put (@t\d+) onto the battlefield( tapped)? under your control(?: with (a|an|one|two|three) (?:additional )?([+-]1\/[+-]1) counters? on it)?$/, (m, ctx) => { const r = readRef(m[1], ctx); const n = m[3] ? num(m[3]) : 0; return r ? [{ op: 'reanimate', to: r, tapped: !!m[2], enterCounter: n ? { kind: m[4], n } : null }] : null; }],
+    // It That Betrays: "put that card onto the battlefield under your control" (the card the opponent sacrificed)
+    [/^put that card onto the battlefield under your control( tapped)?$/, (m, ctx) => ctx.last === 'ev' ? [{ op: 'reanimate', to: { ev: true }, tapped: !!m[1], fromGrave: true, sacTaken: true }] : null],
     [/^put (@t\d+) onto the battlefield under your control( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
     // Ojer Taq: "when ~ dies, return it to the battlefield tapped and transformed under its owner's control" (CR 712.14)
     [/^return (it|~) (?:from your graveyard )?to the battlefield( tapped)?(?: and)? transformed under (your|its owner's) control$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2], transformed: true, owner: m[3] !== 'your' }] : null; }],
@@ -1164,6 +1172,10 @@
     [/^exile the top card of (that player's|target player's|target opponent's|each opponent's|defending player's) library( face down)?$/, (m, ctx) => { const who = readRef(m[1].replace(/'s$/, ''), ctx); if (!who) return null; ctx.last = 'exiled'; return [{ op: 'exileTop', amt: { n: 1 }, who, faceDown: !!m[2] }]; }],
     [new RegExp(`^(defending player|each opponent|target player|@t\\d+|that player) exiles? the top ${NUM} cards of their library$`), (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx); return w && a ? [{ op: 'exileTop', who: w, amt: a }] : null; }],
     [/^exile the top card of your library( face down)?$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileTop', amt: { n: 1 }, faceDown: !!m[1] }]; }],
+    // Fire Nation Palace: "target creature you control gains firebending 4 until end of turn"
+    [/^(@t\d+|it|that creature|~) gains? firebending (\d+) until end of turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'grantTrig', to: r, trig: FIREBEND_TRIG(+m[2]) }] : null; }],
+    // Valakut Exploration: "you may play that card for as long as it remains exiled" (CR 611.2)
+    [/^(?:you may )?play (?:that card|those cards|it) for as long as (?:it remains|they remain) exiled$/, (m, ctx) => ctx.last === 'exiled' ? [{ op: 'playExiled', forever: true }] : null],
     // Necropotence: the exiled card goes to your hand later
     [/^put (?:it|them|that card|those cards) into your hand$/, (m, ctx) => ctx.last === 'exiled' && !ctx.dig ? [{ op: 'bounce', to: { exiled: true } }] : null],
     // Necropotence's discard trigger, Bojuka-style removal of one card
@@ -1689,6 +1701,10 @@
         }
       }
     }
+    // Valakut Exploration: the cards still exiled with it go to the graveyard, and it deals that much damage to each opponent (CR 607.2a)
+    if (/^put them into their owners?'s? graveyards?\. then ~ deals that much damage to each opponent$/.test(whole)) {
+      eff.ops.push({ op: 'exiledWithDump', dmgEachOpp: true }); eff.status = 'auto'; return eff;
+    }
     // Meren of Clan Nel Toth: the chosen card's mana value against your experience counters picks battlefield or hand
     if (/^choose target creature card in your graveyard\. if that card's mana value is less than or equal to the number of experience counters you have, return it to the battlefield\. otherwise, put it into your hand$/.test(whole)) {
       eff.targets.push({ kinds: ['card'], ctrl: 'you', adj: [], cardTypes: ['creature'], zone: 'graveyard' });
@@ -1946,6 +1962,8 @@
       let optional = false;
       // "if you do, X" / "if you don't, X" after a "you may ..." sentence
       let m0;
+      // Planar Genesis: "if you don't, put a card from among them into your hand"
+      { const lo = eff.ops[eff.ops.length - 1]; if (lo && lo.op === 'dig' && lo.take && lo.take.upTo && !lo.take.orElse && /^if you don't, put a card from among them into your hand$/.test(s)) { lo.take.orElse = { n: 1, dest: 'hand' }; continue; } }
       // "you may discard a card. when you do, X": a reflexive trigger (CR 603.12); its targets are chosen when it triggers
       if ((m0 = /^when you do, (.+)$/.exec(s)) && eff.ops.length) {
         const prev = [];
@@ -2370,6 +2388,8 @@
     [/^you play (a|another) land$/, (m) => ({ event: ['landPlayed'], filter: { other: m[1] === 'another' } })],
     [/^an opponent plays a land$/, () => ({ event: ['landPlayed'], filter: { opp: true } })],
     [/^a player sacrifices (?:a|another) permanent$/, () => ({ event: ['sacrifice'] })],
+    // It That Betrays: "whenever an opponent sacrifices a nontoken permanent"
+    [/^an opponent sacrifices a (nontoken )?(permanent|creature|artifact|land|enchantment)$/, (m) => ({ event: ['sacrifice'], filter: Object.assign({ opp: true }, m[1] ? { nontoken: true } : {}, m[2] !== 'permanent' ? { sacKind: m[2] } : {}) })],
     [/^you sacrifice (?:a|another) permanent$/, () => ({ event: ['sacrifice'], filter: { mine: true } })],
     // Reckless Fireweaver, Puresteel Paladin
     [/^(?:an|another) (artifact|enchantment|equipment|aura) you control enters(?: the battlefield)?$|^(?:an|another) (artifact|enchantment|equipment|aura) enters(?: the battlefield)? under your control$/, (m) => ({ event: ['etbOther'], filter: { kind: m[1] || m[2], ctrl: 'you', other: /^another/.test(m[0]) } })],
@@ -2468,7 +2488,7 @@
     // "when ~ enters, support N" (CR 701.41): a permanent's support counts only other creatures
     body = body.replace(/(^|\.\s)support (one|two|three|four|five|\d)(?=$|\.)/, (m, pre, n) => `${pre}put a +1/+1 counter on each of up to ${({ 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five' })[n] || n} other target creatures`);
     // "it" and "that creature" in "whenever a creature you control enters/dies/attacks" mean the one that did
-    const evHint = (!/^~ /.test(cond) && !trig.attached && trig.event.some(e => e === 'etbOther' || e === 'diesOther' || e === 'attackOther' || e === 'discard' || (e === 'tappedManaAny' && trig.filter && trig.filter.opp)) && !trig.batch) || (trig.attached && trig.event.includes('attack')) ? { last: 'ev' } : null;   // Genji Glove: "untap it" is the equipped creature that attacked
+    const evHint = (!/^~ /.test(cond) && !trig.attached && trig.event.some(e => e === 'etbOther' || e === 'diesOther' || e === 'attackOther' || e === 'discard' || (e === 'tappedManaAny' && trig.filter && trig.filter.opp) || (e === 'sacrifice' && trig.filter && trig.filter.opp)) && !trig.batch) || (trig.attached && trig.event.includes('attack')) ? { last: 'ev' } : null;   // Genji Glove: "untap it" is the equipped creature that attacked
     let effHint = /^~ /.test(cond) ? Object.assign({ last: 'self' }, hint || {}) : evHint ? Object.assign(evHint, hint || {}) : hint;
     if (trig.event.includes('attachedDies')) effHint = Object.assign({}, effHint || {}, { attachedEv: true });
     if (trig.event.includes('cast') || trig.event.includes('oppCast')) effHint = Object.assign({}, effHint || {}, { castEv: true });
@@ -2570,6 +2590,8 @@
     // Throne of Eldraine: a spending limit on the mana that pays for this ability is a reminder, since mana is paid by hand here (CR 106.6)
     body = body.replace(/\.? spend only mana of the chosen color to activate this ability$/, '');
     if (/^add (?:one|two|three|four|five) mana of the chosen color(?:\. spend this mana only .+)?$/.test(body)) return { kind: 'mana', text: line, cost, status: 'none' };
+    // Twitching Doll: "{T}: Add one mana of any color. Put a nest counter on this creature" (the counter is part of the mana ability, CR 605.3)
+    { const rd = /^(add (?:\{[wubrgc]\}|one mana of any color))\. put an? ([a-z]+) counter on ~$/.exec(body); if (rd) return { kind: 'mana', text: line, cost, rider: { counter: rd[2] }, status: 'none' }; }
     if (/^add \{|^add (one|two|three|x) mana|^add mana|^add an amount of|^add (?:two|three|four|five|six|seven|eight|ten) \{[wubrgc]\}(?:\. spend this mana only .+)?$/.test(body)) return { kind: 'mana', text: line, cost, status: 'none' };
     const eff = parseEffect(body);
     // Talon Gates of Madara: "{1}: put ~ from your hand onto the battlefield" is activated from the hand (CR 602.2)
@@ -2808,6 +2830,8 @@
       if (m[6]) r.add = +m[6]; else r.mul = /^double/.test(m[5]) ? 2 : 3;
       return { kind: 'static', text: line, dmgRepl: r, status: 'auto' };
     }
+    // Ojer Axonil: a red source's smaller noncombat damage to an opponent becomes Ojer's power (CR 614.1a)
+    if (/^if a red source you control would deal an amount of noncombat damage less than ~'s power to an opponent, that source deals damage equal to ~'s power instead$/.test(line)) return { kind: 'static', text: line, dmgRepl: { mine: true, color: 'R', noncombat: true, oppOnly: true, playerOnly: true, atLeastPower: true }, status: 'auto' };
     // Plumb the Forbidden: sacrifice any number of creatures as it's cast; a reflexive trigger copies it once for each (CR 601.2h, 603.12)
     if (/^as an additional cost to cast (?:~|this spell), you may sacrifice one or more creatures\. when you do, copy (?:~|this spell) for each creature sacrificed this way$/.test(line)) return { kind: 'static', text: line, sacCopies: true, status: 'auto' };
     // Gisela, Blade of Goldnight: damage to you or your permanents is halved, rounded down (half of it, rounded up, is prevented: CR 615.1)
@@ -3434,6 +3458,8 @@
           if (k.name === 'cascade') { k.status = 'auto'; out.cascade = (out.cascade || 0) + 1; }
           if (k.name === 'storm') out.storm = (out.storm || 0) + 1;
           if (k.name === 'riot') out.riot = true;
+          // firebending N (Avatar): whenever it attacks, add N {R} that lasts until end of combat
+          if (k.name === 'firebending') { if (/^\d+$/.test(k.param)) out.triggers.push(FIREBEND_TRIG(+k.param)); else k.status = 'manual'; }
           if (k.name === 'annihilator') { if (/^\d+$/.test(k.param)) out.triggers.push({ kind: 'trigger', text: 'annihilator ' + k.param, event: ['attack'], effect: { targets: [], ops: [{ op: 'sacrifice', who: { defending: true }, amt: { n: +k.param }, kind: 'permanent' }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); else k.status = 'manual'; }
           // melee (CR 702.121): +1/+1 for each opponent you attacked with a creature this combat
           if (k.name === 'melee') { k.status = 'auto'; out.triggers.push({ kind: 'trigger', text: 'melee', event: ['attack'], effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: { oppsAttacked: true }, t: { oppsAttacked: true }, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); }
