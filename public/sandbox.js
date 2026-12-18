@@ -4873,11 +4873,14 @@ const Arena = (() => {
     if (!FX || !c || c.faceDown || c.isAbility) return null;
     const f = faceOf(c);
     let oracle = f.oracle != null ? f.oracle : c.oracle;
-    if (!oracle || /\n\/\/\n/.test(oracle)) return null;          // split and adventure cards stay by hand
+    if (oracle && /\n\/\/\n/.test(oracle)) return null;          // split and adventure cards stay by hand
+    const fxBlank = !oracle;                                          // a creature with no text can still gain abilities (Agatha's Soul Cauldron)
+    if (fxBlank && !(c.counters && c.counters['+1/+1'] > 0)) return null;
     let tl0 = f.typeLine || c.typeLine || '';
     if (fxMoonedLand(c, tl0)) { oracle = '({T}: Add {R}.)'; tl0 = 'Land — Mountain'; }
     let a;
-    try { a = FX.analyze({ name: f.name || c.name, oracle, typeLine: tl0 }); } catch (e) { return null; }
+    if (fxBlank) a = { coverage: 'full', spell: null, triggers: [], activated: [], statics: [], keywords: [] };
+    else try { a = FX.analyze({ name: f.name || c.name, oracle, typeLine: tl0 }); } catch (e) { return null; }
     // a Class has only the abilities of the levels it has reached, and can gain only the next level (CR 716.2)
     if (a && a.classMax) {
       const lv = c.classLevel || 1;
@@ -4922,6 +4925,29 @@ const Arena = (() => {
         if (extra.length) a = Object.assign({}, a, { activated: a.activated.concat(extra) });
       }
     }
+    // Agatha's Soul Cauldron: a creature you control with a +1/+1 counter has the activated abilities of the creature cards exiled with it (CR 607.2a)
+    if (a && fxMimicDepth < 1 && c.counters && c.counters['+1/+1'] > 0) {
+      const where = findCard(c.uid);
+      if (where && where.zone === 'battlefield' && /creature/i.test(faceOf(c).typeLine || c.typeLine || '')) {
+        const srcs = P(where.seat).zones.battlefield.filter(v => !v.faceDown && v.exiledWith && v.exiledWith.length && /activated abilities of all creature cards exiled with/i.test(faceOf(v).oracle || v.oracle || ''));
+        const extra = [];
+        if (srcs.length) {
+          fxMimicDepth++;
+          try {
+            srcs.forEach(v => {
+              if (!((fxOf(v) || {}).statics || []).some(st => st.grantActsExiled && st.status === 'auto')) return;
+              v.exiledWith.forEach(u => {
+                const ef = findCard(u); if (!ef || ef.zone !== 'exile' || !/creature/i.test(faceOf(ef.card).typeLine || ef.card.typeLine || '')) return;
+                const xa = fxOf(ef.card); if (!xa) return;
+                xa.activated.forEach(ab => { if (ab.kind === 'loyalty' || fxGyAbility(ab)) return; extra.push(Object.assign({}, ab, { mimicFrom: faceOf(ef.card).name || ef.card.name })); });
+              });
+            });
+          } finally { fxMimicDepth--; }
+        }
+        if (extra.length) a = Object.assign({}, a, { activated: a.activated.concat(extra) });
+      }
+    }
+    if (fxBlank && !(a && a.activated.length)) return null;
     // "as long as ...": a conditional static applies only while its condition holds (CR 611.3a)
     if (a && a.statics.some(st => st.cond)) {
       const where = findCard(c.uid);
@@ -5376,7 +5402,9 @@ const Arena = (() => {
       if (spec.skip) { out.push([]); continue; }
       // "divided as you choose": each target gets at least 1, so no more targets than damage (CR 601.2d)
       const div = (eff.ops || []).find(o => (o.op === 'damage' || o.op === 'counters') && o.divided && o.to && o.to.t === i);
-      const divN = div ? Math.max(0, div.amt && div.amt.x ? (x || 0) : (div.amt && div.amt.n) || 0) : 0;
+      let divN = div ? Math.max(0, div.amt && div.amt.x ? (x || 0) : (div.amt && div.amt.n) || 0) : 0;
+      // Shatterskull Smashing: "if X is 6 or more, ~ deals twice X damage divided as you choose among them instead"
+      if (div && div.amt && div.amt.x && div.amt.twiceAt != null && (x || 0) >= div.amt.twiceAt) divN *= 2;
       // "X target creatures" / "up to X target ...": X was chosen before targets (CR 601.2b, 601.2c)
       let need = spec.count === 'X' ? Math.max(0, x || 0) : spec.count === 'any' ? 99 : spec.count === 'kick1' ? 1 : spec.count || 1;
       // Grasp of Fate: up to one target for each opponent, each controlled by a different opponent
@@ -5736,6 +5764,17 @@ const Arena = (() => {
     if (zone === 'library') moveCard(o.uid, f.card.owner, 'library', { toBottom: !!opts.bottom });
     else moveCard(o.uid, f.card.owner || f.seat, zone);
   }
+  // airbend: a card exiled this way (not a token) may be cast by its owner for {2} rather than its mana cost, for as long as it stays exiled
+  function fxAirbent(uid) {
+    const f = findCard(uid); if (!f || f.zone !== 'exile' || f.card.isToken || !isLocalSeat(f.seat)) return;
+    f.card.playUntil = { turn: state.turn, seat: f.card.owner || f.seat, forever: true, castOnly: true, zone: 'exile', airbend: true };
+  }
+  // Avatar's Wrath: a "can't cast spells from anywhere but your hand" lock stays until its controller's next turn begins
+  function fxHandOnlyLock(seat) {
+    const L = state.fxHandOnly || [];
+    state.fxHandOnly = L.filter(e => !(state.turn > e.turn && state.activeSeat === e.seat));
+    return state.fxHandOnly.find(e => e.seat !== seat) || null;
+  }
   function fxCardsOf(objs) { return objs.filter(o => o.kind === 'card'); }
   function fxPlayersOf(objs) { return objs.filter(o => o.kind === 'player'); }
 
@@ -5784,6 +5823,7 @@ const Arena = (() => {
     return alts.some(alt => alt.split(/\s+/).filter(w => !['a', 'an', 'card', 'cards'].includes(w)).every(w => {
       if (w === 'basic') return /\bbasic\b/.test(tl);
       if (w === 'nonland') return !/\bland\b/.test(tl);
+      if (w === 'withflash') { const fo = FX && fxOf(c); return !!(fo && fo.keywords.some(k => k.name === 'flash')); }
       // a permanent card is any card that isn't an instant or sorcery (CR 110.4a)
       if (w === 'permanent' || w === 'permanents') return /\b(?:artifact|creature|enchantment|land|planeswalker|battle)\b/.test(tl);
       if (w === 'nonpermanent') return !/\b(?:artifact|creature|enchantment|land|planeswalker|battle)\b/.test(tl);
@@ -5910,9 +5950,28 @@ const Arena = (() => {
         if (op.untilLeaves && (!sf || sf.zone !== 'battlefield')) { log(`${escapeHtml(ctx.srcName || 'The source')} already left the battlefield, so nothing was exiled.`); return; }
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
           const f = findCard(o.uid); const from = f ? f.seat : o.seat;
-          fxBeam(ctx, o); fxMoveTo(o, 'exile');
+          fxBeam(ctx, o); fxMoveTo(o, 'exile', op.airbend ? { ab: 1 } : {});
+          if (op.airbend) fxAirbent(o.uid);
+          // Agatha's Soul Cauldron: remember what this permanent exiled (CR 607.2a)
+          if (op.markWith && sf && sf.zone === 'battlefield') { const ec = cardByUid(o.uid); const ef = ec && findCard(o.uid); if (ec && ef && ef.zone === 'exile') fxMarkExiledWith(ec, { seat: sf.seat, card: sf.card }); }
           if (sf && sf.zone === 'battlefield' && f && f.zone === 'battlefield') { const L = state.fxLinked || (state.fxLinked = {}); (L[ctx.srcUid] || (L[ctx.srcUid] = [])).push({ uid: o.uid, seat: from, until: !!op.untilLeaves }); }
         });
+        return;
+      }
+      case 'airbend': {
+        // Avatar's Wrath: every other creature is airbent (exiled; its owner may cast it for {2}) (CR 701.65)
+        const keep = new Set(fxCardsOf(fxRef(op.allBut, ctx)).map(o => o.uid));
+        const all = [];
+        Object.entries(state.players).forEach(([s, p]) => p.zones.battlefield.forEach(c => { if (!keep.has(c.uid) && typesOf(c).isCreature) all.push({ kind: 'card', uid: c.uid, seat: s }); }));
+        all.forEach(o => { fxMoveTo(o, 'exile', { ab: 1 }); fxAirbent(o.uid); });
+        log(`${escapeHtml(ctx.srcName)}: ${all.length} creature${all.length === 1 ? ' was' : 's were'} airbent. Each owner may cast them for {2}.`);
+        return;
+      }
+      case 'oppHandOnly': {
+        // Avatar's Wrath: until your next turn, your opponents cast spells only from their hands (CR 101.2, 611.2b)
+        state.fxHandOnly = (state.fxHandOnly || []).concat([{ seat: ctx.controller, turn: state.turn, name: ctx.srcName }]);
+        Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'handOnly', by: String(ctx.srcName || '').slice(0, 80) }); });
+        log(`${escapeHtml(ctx.srcName)}: until ${pposs(ctx.controller, false)} next turn, ${pposs(ctx.controller, false)} opponents can cast spells only from their hands.`);
         return;
       }
       case 'returnLinked': fxReturnLinked(ctx.srcUid, false); return;
@@ -9503,6 +9562,7 @@ const Arena = (() => {
       checkpoint(`Play ${c.name}`); p.landsThisTurn++; delete c.playUntil; moveCard(c.uid, 'me', 'battlefield');
     } }];
     const free = !!(c.playUntil && c.playUntil.free);
+    if (c.playUntil && c.playUntil.airbend) return [{ label: 'Cast it for {2} (airbent)', fn: () => { const was = c.playUntil; delete c.playUntil; log(`${pname('me')} cast ${nm(c)} for {2} (airbent). Tap that much mana.`); fxCastFrom(c, zone, { free: true }).then(() => { const f = findCard(c.uid); if (f && f.zone === zone) c.playUntil = was; }); } }];
     if (c.playUntil && c.playUntil.adventure) { const hs = splitHalves(c); return [{ label: `Cast ${hs ? hs.halves[0].name : 'the creature'} (from its adventure)`, fn: () => { const was = c.playUntil; delete c.playUntil; fxCastFrom(c, zone, {}).then(() => { const f = findCard(c.uid); if (f && f.zone === zone) c.playUntil = was; }); } }]; }
     return [{ label: free ? 'Cast it without paying its mana cost' : 'Cast it (you may play it)', fn: () => { const ex = !!(c.playUntil && c.playUntil.exileAfter); delete c.playUntil; fxCastFrom(c, zone, Object.assign(free ? { free: true } : {}, ex ? { flashback: true } : {})); } }];
   }
@@ -9555,7 +9615,7 @@ const Arena = (() => {
     // Archivist of Oghma: "whenever an opponent searches their library" (the search happens even if nothing is found)
     fxEvent('oppSearch', { seat });
     if (seat === 'me' && state.mode === 'mp' && fxOn()) mpSend('fx', { op: 'searched' });
-    const label = typeof spec === 'string' ? spec : (spec && spec.filter);
+    const label = String(typeof spec === 'string' ? spec : (spec && spec.filter) || '').replace(/\bwithflash\b/, 'card with flash');
     let pool = lib.filter(c => fxSpecOk(c, spec));
     // Aven Mindcensor: "if an opponent would search a library, that player searches the top four cards of that library instead" (CR 701.19b)
     const censorN = fxOn() ? fxOppsOf(seat).reduce((m, s2) => P(s2).zones.battlefield.reduce((m2, x) => { if (x.faceDown) return m2; const st = ((fxOf(x) || {}).statics || []).find(z => z.searchTopN); return st ? Math.min(m2, st.searchTopN) : m2; }, m), Infinity) : Infinity;
@@ -10173,6 +10233,7 @@ const Arena = (() => {
     if ((fromZ === 'graveyard' || fromZ === 'library')) { const cage = fxCage('cageCast'); if (cage) { if (!fxHuman(seat)) return false; if (!rulesGate(false, `${escapeHtml(cage)}: players can't cast spells from graveyards or libraries.`, '601.2')) return false; } }
     if (lock) { if (!fxHuman(seat)) return false; if (!rulesGate(false, `${lock} stops you casting spells right now.`, '101.2')) return false; }
     // Drannith Magistrate: opponents cast only from their hands, so no graveyard, exile, library or command zone (CR 101.2)
+    if (fromZ && fromZ !== 'hand' && fromZ !== 'stack') { const hl = fxHandOnlyLock(seat); if (hl) { if (!fxHuman(seat)) return false; if (!rulesGate(false, `${escapeHtml(hl.name)} stops you casting spells from anywhere but your hand until ${escapeHtml(pname(hl.seat))}'s next turn.`, '101.2')) return false; } }
     if (fromZ && fromZ !== 'hand' && fromZ !== 'stack') { const dm = fxOppsOf(seat).map(P).filter(Boolean).flatMap(p => p.zones.battlefield).find(x => !x.faceDown && ((fxOf(x) || {}).statics || []).some(st => st.oppCastHandOnly)); if (dm) { if (!fxHuman(seat)) return false; if (!rulesGate(false, `${nm(dm)} stops you casting spells from anywhere but your hand.`, '101.2')) return false; } }
     // multikicker: any number of times (CR 702.33c)
     if (fx && fx.kicker && fx.multikicker) {
@@ -11549,7 +11610,21 @@ const Arena = (() => {
     }
     return [];
   }
-  function fxGraveItems(c, seat) { return fxMuldItems(c, seat).concat(fxGraveItems0(c, seat)); }
+  function fxGraveItems(c, seat) { return fxMuldItems(c, seat).concat(fxBroodItems(c, seat), fxGraveItems0(c, seat)); }
+  // Exploration Broodship: once during each of your turns per Broodship, a permanent spell from your graveyard, sacrificing a land as an additional cost (CR 601.2f)
+  function fxBroodItems(c, seat) {
+    if (seat !== 'me' || !fxOn() || !isMyTurn()) return [];
+    const t = typesOf(c); if (t.isLand || t.isInstant || t.isSorcery) return [];
+    const p = me(); if (!p.brood || p.brood.turn !== state.turn) p.brood = { turn: state.turn, used: [] };
+    const src = fxStaticsWhere(st => !!st.gyPermSacLand && st.status === 'auto').find(x => x.seat === 'me' && !p.brood.used.includes(x.card.uid));
+    if (!src) return [];
+    return [{ label: `Cast from your graveyard, sacrificing a land (${src.card.name})`, fn: async () => {
+      if (!rulesGate(p.zones.battlefield.some(x => typesOf(x).isLand && !fxNoSac(x)), `You need a land to sacrifice to cast ${escapeHtml(c.name)} this way.`, '601.2h')) return;
+      await fxCastFrom(c, 'graveyard', {});
+      const f = findCard(c.uid);
+      if (!f || f.zone !== 'graveyard') { p.brood.used.push(src.card.uid); await fxSacrificeLocal('me', 1, 'land'); log(`You cast ${nm(c)} from your graveyard with ${nm(src.card)}.`); }
+    } }];
+  }
   function fxGraveItems0(c, seat) {
     // aftermath (CR 702.127): the second half is cast only from your graveyard, then exiled
     { const hs = seat === 'me' && fxOn() ? splitHalves(c) : null;
@@ -11910,7 +11985,7 @@ const Arena = (() => {
         return;
       }
       case 'destroy': if (typesOf(card).hasIndestructible) { done(`tried to destroy ${nm(card)}, but it's indestructible.`); return; } if (!d.noRegen && fxTryRegen(card)) { done(`tried to destroy ${nm(card)}, but it regenerated.`); return; } moveCard(card.uid, card.owner || 'me', 'graveyard', { silent: true }); done(`destroyed ${nm(card)}.`); return;
-      case 'exile': moveCard(card.uid, card.owner || 'me', 'exile', { silent: true }); done(`exiled ${nm(card)}.`); return;
+      case 'exile': moveCard(card.uid, card.owner || 'me', 'exile', { silent: true }); if (d.ab) fxAirbent(card.uid); done(`exiled ${nm(card)}.`); return;
       case 'unexile': if (loc.zone !== 'exile') return; moveCard(card.uid, card.owner || 'me', 'battlefield', { silent: true }); done(`returned ${nm(card)} to the battlefield.`); return;
       case 'flicker': fxFlickerLocal(card, 'me', !!d.tp, null); done(`exiled ${nm(card)} and returned it to the battlefield.`); return;
       case 'hand': moveCard(card.uid, card.owner || 'me', 'hand', { silent: true }); done(`returned ${nm(card)} to your hand.`); return;
@@ -11968,6 +12043,7 @@ const Arena = (() => {
       case 'haze': if (P(slot)) P(slot).hazeTurn = state.turn; done("prevented all damage from creatures their opponents control this turn."); return;
       case 'noPrev': state.fxNoPrevTurn = state.turn; done("made damage unpreventable this turn."); return;
       case 'groundNoBlock': state.groundNoBlockTurn = state.turn; done("made creatures without flying unable to block this turn."); return;
+      case 'handOnly': state.fxHandOnly = (state.fxHandOnly || []).concat([{ seat: slot, turn: state.turn, name: str(d.by, 80) || 'a spell' }]); done(`until their next turn, you can cast spells only from your hand.`); return;
       case 'silenceYou': state.fxSilenceP = (state.fxSilenceP || []).filter(x => x.turn === state.turn).concat([{ turn: state.turn, seat: 'me', name: str(d.by, 80) || 'a spell' }]); done(`you can't cast spells this turn.`); return;
       case 'noAttacks': state.fxNoAttack = { turn: state.turn, name: str(d.by, 80) || 'a spell' }; done(`creatures can't attack this turn.`); requestRender(); return;
       case 'silence': state.fxSilence = { turn: state.turn, seat: slot, name: str(d.by, 80) || 'Silence', nonCreature: !!d.nc }; done(`you can't cast ${d.nc ? 'noncreature ' : ''}spells this turn.`); return;

@@ -1560,6 +1560,8 @@
     if ((m = / with power (\d+) or (less|greater)$/.exec(s))) { o[m[2] === 'less' ? 'powMax' : 'powMin'] = +m[1]; s = s.slice(0, m.index); }
     if ((m = / with toughness (\d+) or (less|greater)$/.exec(s))) { o[m[2] === 'less' ? 'touMax' : 'touMin'] = +m[1]; s = s.slice(0, m.index); }
     if (/ with a basic land type$/.test(s)) { o.basicType = true; s = s.replace(/ with a basic land type$/, ''); }
+    // Waterlogged Teachings: "an instant card or a card with flash"
+    if ((m = /^(?:an? )?([a-z]+) card or a card with flash$/.exec(s))) s = m[1] + ' or withflash';
     s = s.replace(/ cards?$/, '').replace(/^(?:a|an) /, '').trim();
     if (/\b(with|named|that|from|of|without|different|which|total)\b/.test(s)) return null;
     o.filter = s || 'card';
@@ -1664,6 +1666,18 @@
         if (gc[3]) eff.ops.push({ op: 'playTarget', to: { t: 0 }, castOnly: true, free: !!gc[4], exileAfter: exile });
         else eff.ops.push({ op: 'castTargetNow', to: { t: 0 }, free: !!gc[4], exileAfter: exile });
         eff.status = 'auto'; return eff;
+      }
+    }
+    // Agatha's Soul Cauldron: "exile target card from a graveyard. when a creature card is exiled this way, X" (a reflexive trigger, CR 603.12)
+    {
+      const ag = /^exile target card from a graveyard\. when an? (creature|land|artifact|instant|sorcery) card is exiled this way, (.+)$/.exec(whole);
+      if (ag) {
+        const sub = parseEffect(ag[2]);
+        if (sub.status === 'auto' && (sub.ops || []).length) {
+          eff.targets.push({ kinds: ['card'], ctrl: null, adj: [], zone: 'graveyard' });
+          eff.ops.push({ op: 'exile', to: { t: 0 }, markWith: true }, { op: 'ifType', to: { t: 0 }, type: ag[1], then: [{ op: 'ifDo', ops: [], reflex: Object.assign(sub, { text: ag[2] }), mandatory: true }], otherwise: [] });
+          eff.status = 'auto'; return eff;
+        }
       }
     }
     // Cling to Dust: the exiled card's type picks the second half
@@ -1780,7 +1794,24 @@
     // Sword of Hearth and Home: "exile up to one target creature you own, then search your library for a basic land card. put both cards onto the battlefield under your control, then shuffle"
     for (let si = 0; si + 1 < sents.length; si++) { const hm = /^exile (@t\d+|up to one target creature you own), then search your library for a basic land card\.?$/.exec(String(sents[si]).trim()); if (hm && /^put both cards onto the battlefield under your control, then shuffle\.?$/.test(String(sents[si + 1]).trim())) sents.splice(si, 2, `exile ${hm[1]}, then return it to the battlefield under your control`, 'search your library for a basic land card, put it onto the battlefield, then shuffle'); }
     for (let si = 0; si < sents.length; si++) { const pm = /^(reveal the top \w+ cards of your library) and separate them into two piles\.?$/.exec(String(sents[si]).trim()); if (pm) sents.splice(si, 1, pm[1], 'separate those cards into two piles'); }   // Steam Augury
+    // airbend (Avatar): "airbend X" is "exile X", and while each one is exiled its owner may cast it for {2} rather than its mana cost
+    const airSents = new Set(); let airFrom = null;
+    const airMark = () => { if (airFrom == null) return; eff.ops.slice(airFrom).forEach(o => { if (o.op === 'exile' && !(o.to && o.to.self)) o.airbend = true; }); airFrom = null; };
+    for (let si = 0; si < sents.length; si++) {
+      const st = String(sents[si]).trim().replace(/\.$/, '');
+      if (/^choose up to one target creature, then airbend all other creatures$/.test(st)) { sents[si] = '@airbend all but up to one target creature'; continue; }
+      const am = /^airbend (.+)$/.exec(st); if (am) { sents[si] = 'exile ' + am[1]; airSents.add(sents[si]); }
+      // Faith & Grief: "artifact and/or enchantment cards" is the same choice as "artifact or enchantment cards"
+      else if (/\b[a-z]+ and\/or [a-z]+ cards? from\b/.test(st)) sents[si] = String(sents[si]).replace(/\b([a-z]+) and\/or ([a-z]+) (cards?) from\b/, '$1 or $2 $3 from');
+    }
     for (let raw of sents) {
+      airMark(); if (airSents.has(raw)) airFrom = eff.ops.length;
+      // Shatterskull Smashing: the total to divide doubles when X is big enough (it's announced with the targets, CR 601.2d)
+      { const tw = /^if x is (\d+) or more, (?:~|it) deals twice x damage divided as you choose among them instead\.?$/.exec(raw.trim()); const lo = eff.ops[eff.ops.length - 1];
+        if (tw && lo && lo.op === 'damage' && lo.divided && lo.amt && lo.amt.x) { lo.amt = Object.assign({}, lo.amt, { twiceAt: +tw[1] }); continue; } }
+      if (raw === '@airbend all but up to one target creature') { eff.targets.push({ kinds: ['creature'], ctrl: null, adj: [], count: 1, upTo: true }); eff.ops.push({ op: 'airbend', allBut: { t: eff.targets.length - 1 } }); continue; }
+      // Avatar's Wrath: "until your next turn, your opponents can't cast spells from anywhere other than their hands" (CR 101.2)
+      if (/^until your next turn, your opponents can't cast spells from anywhere other than their hands\.?$/.test(raw.trim())) { eff.ops.push({ op: 'oppHandOnly' }); continue; }
       let s = raw.trim().replace(/^shuffle your library, then exile the top card$/, 'shuffle your library, then exile the top card of your library').replace(/^until end of turn, you don't lose this mana as steps and phases end$/, 'keep mana this turn').replace(/^until end of turn, each noncreature artifact you control becomes an artifact creature with base power and toughness (\d+)\/(\d+)$/, 'each noncreature artifact you control becomes a $1/$2 artifact creature until end of turn').replace(/^until end of turn, creatures you control have base power and toughness (x|\d+)\/(x|\d+)(?: and gain all creature types)?$/, 'until end of turn, creatures you control have base pt $1/$2').replace(/\bchoose a new target for (the|that) copy\b/g, 'choose new targets for $1 copy').replace(/^change the target of (target (?:instant or sorcery )?spell(?: or ability)?) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
       if (!s) continue;
       // "if this spell would be put into your graveyard, exile it instead" (CR 614.1a): it never reaches the graveyard from the stack
@@ -2116,6 +2147,7 @@
       eff._lastStart = eff.ops.length;
       eff.ops = eff.ops.concat(all);
     }
+    airMark();
     delete eff._sents; delete eff._lastText; delete eff._payer; delete eff._lastStart;
     // Threaten, Act of Treason: "untap it" and "it gains haste" travel with the control change
     const ci = eff.ops.findIndex(o => o.op === 'control');
@@ -2636,6 +2668,11 @@
     if (/^if ~ would enter(?: the battlefield)?, you may discard a land card instead\. if you do, put ~ onto the battlefield\. if you don't, put it into its owner's graveyard$/.test(line)) return { kind: 'static', text: line, moxDiamond: true, status: 'auto' };
     // Fierce Guardianship, Deflecting Swat: free when you control a commander (mana is paid by hand)
     if (/^if you control a commander, you may cast (?:~|this spell) without paying its mana cost$/.test(line)) return { kind: 'static', text: line, freeIfCommander: true, status: 'none' };
+    // Exploration Broodship: "once during each of your turns, you may cast a permanent spell from your graveyard by sacrificing a land in addition to paying its other costs"
+    if (/^once during each of your turns, you may cast a permanent spell from your graveyard by sacrificing a land in addition to paying its other costs$/.test(line)) return { kind: 'static', text: line, gyPermSacLand: true, status: 'auto' };
+    // Agatha's Soul Cauldron: creatures with +1/+1 counters share the exiled creature cards' activated abilities; mana of any color is paid by hand
+    if (/^creatures you control with \+1\/\+1 counters on them have all activated abilities of all creature cards exiled with ~$/.test(line)) return { kind: 'static', text: line, grantActsExiled: { counter: '+1/+1' }, status: 'auto' };
+    if (/^you may spend mana as though it were mana of any color to activate abilities of creatures you control$/.test(line)) return { kind: 'static', text: line, anyColorActs: true, status: 'none' };
     // Valgavoth, Terror Eater: an opponent's card that you didn't control is exiled instead, and you may play it during your turn for life (CR 614.1a, 607.2a, 118.9)
     if (/^if a card you didn't control would be put into an opponent's graveyard from anywhere, exile it instead$/.test(line)) return { kind: 'static', text: line, valgaExile: true, status: 'auto' };
     if (/^during your turn, you may play cards exiled with ~\. if you cast a spell this way, pay life equal to its mana value rather than pay its mana cost$/.test(line)) return { kind: 'static', text: line, playExiledWith: { yourTurn: true, life: true }, status: 'auto' };
