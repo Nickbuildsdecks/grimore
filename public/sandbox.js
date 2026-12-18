@@ -813,7 +813,7 @@ const Arena = (() => {
   }
 
   function resetOnLeave(c) {
-    delete c.hexFromEot; delete c.evadeColorEot;
+    delete c.hexFromEot; delete c.evadeColorEot; delete c.evadeSeatEot;
     if (c._animOrig) { c.typeLine = c._animOrig.typeLine; c.permPT = c._animOrig.permPT; if (!c.permPT) delete c.permPT; delete c._animOrig; }
     if (c._protoOrig) { Object.assign(c, c._protoOrig); delete c._protoOrig; }
     delete c.proto;
@@ -3751,6 +3751,7 @@ const Arena = (() => {
     (attacker.kwWire || []).forEach(k => akw.add(k));
     const an = escapeHtml(faceOf(attacker).name || attacker.name);
     const bcol = String(blocker.colors || ''), acol = String(attacker.colors || '');
+    if (attacker.evadeSeatEot && attacker.evadeSeatEot.turn === state.turn) { const bf0 = findCard(blocker.uid); if (bf0 && attacker.evadeSeatEot.seats.includes(bf0.seat)) return `${escapeHtml(attacker.name)} can't be blocked by creatures that player controls this turn.`; }
     if (attacker.evadeColorEot && attacker.evadeColorEot.turn === state.turn && [...attacker.evadeColorEot.colors].some(k => bcol.includes(k))) return `${escapeHtml(attacker.name)} can't be blocked by creatures of that color this turn.`;
     const btl = String(faceOf(blocker).typeLine || blocker.typeLine || '');
     const isArt = /artifact/i.test(btl);
@@ -5730,6 +5731,25 @@ const Arena = (() => {
         });
         fxDirty();
         return;
+      case 'evadeMostLife': {
+        // The Black Gate: choose a player with the most life (or tied); the target can't be blocked by creatures they control this turn
+        const live = Object.keys(state.players).filter(s => P(s) && !P(s).eliminated);
+        const top = Math.max(...live.map(s => P(s).life));
+        const tied = live.filter(s => P(s).life === top);
+        let pick = tied[0];
+        if (tied.length > 1) {
+          if (fxHuman(ctx.controller)) { const v = await ask({ title: `${ctx.srcName}: choose a player with the most life`, ok: 'Choose', fields: [{ key: 'p', type: 'select', label: 'Player', value: tied.find(s => s !== ctx.controller) || tied[0], options: tied.map(s => ({ label: `${pname(s)} (${P(s).life} life)`, value: s })) }] }); pick = (v && v.p) || pick; }
+          else pick = tied.find(s => s !== ctx.controller) || tied[0];
+        }
+        log(`${escapeHtml(ctx.srcName)}: ${pname(ctx.controller)} chose ${pname(pick)}.`);
+        fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
+          const c = cardByUid(o.uid), f = findCard(o.uid); if (!c || !f || f.zone !== 'battlefield' || !isLocalSeat(f.seat)) return;
+          const prev = c.evadeSeatEot && c.evadeSeatEot.turn === state.turn ? c.evadeSeatEot : { seats: [] };
+          c.evadeSeatEot = { turn: state.turn, seats: prev.seats.concat([pick]) };
+          log(`${nm(c)} can't be blocked by creatures ${pname(pick)} controls this turn.`);
+        });
+        fxDirty(); return;
+      }
       case 'colorWard': {
         // Skrelv, Defector Mite: toxic 1 and hexproof from the chosen color, and creatures of that color can't block it, this turn (CR 702.11d)
         const col = await fxChooseColor(ctx, op);
@@ -6741,6 +6761,14 @@ const Arena = (() => {
         fxDirty(); requestRender(); return;
       }
       // Well of Lost Dreams: "you may pay {X}, where X is up to the life you gained. if you do, draw X cards"
+      case 'payXAny': {
+        // Electro: "you may pay {X}" (any X); the reflexive trigger that follows uses it
+        const seat = ctx.controller;
+        if (fxHuman(seat)) { const n = await askNumber(`${ctx.srcName}: pay {X}. Choose X`, 1, 'X', 0, 99); if (n === null) return false; ctx.x = n; log(`${pname(seat)} paid {${n}} for ${escapeHtml(ctx.srcName)}. Tap that much mana.`); }
+        else if (isLocalSeat(seat)) { const lands = P(seat).zones.battlefield.filter(c => !c.tapped && typesOf(c).isLand); if (!lands.length) return false; ctx.x = lands.length; lands.forEach(c => { c.tapped = true; }); log(`${pname(seat)} paid {${ctx.x}} for ${escapeHtml(ctx.srcName)}.`); }
+        else return false;
+        return;
+      }
       case 'payXUpTo': {
         const max = Math.max(0, fxAmount(op.max, ctx) || 0); if (!max) return;
         const seat = ctx.controller; let x = 0;
@@ -10025,6 +10053,7 @@ const Arena = (() => {
         if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(tl)) return false;
         if (ev.name === 'diesOther' && !f.kind && !/\bcreature\b/.test(tl)) return false;   // a planeswalker dying is "diesOther" only for triggers that name planeswalkers
         if (f.color) { const c = cardByUid(ev.uid); if (!c || !fxHasColor(c, FX_COLOR_WORDS[f.color])) return false; }
+        if (f.colorless) { const c = cardByUid(ev.uid); if (!c || ['W', 'U', 'B', 'R', 'G'].some(l => fxHasColor(c, l))) return false; }
         if (f.kw) { if (ev.lkiKw && ev.name !== 'etbOther') { if (!ev.lkiKw.includes(f.kw)) return false; } else { const c = cardByUid(ev.uid); if (!c || !typesOf(c)['has' + f.kw[0].toUpperCase() + f.kw.slice(1)]) return false; } }
         if (f.noKw) { if (ev.lkiKw && ev.name !== 'etbOther') { if (ev.lkiKw.includes(f.noKw)) return false; } else { const c = cardByUid(ev.uid); if (c && typesOf(c)['has' + f.noKw[0].toUpperCase() + f.noKw.slice(1)]) return false; } }
         if (f.powMin != null) { const c = cardByUid(ev.uid); const pt = c ? effectivePT(c) : null; if (!pt || pt.power < f.powMin) return false; }

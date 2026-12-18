@@ -281,6 +281,11 @@
       const words = sub ? [sub[1]].concat(sub[2].split(', ').filter(Boolean), [sub[3]]) : [];
       if (words.length >= 2 && words.every(w => !ADJ.has(w) && !NOUNS.some(n => n[0] === w || n[0] === w.replace(/s$/, '')) && !/^(?:you|target|player|opponent|card|spell|ability)$/.test(w))) { spec.subtype = words.join('|'); noun = { kinds: ['permanent'], len: sub[0].length }; }
     }
+    // Tyrite Sanctum: "target god", "destroy target dragon": a bare subtype names permanents of that subtype (CR 205.3)
+    if (!noun) {
+      const sb = /^([a-z]+)(?=$|[ ,.;:]|'s\b)/.exec(rest);
+      if (sb && !ADJ.has(sb[1]) && !NOUNS.some(n => n[0] === sb[1] || n[0] === sb[1].replace(/s$/, '')) && !/^(?:you|your|target|player|players|opponent|card|cards|spell|spells|ability|abilities|that|the|a|an|this|each|other|another|any|of|with|from|and|or|to|on|in|it|them|x|mode|modes|copy|copies|word|number|amount|type|color|name)$/.test(sb[1]) && !/s$/.test(sb[1])) { spec.subtype = sb[1]; noun = { kinds: ['permanent'], len: sb[0].length }; }
+    }
     if (!noun) return null;
     spec.kinds = noun.kinds.slice();
     if (noun.ctrl) spec.ctrl = noun.ctrl;
@@ -843,7 +848,7 @@
     [/^mizzix each instant or sorcery card from your graveyard$/, () => [{ op: 'mizzix', each: true }]],
     [/^reanimate-one-per-graveyard (creature or planeswalker|creature|artifact or creature|permanent)$/, (m) => [{ op: 'eachGyReanimate', kind: m[1] }]],
     [/^(?:then )?each creature you control becomes an? ([a-z]+) in addition to its other types$/, (m) => /^(?:artifact|creature|enchantment|land|planeswalker)$/.test(m[1]) ? null : [{ op: 'addSubtype', to: { group: { each: 'creature', ctrl: 'you', adj: [] } }, sub: m[1][0].toUpperCase() + m[1].slice(1) }]],
-    [/^(it|that creature|@t\d+)(?:'s| is) an? ([a-z]+) in addition to its other types$/, (m, ctx) => { const to = readRef(m[1], ctx); return to && !/^(?:artifact|creature|enchantment|land|planeswalker)$/.test(m[2]) ? [{ op: 'addSubtype', to, sub: m[2][0].toUpperCase() + m[2].slice(1) }] : null; }],
+    [/^(it|that creature|@t\d+)(?:'s| is| becomes) an? ([a-z]+) in addition to its other types$/, (m, ctx) => { const to = readRef(m[1], ctx); return to && !/^(?:artifact|creature|enchantment|land|planeswalker)$/.test(m[2]) ? [{ op: 'addSubtype', to, sub: m[2][0].toUpperCase() + m[2].slice(1) }] : null; }],
     // Tataru Taru: you draw, then the targeted opponent chooses whether to draw
     [/^you draw a card and (@t\d+) may draw a card$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: { you: true }, amt: 1 }, { op: 'draw', who: w, amt: 1, may: true }] : null; }],
     // "discard a land card", "discard an artifact or creature card": a card of that type
@@ -1049,6 +1054,7 @@
     [/^ad nauseam$/, () => [{ op: 'adNauseam' }]],
     [/^void play$/, () => [{ op: 'voidPlay', assist: true }]],
     [/^scroll rack$/, () => [{ op: 'scrollRack' }]],
+    [/^black gate evade (@t\d+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'evadeMostLife', to }] : null; }],
     [/^skrelv color ward (@t\d+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'colorWard', to, toxic: 1 }] : null; }],
     // the table keeps no mana pool between steps: mana you add is spent by hand, so keeping it is already the case
     [/^keep mana this turn$/, () => [{ op: 'mana' }]],
@@ -1485,6 +1491,11 @@
         eff.status = 'auto'; return eff;
       }
     }
+    // Electro, Assaulting Battery: "you may pay {x}. when you do, he deals x damage to target player" (a reflexive trigger, CR 603.12)
+    {
+      const px = /^you may pay \{x\}\. when you do, (?:~|he|she|it|they) deals x damage to (target player|target opponent|any target|target creature)$/.exec(whole);
+      if (px) { const sub = parseEffect('~ deals x damage to ' + px[1]); if (sub.status === 'auto') { eff.ops.push({ op: 'ifDo', ops: [{ op: 'payXAny' }], reflex: Object.assign(sub, { text: '~ deals x damage to ' + px[1] }), optional: true, ask: 'pay {x}' }); eff.status = 'auto'; return eff; } }
+    }
     // Sephiroth, One-Winged Angel: "you may sacrifice any number of other creatures. if you do, draw that many cards"
     {
       const sa = /^you may sacrifice any number of other (creatures|artifacts|permanents)\. if you do, draw that many cards$/.exec(whole);
@@ -1533,6 +1544,8 @@
     // Dauthi Voidwalker: in a live game the card sits on its owner's screen, so that case is by hand
     if (/^choose an exiled card an opponent owns with a void counter on it\. you may play it this turn without paying its mana cost$/.test(whole)) sents.splice(0, sents.length, 'void play');
     // Skrelv, Defector Mite: one color, chosen as it resolves, for both the hexproof and the evasion
+    // The Black Gate: "choose a player with the most life or tied for most life. target creature can't be blocked by creatures that player controls this turn"
+    if (/^choose a player with the most life or tied for most life\. target creature can't be blocked by creatures that player controls this turn$/.test(whole)) sents.splice(0, sents.length, 'black gate evade target creature');
     if (/^choose a color\. another target creature you control gains toxic 1 and hexproof from that color until end of turn\. it can't be blocked by creatures of that color this turn$/.test(whole)) sents.splice(0, sents.length, 'skrelv color ward another target creature you control');
     // Scroll Rack: swap any number of cards in hand for the same number from the top, then put the old ones back on top
     if (/^exile any number of cards from your hand face down\. put that many cards from the top of your library into your hand\. then look at the exiled cards and put them on top of your library in any order$/.test(whole)) sents.splice(0, sents.length, 'scroll rack');
@@ -1911,7 +1924,7 @@
     // Hollowmurk Siege: any kind of counter on a creature you control
     [/^an? counter is put on an? creature you control$/, () => ({ event: ['counterAdded'], filter: { mine: true, creature: true, anyKind: true } })],
     [/^you put one or more \+1\/\+1 counters on a creature you control$/, () => ({ event: ['counterAdded'], filter: { kind: '+1/+1', mine: true, creature: true } })],
-    [/^(another |~ or another |an? )?(nontoken )?(creature or artifact|artifact or creature|artifact|enchantment|permanent|nonland permanent) you control is put into a graveyard from the battlefield$/, (m) => ({ event: ['permToGy'], filter: { kind: { 'creature or artifact': '(?:creature|artifact)', 'artifact or creature': '(?:creature|artifact)', 'nonland permanent': '(?:creature|artifact|enchantment|planeswalker|battle)' }[m[3]] || (m[3] === 'permanent' ? null : m[3]), other: m[1] === 'another ', nontoken: !!m[2], ctrl: 'you' } })],
+    [/^(another |~ or another |an? )?(nontoken )?(creature or artifact|artifact or creature|artifact|enchantment|land|permanent|nonland permanent) you control is put into a graveyard from the battlefield$/, (m) => ({ event: ['permToGy'], filter: { kind: { 'creature or artifact': '(?:creature|artifact)', 'artifact or creature': '(?:creature|artifact)', 'nonland permanent': '(?:creature|artifact|enchantment|planeswalker|battle)' }[m[3]] || (m[3] === 'permanent' ? null : m[3]), other: m[1] === 'another ', nontoken: !!m[2], ctrl: 'you' } })],
     [/^~ enters(?: the battlefield)? untapped$/, () => ({ event: ['etb'], ifCond: { selfTapped: false } })],
     [/^~ leaves the battlefield$/, () => ({ event: ['ltb'] })],
     [/^~ attacks(?: or blocks)?$/, (m) => ({ event: /blocks/.test(m[0]) ? ['attack', 'block'] : ['attack'] })],
@@ -1978,6 +1991,8 @@
       return { event, filter: { is: [m[3]].concat(m[4] ? [m[4]] : []) } };
     }],
     [/^(another )?(nontoken )?creature you control enters(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you' } })],
+    // Glaring Fleshraker: "whenever another colorless creature you control enters"
+    [/^(another )?(nontoken )?colorless creature you control enters(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you', colorless: true } })],
     [/^(another )?creature enters(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', other: !!m[1], ctrl: /your control/.test(m[0]) ? 'you' : null } })],
     [/^(another|a) (nontoken )?(?:nonland )?permanent you control enters(?: the battlefield)?$|^(another|a) (nontoken )?(?:nonland )?permanent enters(?: the battlefield)? under your control$/, (m) => ({ event: ['etbOther'], filter: { kind: /nonland/.test(m[0]) ? '(?:creature|artifact|enchantment|planeswalker|battle)' : null, other: (m[1] || m[3]) === 'another', nontoken: !!(m[2] || m[4]), ctrl: 'you' } })],
     // Amulet of Vigor
@@ -2624,6 +2639,8 @@
       const a = analyze({ name: 'Emblem', typeLine: 'Emblem', oracle: m[1] });
       return { kind: 'static', text: line, transformEmblem: m[1], status: a && a.coverage === 'full' ? 'auto' : 'manual' };
     }
+    // Electro, Assaulting Battery, Upwelling: the table keeps no mana pool (mana is paid by hand), so keeping unspent mana changes nothing here
+    if (/^(?:you|players) don't lose unspent (?:(?:white|blue|black|red|green|colorless) )?mana as steps and phases end$/.test(line)) return { kind: 'static', text: line, status: 'none' };
     // Tekuthal, Inquiry Dominus (CR 614.1a: a replacement for your proliferating)
     if (/^if you would proliferate, proliferate twice instead$/.test(line)) return { kind: 'static', text: line, prolifTwice: true, status: 'auto' };
     if (/^creatures you control can boast twice$/.test(line)) return { kind: 'static', text: line, boastTwice: true, status: 'auto' };
