@@ -5099,7 +5099,7 @@ const Arena = (() => {
   // Siren Stormtamer: does this spell or ability target you, or a creature you control? (one from another table is taken on trust)
   function fxStackTargetsYour(s, seat, how) {
     const tg = s.fx && s.fx.targets; if (!tg) return !!s.remote || !!(P(s.controller) && P(s.controller).isRemote);
-    return tg.some(l => (l || []).some(o => (o.kind === 'player' ? how !== 'creature' && o.seat === seat : how !== 'you' && (() => { const f = findCard(o.uid); return f && f.zone === 'battlefield' && f.seat === seat && typesOf(f.card).isCreature; })())));
+    return tg.some(l => (l || []).some(o => (o.kind === 'player' ? how !== 'creature' && how !== 'permanent' && o.seat === seat : how !== 'you' && (() => { const f = findCard(o.uid); return f && f.zone === 'battlefield' && f.seat === seat && (how === 'permanent' || typesOf(f.card).isCreature); })())));
   }
   // a stack object as targeting sees it: a spell, or an activated or triggered ability (CR 113.1a)
   function fxStackObj(s, forSeat) {
@@ -5476,9 +5476,12 @@ const Arena = (() => {
     const chosenT = String(ctx.chosenType || '').toLowerCase().replace(/[^a-z]/g, '').replace(/ves$/, 'f').replace(/(?<!s)s$/, '');
     if ((g.subtype === '@chosen' || g.notSubtype === '@chosen') && !chosenT) return out;
     const notT = g.notT != null ? (ctx.targets[g.notT] || []).map(o => o.uid) : [];
-    const spec = { kinds: [g.each === 'permanent' ? 'permanent' : g.each], adj: g.adj || [], ctrl: g.ctrl || null, subtype: g.subtype === '@chosen' ? chosenT : g.subtype || null, notSubtype: g.notSubtype === '@chosen' ? chosenT : g.notSubtype || null, withCounter: g.withCounter || null, powMax: g.powMax, powMin: g.powMin, touMax: g.touMax, touMin: g.touMin, mvMax: g.mvMax, mvMin: g.mvMin, withKw: g.withKw, withoutKw: g.withoutKw };
+    const spec = { kinds: [g.each === 'permanent' ? 'permanent' : g.each], adj: g.adj || [], ctrl: g.ctrl || null, subtype: g.subtype === '@chosen' ? chosenT : g.subtype || null, notSubtype: g.notSubtype === '@chosen' ? chosenT : g.notSubtype || null, withCounter: g.withCounter || null, withoutCounter: g.withoutCounter || null, powMax: g.powMax, powMin: g.powMin, touMax: g.touMax, touMin: g.touMin, mvMax: g.mvMax, mvMin: g.mvMin, withKw: g.withKw, withoutKw: g.withoutKw };
+    let powT = null;
+    if (g.powGtT != null) { const t0 = ((ctx.targets || [])[g.powGtT] || [])[0]; const tc = t0 && t0.uid && cardByUid(t0.uid); if (!tc) return []; powT = (effectivePT(tc) || {}).power || 0; }
     seats.forEach(seat => P(seat).zones.battlefield.forEach(c => {
       if (g.other && c.uid === ctx.srcUid) return;
+      if (powT != null && !(((effectivePT(c) || {}).power || 0) > powT)) return;
       if (notT.includes(c.uid)) return;
       if (g.enteredTurn && c._etbTurn !== state.turn) return;
       const obj = fxObjOf(c, seat, 'battlefield', ctx.controller);
@@ -10950,6 +10953,7 @@ const Arena = (() => {
       if (r.halfMine) { if (toSeat && toSeat === seat) halves++; return; }
       if (r.mine && seat !== srcSeat) return;
       if (r.color && !cols.includes(r.color)) return;
+      if (r.creature && (src.isAbility || !typesOf(src).isCreature)) return;
       if (r.oppOnly && (!toSeat || toSeat === seat)) return;
       if (r.noncombat && combat) return;
       if (r.combat && !combat) return;

@@ -204,7 +204,7 @@
   ];
   const POST = [
     // Siren Stormtamer, Spellskite-style: "spell or ability that targets you or a creature you control"
-    [/^ that targets (you or a creature you control|you or another creature you control|a creature you control|you)(?= |$)/, (s, m) => { s.targetsYour = /^you or/.test(m[1]) ? 'youOrCreature' : m[1] === 'you' ? 'you' : 'creature'; }],
+    [/^ that targets (you or a creature you control|you or another creature you control|a creature you control|a permanent you control|you)(?= |$)/, (s, m) => { s.targetsYour = /^you or/.test(m[1]) ? 'youOrCreature' : m[1] === 'you' ? 'you' : m[1] === 'a permanent you control' ? 'permanent' : 'creature'; }],
     // Ugin, the Ineffable: "permanent that's one or more colors"
     [/^ that's one or more colors(?= |$)/, (s) => { s.adj.push('colored'); }],
     [/^ tokens?(?= |$)/, (s) => { if (!s.adj.includes('token')) s.adj.push('token'); }],
@@ -364,6 +364,8 @@
     g = g.trim();
     let mm, sub = null, wc = null;
     if ((mm = / with (?:an? )?([+-]1\/[+-]1|\w+) counters? on (?:it|them)$/.exec(g))) { wc = mm[1]; g = g.slice(0, mm.index); }
+    let woc = null;
+    if ((mm = / without (?:an? )?([+-]1\/[+-]1|\w+) counters? on (?:it|them)$/.exec(g))) { woc = mm[1]; g = g.slice(0, mm.index); }
     let et = false;
     if ((mm = / that entered(?: the battlefield)?(?: under your control)? this turn$/.exec(g))) { et = true; g = g.slice(0, mm.index); }
     if ((mm = /^((?:each|all) )?(other )?([a-z]+) (creatures?(?: you control| you don't control| your opponents control| an opponent controls)?)$/.exec(g)) && !GROUP_NOT_SUB.has(mm[3]) && !/^non/.test(mm[3])) { sub = mm[3]; g = (mm[1] || '') + (mm[2] || '') + mm[4]; }
@@ -373,18 +375,18 @@
       const subs = mm[3].split(/,? and |, /).map(x => x.trim());
       if (subs.length >= 2 && subs.every(x => /s$/.test(x) && !GROUP_NOT_SUB.has(x) && !/^non/.test(x) && !TYPE_PLURALS.test(x))) {
         const grp = { each: 'permanent', adj: [], ctrl: mm[4] === 'you control' ? 'you' : 'opp', subtype: subs.map(singular).join('|') };
-        if (mm[2]) grp.other = true; if (wc) grp.withCounter = wc; if (et) grp.enteredTurn = true;
+        if (mm[2]) grp.other = true; if (wc) grp.withCounter = wc; if (woc) grp.withoutCounter = woc; if (et) grp.enteredTurn = true;
         return grp;
       }
     }
     if (!sub && (mm = /^((?:each|all) )?(other )?([a-z]+) (you control|your opponents control|an opponent controls)$/.exec(g)) && /s$/.test(mm[3]) && !GROUP_NOT_SUB.has(mm[3]) && !/^non/.test(mm[3]) && !TYPE_PLURALS.test(mm[3])) {
       const grp = { each: 'permanent', adj: [], ctrl: mm[4] === 'you control' ? 'you' : 'opp', subtype: singular(mm[3]) };
-      if (mm[2]) grp.other = true; if (wc) grp.withCounter = wc; if (et) grp.enteredTurn = true;
+      if (mm[2]) grp.other = true; if (wc) grp.withCounter = wc; if (woc) grp.withoutCounter = woc; if (et) grp.enteredTurn = true;
       return grp;
     }
     const grp0 = readGroup0(g);
-    if (grp0 && typeof grp0 === 'object' && grp0.adj) { if (sub) grp0.subtype = sub; if (wc) grp0.withCounter = wc; if (et) grp0.enteredTurn = true; }
-    else if ((sub || wc || et) && grp0) return null;
+    if (grp0 && typeof grp0 === 'object' && grp0.adj) { if (sub) grp0.subtype = sub; if (wc) grp0.withCounter = wc; if (woc) grp0.withoutCounter = woc; if (et) grp0.enteredTurn = true; }
+    else if ((sub || wc || woc || et) && grp0) return null;
     return grp0;
   }
   function readGroup0(g) {
@@ -1530,6 +1532,12 @@
       eff.ops.push({ op: 'conduitCast', to: { t: 0 } });
       eff.status = 'auto'; return eff;
     }
+    // Fell the Mighty: the target's power is read as it resolves (CR 608.2h)
+    if (/^destroy all creatures with power greater than target creature's power$/.test(whole)) {
+      eff.targets = [{ kinds: ['creature'], ctrl: null, adj: [] }];
+      eff.ops.push({ op: 'destroy', to: { group: { each: 'creature', adj: [], powGtT: 0 } } });
+      eff.status = 'auto'; return eff;
+    }
     // Comet Storm: one target, plus another for each time it was kicked; each takes X (CR 702.33c, 601.2c)
     if (/^choose any target, then choose another target for each time (?:~|this spell) was kicked\. (?:~|this spell) deals x damage to each of them$/.test(whole)) {
       eff.targets = [{ kinds: ['creature', 'player', 'planeswalker', 'battle'], ctrl: null, adj: [], any: true, count: 'kick1', each: true }];
@@ -2075,7 +2083,7 @@
     // Door of Destinies: any spell whose type line has the chosen creature type (Kindred spells included)
     [/^you cast a spell of the chosen type$/, () => ({ event: ['cast'], filter: { chosen: true } })],
     // Toski: any creature you control; Kutzil: once for the batch, only creatures above their base power
-    [/^a creature you control deals combat damage to a player(?: or planeswalker)?$/, () => ({ event: ['combatDamagePlayer'], anyMine: true })],
+    [/^a creature you control deals combat damage to (?:a player(?: or planeswalker)?|an opponent)$/, () => ({ event: ['combatDamagePlayer'], anyMine: true })],
     // Yuriko, Ingenious Infiltrator: "whenever a ninja you control deals combat damage to a player"
     [/^an? (?!creature\b|modified\b)([a-z]+) you control deals combat damage to a player(?: or planeswalker)?$/, (m) => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { sub: m[1] } })],
     [/^a modified creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { modified: true } })],
@@ -2566,6 +2574,8 @@
     if (line === 'if one or more artifact tokens would be created under your control, those tokens plus an additional 1/1 colorless thopter artifact creature token with flying are created instead') return { kind: 'static', text: line, repl: { thopterPlus: 1 }, status: 'auto' };
     if (/^if one or more tokens would be created under your control, those tokens plus that many 1\/1 green squirrel creature tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { squirrelPlus: 1 }, status: 'auto' };
     // damage replacement (CR 614.1a): Torbran, Fiery Emancipation, City on Fire, Twinflame Tyrant, Solphim, Furnace of Rath
+    // Gratuitous Violence: only your creatures' damage is doubled (CR 614.1a)
+    if (/^if a creature you control would deal damage to a permanent or player, it deals double that damage (?:to that permanent or player )?instead$/.test(line)) return { kind: 'static', text: line, dmgRepl: { mine: true, creature: true, mul: 2 }, status: 'auto' };
     if ((m = /^if an? (?:(white|blue|black|red|green) )?source( you control)? would deal (noncombat |combat )?damage to (an opponent or a permanent an opponent controls|a permanent or player|a player or permanent), (?:it|that source) deals (double that damage|triple that damage|that much damage plus (\d+))(?: to that (?:permanent or player|player or permanent))? instead$/.exec(line))) {
       const C = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
       const r = { mine: !!m[2] };
@@ -3453,6 +3463,7 @@
     const card = obj.card || {};
     if (spec.commander && !card.isCommander) return false;
     if (spec.noCounters && Object.values(card.counters || {}).some(v => v > 0)) return false;
+    if (spec.withoutCounter && (card.counters || {})[spec.withoutCounter] > 0) return false;   // Wave Goodbye
     if (spec.withCounter && !(spec.withCounter === '*' ? Object.entries(card.counters || {}).some(([k, v]) => k !== 'loyalty' ? v > 0 : v > 0) : (card.counters || {})[spec.withCounter] > 0)) return false;
     for (const a of spec.adj || []) {
       if (spec.adjOr && (a === 'attacking' || a === 'blocking')) { if (!(obj.attacking || obj.blocking)) return false; continue; }
