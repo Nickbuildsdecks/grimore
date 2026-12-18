@@ -440,7 +440,7 @@
     let m = /^(?:each of )?@t(\d+)$/.exec(r);
     if (m) { ctx.last = 'T' + m[1]; return { t: +m[1] }; }
     if (r === '~' || r === 'itself') { ctx.last = 'self'; return { self: true }; }
-    if (ctx.last === 'ev' && /^(it|that creature|that permanent|that card|that land|that token|the creature)$/.test(r)) return { ev: true };
+    if (ctx.last === 'ev' && /^(it|that creature|that permanent|that card|that land|that token|the creature|that artifact)$/.test(r)) return { ev: true };
     if (ctx.last === 'created' && /^(it|them|that token|those tokens|the token|the tokens|that creature|those creatures|they)$/.test(r)) return { created: true };
     if (ctx.last === 'found' && /^(it|them|that land|those lands|that card|those cards|the card|that creature)$/.test(r)) return { found: true };
     if (ctx.last === 'exiled' && /^(it|them|that card|those cards|the exiled card|the exiled cards)$/.test(r)) return { exiled: true };
@@ -1069,10 +1069,10 @@
       return [Object.assign({ op: 'tokens' }, r1, { amt: { n: r1.amt } }), Object.assign({ op: 'tokens' }, r2, { amt: { n: r2.amt } })];
     }],
     // Kher Keep: "create a 0/1 red kobold creature token named kobolds of ~" ("~" stays the source's name)
-    [/^create (an? .+?) token named ([a-z][a-z' ~-]*)$/, (m, ctx) => {
+    [/^create (an? .+?) token named ([a-z~][a-z' ~-]*)$/, (m, ctx) => {
       const r = readTokens(m[1]); if (!r || !r.def || r.amt !== 1 || r.ptX) return null;
       ctx.last = 'created';
-      return [Object.assign({ op: 'tokens' }, r, { amt: { n: 1 }, def: Object.assign({}, r.def, { name: m[2].replace(/\b\w+/g, (w, i) => i && /^(of|the|a|an|and|in|on)$/.test(w) ? w : w[0].toUpperCase() + w.slice(1)), nameSelf: /~/.test(m[2]) || undefined }) })];
+      return [Object.assign({ op: 'tokens' }, r, { amt: { n: 1 }, def: Object.assign({}, r.def, { name: m[2].replace(/\b\w+/g, (w, i, str) => str[i - 1] === "'" || (i && /^(of|the|a|an|and|in|on)$/.test(w)) ? w : w[0].toUpperCase() + w.slice(1)), nameSelf: /~/.test(m[2]) || undefined }) })];
     }],
     // tokens
     [/^(?:(its controller|that creature's controller|that permanent's controller|that spell's controller|that land's controller|that player|@t\d+|each opponent|each player|each other player) )?creates? (.+?) tokens?(?: with (.+?))?(?: that(?:'s| are| is) (?:tapped and )?attacking)?$/, (m, ctx) => {
@@ -1141,6 +1141,8 @@
     [/^monstrosity (\d+|x)$/, (m, ctx) => [{ op: 'monstrosity', amt: amount(m[1], ctx) }]],
     // energy counters (CR 107.14, 122.1)
     [/^(?:you )?get ((?:\{e\})+)$/, (m) => [{ op: 'energy', n: m[1].match(/\{e\}/g).length }]],
+    // Meren, Mizzix, Daxos: experience counters are counters on you (CR 122.1)
+    [new RegExp(`^you get (${NUM}) experience counters?$`), (m, ctx) => [{ op: 'energy', kind: 'experience', amt: amount(m[1], ctx) }]],
     // Guide of Souls: "you gain 1 life and get {e}"
     [/^you gain (\d+) life and get ((?:\{e\})+)$/, (m) => [{ op: 'gainLife', who: { you: true }, amt: { n: +m[1] } }, { op: 'energy', n: m[2].match(/\{e\}/g).length }]],
     [/^(?:you )?get (?:that many|x) \{e\}$/, (m, ctx) => [{ op: 'energy', amt: amount(/that many/.test(m[0]) ? 'that many' : 'x', ctx) }]],
@@ -1180,6 +1182,10 @@
     // Cyberdrive Awakener, Rise and Shine: noncreature artifacts become creatures with a base size
     [/^each noncreature artifact you control becomes a (\d+)\/(\d+) artifact creature until end of turn$/, (m) => [{ op: 'animate', to: { group: { each: 'artifact', adj: ['noncreature'], ctrl: 'you' } }, p: +m[1], t: +m[2], kws: [], artifact: true }]],
     [/^put those counters on ~$/, () => [{ op: 'takeEvCounters' }]],
+    // Resourceful Defense: the counters the permanent had as it left go on the target
+    [/^put those counters on (@t\d+)$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'takeEvCounters', to: r }] : null; }],
+    // Resourceful Defense: "move any number of counters from target permanent you control onto a second target permanent you control"
+    [/^move any number of counters from (@t\d+) onto (@t\d+)$/, (m, ctx) => { const a = readRef(m[1], ctx), b = readRef(m[2], ctx); return a && b ? [{ op: 'moveCounters', from: a, to: b }] : null; }],
     [/^move all counters from ~ onto (@t\d+)$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'moveAllCounters', to: r }] : null; }],
     [/^name dig (\d+)$/, (m) => [{ op: 'nameDig', skip: +m[1] }]],
     // Expressive Iteration: three cards, one to hand, one to the bottom, one exiled
@@ -1350,7 +1356,7 @@
     [/^for each (token|creature token|artifact token) you control that entered(?: the battlefield)? this turn, create a token that's a copy of (?:it|that token)$/, (m, ctx) => { ctx.last = 'created'; return [{ op: 'copyToken', to: { group: { each: m[1] === 'creature token' ? 'creature' : m[1] === 'artifact token' ? 'artifact' : 'permanent', adj: ['token'], ctrl: 'you', enteredTurn: true } }, amt: { n: 1 } }]; }],
     // Second Harvest: "for each token you control, create a token that's a copy of that permanent"
     [/^for each (?:token|creature token|artifact token) you control, create a token that's a copy of that (?:permanent|token|creature)$/, (m, ctx) => { const adj = ['token']; const each = /creature token/.test(m[0]) ? 'creature' : /artifact token/.test(m[0]) ? 'artifact' : 'permanent'; ctx.last = 'created'; return [{ op: 'copyToken', to: { group: { each, adj, ctrl: 'you' } }, amt: { n: 1 } }]; }],
-    [new RegExp(`^create (?:${NUM}) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (@t\\d+|~|it|that creature|equipped creature|enchanted creature|enchanted artifact|enchanted permanent)(?:, except (?:it|they|the tokens?) (?:has|have) ((?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible)(?:(?:,|,? and) (?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible))*)(?: and (?:it isn't|they aren't) legendary)?|, except (?:it isn't|they aren't) legendary(?: and (?:has|have) haste)?|, except (?:it's|they're) legendary| that's tapped and attacking)?$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: amount(m[1], ctx) }; if (/except (?:it's|they're) legendary$/.test(m[0])) op.legendary = true; if (m[3]) op.addKws = m[3].split(/,? and |, /).map(k => k.trim()).filter(Boolean); else if (/haste/.test(m[0])) op.haste = true; if (/(?:isn't|aren't) legendary/.test(m[0])) op.notLegendary = true; ctx.last = 'created'; return [op]; }],
+    [new RegExp(`^create (?:${NUM}) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (@t\\d+|~|it|that creature|equipped creature|enchanted creature|enchanted artifact|enchanted permanent)(?:, except (?:it|they|the tokens?) (?:has|have) ((?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible)(?:(?:,|,? and) (?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible))*)(?: and (?:it isn't|they aren't) legendary)?|, except (?:it isn't|they aren't|the tokens? (?:isn't|aren't)) legendary(?: and (?:has|have) haste)?|, except (?:it's|they're) legendary| that's tapped and attacking)?$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: amount(m[1], ctx) }; if (/except (?:it's|they're) legendary$/.test(m[0])) op.legendary = true; if (m[3]) op.addKws = m[3].split(/,? and |, /).map(k => k.trim()).filter(Boolean); else if (/haste/.test(m[0])) op.haste = true; if (/(?:isn't|aren't) legendary/.test(m[0])) op.notLegendary = true; ctx.last = 'created'; return [op]; }],
     [/^sacrifice (it|them|that token|those tokens|the token|the tokens|the creature|that creature)$/, (m, ctx) => { const r = readRef(m[1], ctx); if (!r) return null; return r.self ? [{ op: 'sacSelf' }] : [{ op: 'sacRef', to: r }]; }],
     // Ephemerate, Cloudshift, Restoration Angel: blink (exile, then back right away)
     [/^flicker (@t\d+|~)(?: and (@t\d+))? under (your|owner)( tapped)?$/, (m, ctx) => { const ops = [m[1], m[2]].filter(Boolean).map(r => readRef(r, ctx)); if (ops.some(x => !x)) return null; return ops.map(to => ({ op: 'flicker', to, tapped: !!m[4], yours: m[3] === 'your' })); }],
@@ -1378,7 +1384,7 @@
     // Insurrection, Mob Rule: "gain control of all creatures (target opponent controls) until end of turn. untap them. they gain haste"
     [/^gain control of all (.+?) until end of turn$/, (m, ctx) => { const r = readRef('all ' + m[1], ctx); if (!r || !r.group) return null; ctx.lastGroup = r.group; ctx.last = null; return [{ op: 'control', to: r, eot: true }]; }],
     [/^gain control of all (.+)$/, (m, ctx) => { const r = readRef('all ' + m[1], ctx); return r && r.group ? [{ op: 'control', to: r }] : null; }],
-    [/^(?:untap (@t\d+) and )?gain control of (@t\d+|it|that creature)( until end of turn)?$/, (m, ctx) => { const to = readRef(m[2], ctx) || (m[1] && readRef(m[1], ctx)); if (!to) return null; const op = { op: 'control', to, eot: !!m[3] }; if (m[1]) op.untap = true; return [op]; }],
+    [/^(?:untap (@t\d+) and )?gain control of (@t\d+|it|that creature|that artifact|that permanent)( until end of turn| until the end of your next turn)?$/, (m, ctx) => { const to = readRef(m[2], ctx) || (m[1] && readRef(m[1], ctx)); if (!to) return null; const op = { op: 'control', to, eot: m[3] === ' until end of turn' }; if (m[3] === ' until the end of your next turn') op.untilNext = true; if (m[1]) op.untap = true; return [op]; }],
     [/^you become the monarch$/, () => [{ op: 'monarch' }]],
     [/^incubate (\w+|x)$/, (m) => { const n = m[1] === 'x' ? null : num(m[1]); return m[1] === 'x' ? [{ op: 'incubate', amt: { x: true } }] : n != null ? [{ op: 'incubate', amt: { n } }] : null; }],
     [/^manifest dread$/, () => [{ op: 'manifestDread' }]],
@@ -1440,6 +1446,8 @@
     [/^flicker-transform ~$/, () => [{ op: 'flickerTransform' }]],
     [/^return ~ to its owner's hand$/, () => [{ op: 'bounce', to: { self: true } }]],
     [/^(?:~|it) can't be blocked this turn$/, (m, ctx) => [{ op: 'flagEOT', to: m[0][0] === '~' ? { self: true } : (readRef('it', ctx) || { self: true }), flag: 'unblockable' }]],
+    // Koma, Cosmos Serpent: "its activated abilities can't be activated this turn" (mana abilities included, CR 605)
+    [/^(?:its|that permanent's|that creature's|that artifact's|(@t\d+)'s) activated abilities can't be activated this turn$/, (m, ctx) => { const r = readRef(m[1] || 'it', ctx); return r ? [{ op: 'flagEOT', to: r, flag: 'noAct' }] : null; }],
     [/^(@t\d+|~) can't be blocked this turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'flagEOT', to: r, flag: 'unblockable' }] : null; }],
     [/^(@t\d+|~|each creature (?:your opponents control|you don't control)|creatures your opponents control) can't block this turn$/, (m, ctx) => { const r = readRef(m[1].replace(/^creatures your/, 'each creature your'), ctx); return r ? [{ op: 'flagEOT', to: r, flag: 'cantBlock' }] : null; }],
     [/^(?:creatures you control|each creature you control) get ([+-]\d+|[+-]x)\/([+-]\d+|[+-]x)(?: and gain (.+?))? until end of turn$/, (m, ctx) => { const kws = m[3] ? kwSplit(m[3]) : []; if (m[3] && !kws.length) return null; return [{ op: 'pump', to: { group: { each: 'creature', ctrl: 'you', adj: [] } }, p: ptv(m[1], ctx), t: ptv(m[2], ctx), kws }]; }],
@@ -1680,6 +1688,12 @@
           eff.status = 'auto'; return eff;
         }
       }
+    }
+    // Meren of Clan Nel Toth: the chosen card's mana value against your experience counters picks battlefield or hand
+    if (/^choose target creature card in your graveyard\. if that card's mana value is less than or equal to the number of experience counters you have, return it to the battlefield\. otherwise, put it into your hand$/.test(whole)) {
+      eff.targets.push({ kinds: ['card'], ctrl: 'you', adj: [], cardTypes: ['creature'], zone: 'graveyard' });
+      eff.ops.push({ op: 'ifMV', to: { t: 0 }, le: { pCounter: 'experience' }, then: [{ op: 'reanimate', to: { t: 0 }, tapped: false }], otherwise: [{ op: 'toHand', to: { t: 0 } }] });
+      eff.status = 'auto'; return eff;
     }
     // Cling to Dust: the exiled card's type picks the second half
     {
@@ -2193,7 +2207,7 @@
     [/^~ or another (creature or artifact|artifact or creature) you control enters(?: the battlefield)?$/, () => ({ event: ['etb', 'etbOther'], filter: { kinds: ['creature', 'artifact'], other: true, ctrl: 'you' } })],
     [/^~ or another (nontoken )?(?:(white|blue|black|red|green) )?([a-z]+) you control (enters|dies)(?: the battlefield)?$/, (m) => m[3] === 'creature' && m[4] === 'dies' && !m[2] ? null : ({ event: m[4] === 'enters' ? ['etb', 'etbOther'] : ['dies', 'diesOther'], filter: Object.assign({ kind: m[3], other: true, nontoken: !!m[1], ctrl: 'you' }, m[2] ? { color: m[2] } : {}) })],
     // Nadier's Nightblade: "a token you control leaves the battlefield"
-    [/^a (creature )?token you control leaves the battlefield$|^(another )?(nontoken )?(creature|permanent) you control leaves the battlefield$/, (m) => ({ event: ['ltbOther'], filter: m[1] !== undefined || /^a (creature )?token/.test(m[0]) ? { token: true, kind: m[1] ? 'creature' : null, ctrl: 'you', other: true } : { kind: m[4] === 'creature' ? 'creature' : null, nontoken: !!m[3], ctrl: 'you', other: true } })],
+    [/^a (creature )?token you control leaves the battlefield$|^(another |a )?(nontoken )?(creature|permanent) you control leaves the battlefield$/, (m) => ({ event: ['ltbOther'], filter: m[1] !== undefined || /^a (creature )?token/.test(m[0]) ? { token: true, kind: m[1] ? 'creature' : null, ctrl: 'you', other: true } : { kind: m[4] === 'creature' ? 'creature' : null, nontoken: !!m[3], ctrl: 'you', other: true } })],
     [/^~ dies$|^~ is put into a graveyard from the battlefield$/, () => ({ event: ['dies'] })],
     // Wicked Role: "when this token is put into a graveyard" (a token only gets there from the battlefield)
     [/^~ is put into a graveyard$/, () => ({ event: ['dies'] })],
@@ -2308,7 +2322,7 @@
     [/^(?:a|an|another) (nontoken )?([a-z]+) you control becomes tapped$/, (m, x, line) => ({ event: ['tappedOther'], filter: { kind: m[2], nontoken: !!m[1], other: /^another /.test(m[0]), ctrl: 'you' } })],
     // Forbidden Orchard; Mana Reflection-style "whenever you tap a Forest for mana"
     [/^you tap ~ for mana$/, () => ({ event: ['tappedMana'] })],
-    [/^(you|a player) taps? an? (land|island|forest|swamp|mountain|plains|creature|artifact|permanent) for mana$/, (m) => ({ event: ['tappedManaAny'], filter: { mine: m[1] === 'you', kind: m[2] === 'permanent' ? null : m[2] } })],
+    [/^(you|a player|an opponent) taps? an? (land|island|forest|swamp|mountain|plains|creature|artifact|permanent) for mana$/, (m) => ({ event: ['tappedManaAny'], filter: Object.assign({ mine: m[1] === 'you', kind: m[2] === 'permanent' ? null : m[2] }, m[1] === 'an opponent' ? { opp: true } : {}) })],
     [/^one or more other creatures die$/, () => ({ event: ['diesOther'], filter: { kind: 'creature', other: true }, batch: true })],
     [/^one or more (other )?(nontoken )?creatures you control die$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you' }, batch: true })],
     [/^one or more creatures you control deal combat damage to a player$/, () => ({ event: ['youCombatDamage'] })],
@@ -2454,7 +2468,7 @@
     // "when ~ enters, support N" (CR 701.41): a permanent's support counts only other creatures
     body = body.replace(/(^|\.\s)support (one|two|three|four|five|\d)(?=$|\.)/, (m, pre, n) => `${pre}put a +1/+1 counter on each of up to ${({ 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five' })[n] || n} other target creatures`);
     // "it" and "that creature" in "whenever a creature you control enters/dies/attacks" mean the one that did
-    const evHint = (!/^~ /.test(cond) && !trig.attached && trig.event.some(e => e === 'etbOther' || e === 'diesOther' || e === 'attackOther' || e === 'discard') && !trig.batch) || (trig.attached && trig.event.includes('attack')) ? { last: 'ev' } : null;   // Genji Glove: "untap it" is the equipped creature that attacked
+    const evHint = (!/^~ /.test(cond) && !trig.attached && trig.event.some(e => e === 'etbOther' || e === 'diesOther' || e === 'attackOther' || e === 'discard' || (e === 'tappedManaAny' && trig.filter && trig.filter.opp)) && !trig.batch) || (trig.attached && trig.event.includes('attack')) ? { last: 'ev' } : null;   // Genji Glove: "untap it" is the equipped creature that attacked
     let effHint = /^~ /.test(cond) ? Object.assign({ last: 'self' }, hint || {}) : evHint ? Object.assign(evHint, hint || {}) : hint;
     if (trig.event.includes('attachedDies')) effHint = Object.assign({}, effHint || {}, { attachedEv: true });
     if (trig.event.includes('cast') || trig.event.includes('oppCast')) effHint = Object.assign({}, effHint || {}, { castEv: true });
@@ -2999,7 +3013,7 @@
     if ((m = /^(enchanted|equipped) creature (?:gets ([+-]\d+)\/([+-]\d+) and )?loses (flying|reach|trample|haste|vigilance|lifelink|deathtouch|menace|first strike|double strike|hexproof|indestructible)$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'attached', p: m[2] ? +m[2] : 0, t: m[3] ? +m[3] : 0, kws: [], lose: [m[4]] }, status: 'auto' };
     if ((m = /^(enchanted|equipped) creature gets ([+-]\d+)\/([+-]\d+)(?: and has (.+))?$/.exec(line))) { const kws = m[4] ? kwSplit(m[4]) : []; return { kind: 'static', text: line, buff: { who: 'attached', p: +m[2], t: +m[3], kws }, status: m[4] && !kws.length ? 'assist' : 'auto' }; }
     if ((m = /^(enchanted|equipped) creature has (.+)$/.exec(line))) { const kws = kwSplit(m[2]); return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws }, status: kws.length ? 'auto' : 'manual' }; }
-    if (/^enchanted creature can't attack or block(?:, and its activated abilities can't be activated)?$/.test(line)) return { kind: 'static', text: line, restrict: { who: 'attached', cantAttack: true, cantBlock: true }, status: /activated/.test(line) ? 'assist' : 'auto' };
+    if (/^enchanted creature can't attack or block(?:, and its activated abilities can't be activated)?$/.test(line)) return { kind: 'static', text: line, restrict: Object.assign({ who: 'attached', cantAttack: true, cantBlock: true }, /activated/.test(line) ? { noAct: true } : {}), status: 'auto' };
     // Bloodthirsty Blade, Shiny Impetus: "enchanted/equipped creature gets +2/+0 and is goaded" (CR 701.15)
     if ((m = /^(?:enchanted|equipped) creature (?:gets ([+-]\d+)\/([+-]\d+) and )?is goaded$/.exec(line))) return { kind: 'static', text: line, buff: m[1] ? { who: 'attached', p: +m[1], t: +m[2], kws: [] } : undefined, restrict: { who: 'attached', goaded: true }, status: 'auto' };
     if (/^enchanted creature can't attack$/.test(line)) return { kind: 'static', text: line, restrict: { who: 'attached', cantAttack: true }, status: 'auto' };
@@ -3112,6 +3126,8 @@
       // Sakashima of a Thousand Faces: "except it has ~'s other abilities" (CR 707.9b)
       ex = ex.replace(/(?:,? and )?it has ~'s other abilities/, () => { clone.keepOwn = true; return ''; });
       // Mockingbird: "it's a Bird in addition to its other types and it has flying"
+      // Phantasmal Image: "and it has \"when ~ becomes the target of a spell or ability, sacrifice it.\"" (a granted ability is part of the copy, CR 707.9a)
+      ex = ex.replace(/(?:,? and )?it has "([^"]+)"/, (_, q) => { clone.addOracle = q.replace(/~/g, 'this creature').replace(/^\w/, ch => ch.toUpperCase()); return ''; });
       ex = ex.replace(/it's an? ([a-z]+(?: [a-z]+)?) in addition to its other types(?:,? and it has ([a-z ]+))?/, (_, t, k) => { clone.addSub = t.split(' ').map(w => w[0].toUpperCase() + w.slice(1)).join(' '); if (k) clone.addKws = kwSplit(k); return ''; });
       if (ex.replace(/[ ,]|and/g, '')) ok = false;
       return { kind: 'static', text: line, clone, status: ok ? 'auto' : 'assist' };
