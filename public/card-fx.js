@@ -1345,6 +1345,18 @@
     const whole = String(text || '').trim().replace(/\.$/, '');
     // Sevinne's Reclamation: a copy of a mass return resolves first and returns the same cards, so the original finds nothing more (CR 707.10)
     if (/^return all permanent cards with mana value \d+ or less from your graveyard to the battlefield\. if (?:~|this spell) was cast from a graveyard, you may copy (?:~|this spell)(?: and may choose a new target for the copy)?$/.test(whole)) sents.splice(1);
+    // Conduit of Worlds: cast a permanent card from your graveyard only if it's your first spell this turn, then no more spells this turn
+    if (/^choose target nonland permanent card in your graveyard\. if you haven't cast a spell this turn, you may cast that card\. if you do, you can't cast additional spells this turn$/.test(whole)) {
+      eff.targets.push({ kinds: ['card'], ctrl: 'you', adj: ['nonland'], cardTypes: ['permanent'], zone: 'graveyard' });
+      eff.ops.push({ op: 'conduitCast', to: { t: 0 } });
+      eff.status = 'auto'; return eff;
+    }
+    // Tibalt's Trickery: counter it, then its controller mills 1-3 at random and casts the next nonland card with another name for free (CR 608.2g)
+    if (/^counter target spell\. choose 1, 2, or 3 at random\. its controller mills that many cards, then exiles cards from the top of their library until they exile a nonland card with a different name than that spell\. they may cast that card without paying its mana cost\. then they put the exiled cards on the bottom of their library in a random order$/.test(whole)) {
+      eff.targets.push({ kinds: ['spell'], ctrl: null, adj: [] });
+      eff.ops.push({ op: 'tibalt', to: { t: 0 } });
+      eff.status = 'auto'; return eff;
+    }
     // Emry, Lurker of the Loch: "choose target artifact card in your graveyard. you may cast that card this turn" (CR 601.3)
     {
       const em = /^choose target (artifact|creature|instant|sorcery|enchantment|permanent|instant or sorcery) card in your graveyard\. you may cast (?:that card|it) this turn$/.exec(whole);

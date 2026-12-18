@@ -5832,6 +5832,42 @@ const Arena = (() => {
         if (!cast) { const f = findCard(uid); if (f && f.zone === 'exile') { c.faceDown = false; moveCard(uid, seat, 'hand', { silent: true }); log(`${escapeHtml(ctx.srcName)}: ${pname(seat)} put the exiled card into ${seat === 'me' ? 'your' : 'their'} hand.`); } }
         return;
       }
+      case 'conduitCast': {
+        // Conduit of Worlds: only if you haven't cast a spell this turn; once you do, no more spells this turn
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const e = (state.fxCastLog || {})[seat];
+        if (e && e.turn === state.turn && e.all > 0) { log(`${escapeHtml(ctx.srcName)}: ${pname(seat)} already cast a spell this turn, so the card can't be cast this way.`); return; }
+        const o = fxCardsOf(fxRef(op.to, ctx))[0]; const f = o && findCard(o.uid);
+        if (!f || f.zone !== 'graveyard' || f.seat !== seat) return;
+        if (fxHuman(seat) ? !(await confirmDialog(escapeHtml(ctx.srcName), `Cast ${nm(f.card)} from your graveyard? If you do, you can't cast other spells this turn.`, 'Cast it')) : !fxCanCast(f.card, seat)) return;
+        await fxCast(f.card, seat, { fromZone: 'graveyard' });
+        const g = findCard(f.card.uid);
+        if (!g || g.zone !== 'graveyard') { state.fxNoMoreCasts = { turn: state.turn, seat, name: ctx.srcName }; log(`${pname(seat)} can't cast additional spells this turn.`); }
+        return;
+      }
+      case 'tibalt': {
+        // Tibalt's Trickery (CR 608.2c): everything after the counter happens even if the spell can't be countered
+        const o = fxCardsOf(fxRef(op.to, ctx))[0]; const f = o && findCard(o.uid);
+        if (!f || f.zone !== 'stack') return;
+        const who = f.seat, nm0 = f.card.name;
+        await fxRunOp0({ op: 'counter', to: op.to }, ctx);
+        const n = 1 + Math.floor(Math.random() * 3);
+        log(`${escapeHtml(ctx.srcName)}: chose ${n} at random.`);
+        if (!isLocalSeat(who)) { advise(`${escapeHtml(ctx.srcName)}: ${pname(who)} mills ${n}, then exiles cards from the top of their library until a nonland card not named ${escapeHtml(nm0)}. They may cast it free, then put the other exiled cards on the bottom in a random order. Ask them to do it.`, 'info'); return; }
+        fxMillLocal(who, n);
+        const lib = P(who).zones.library; const got = []; let hit = null;
+        while (lib.length) { const c = lib[0]; moveCard(c.uid, who, 'exile', { silent: true }); got.push(c); if (!typesOf(c).isLand && c.name !== nm0) { hit = c; break; } }
+        if (got.length) log(`${pname(who)} exiled ${got.map(c => nm(c)).join(', ')}.`);
+        if (hit) {
+          const yes = fxHuman(who) ? await confirmDialog(escapeHtml(ctx.srcName), `Cast ${nm(hit)} without paying its mana cost?`, 'Cast it free') : fxCanCast(hit, who);
+          if (yes) { hit.faceDown = false; await fxCast(hit, who, { fromZone: 'exile', free: true }); }
+        }
+        const rest = got.filter(c => (findCard(c.uid) || {}).zone === 'exile');
+        for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+        rest.forEach(c => moveCard(c.uid, who, 'library', { silent: true, toBottom: true }));
+        if (rest.length) log(`${pname(who)} put ${rest.length} exiled card${rest.length === 1 ? '' : 's'} on the bottom of ${who === 'me' ? 'your' : 'their'} library in a random order.`);
+        return;
+      }
       case 'exileUntilEach': {
         // Etali, Primal Conqueror: each player exiles from the top until a nonland card
         ctx.exiled = [];
@@ -9448,6 +9484,7 @@ const Arena = (() => {
   // Silence, Kutzil, Grand Abolisher (CR 101.2): who stops this player casting a spell right now
   function fxCastLock(seat, card) {
     if (!fxOn()) return null;
+    { const nc = state.fxNoMoreCasts; if (nc && nc.turn === state.turn && nc.seat === seat) return escapeHtml(nc.name || 'Conduit of Worlds'); }
     const s = state.fxSilence;
     if (s && s.turn === state.turn && s.seat !== seat && !(s.nonCreature && card && typesOf(card).isCreature)) return escapeHtml(s.name || 'Silence');
     // Teferi, Time Raveler: opponents cast only at sorcery speed (CR 307.1)
