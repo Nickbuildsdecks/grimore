@@ -187,6 +187,7 @@
     ['artifact or creature', ['artifact', 'creature']],
     ['creature or enchantment', ['creature', 'enchantment']],
     ['creature or vehicle', ['creature', 'vehicle']],
+    ['creature or land', ['creature', 'land']],
     ['artifact or land', ['artifact', 'land']],
     ['permanent card', ['card'], null, { cardTypes: ['permanent'] }],
     ['creature card', ['card'], null, { cardTypes: ['creature'] }],
@@ -385,7 +386,7 @@
     if (/^(each|all) players?$/.test(g)) return { each: 'player' };
     if (/^each other player$/.test(g)) return { each: 'opponent' };
     if (/^you$/.test(g)) return 'you';
-    const m = /^(?:(?:each|all) )?(other )?((?:non\w+ |tapped |untapped |attacking |blocking |white |blue |black |red |green |colorless |multicolored |legendary |token |artifact (?=creatures?\b)|enchantment (?=creatures?\b))*)(creatures?|planeswalkers?|permanents?|artifacts?|enchantments?|lands?|nonland permanents?|creatures? and planeswalkers?|creatures? and each player|creatures? and each planeswalker|other creatures?|permanents)(?: (you control|you don't control|your opponents control|an opponent controls|target player controls|target opponent controls|defending player controls|that player controls|@t\d+ controls))?( with (?:power|toughness|mana value) \d+ or (?:less|greater)| with flying| without flying)?$/.exec(g);
+    const m = /^(?:(?:each|all) )?(other )?((?:non\w+ |tapped |untapped |attacking |blocking |white |blue |black |red |green |colorless |multicolored |legendary |token |artifact (?=creatures?\b)|enchantment (?=creatures?\b))*)(creatures?|planeswalkers?|permanents?|artifacts?|enchantments?|lands?|nonland permanents?|creatures? and planeswalkers?|creatures? and each player|creatures? and each planeswalker|other creatures?|permanents)(?: (you control|you don't control|your opponents control|an opponent controls|target player controls|target opponent controls|defending player controls|that player controls|@t\d+ controls))?( with (?:power|toughness|mana value) \d+ or (?:less|greater)| with (?:flying|decayed|deathtouch|lifelink|trample|haste|vigilance|reach|menace|defender)| without flying)?$/.exec(g);
     if (!m) return null;
     const what = m[3];
     const grp = { each: /planeswalker/.test(what) && !/creature/.test(what) ? 'planeswalker' : /creature/.test(what) ? 'creature' : /artifact/.test(what) ? 'artifact' : /enchantment/.test(what) ? 'enchantment' : /^lands?$/.test(what) ? 'land' : 'permanent', adj: m[2].trim() ? m[2].trim().split(' ') : [] };
@@ -396,7 +397,7 @@
     if (m[4] === 'that player controls') grp.ctrlThat = true;
     else if (/^@t\d+ controls$/.test(m[4] || '')) grp.ofT = +/\d+/.exec(m[4])[0];
     else if (m[4]) grp.ctrl = /you control/.test(m[4]) && !/don't/.test(m[4]) ? 'you' : 'opp';
-    if (m[5]) { const r = /(power|toughness|mana value) (\d+) or (less|greater)/.exec(m[5]); if (r) grp[{ power: 'pow', toughness: 'tou', 'mana value': 'mv' }[r[1]] + (r[3] === 'less' ? 'Max' : 'Min')] = +r[2]; if (/with flying/.test(m[5])) grp.withKw = 'flying'; if (/without flying/.test(m[5])) grp.withoutKw = 'flying'; }
+    if (m[5]) { const r = /(power|toughness|mana value) (\d+) or (less|greater)/.exec(m[5]); if (r) grp[{ power: 'pow', toughness: 'tou', 'mana value': 'mv' }[r[1]] + (r[3] === 'less' ? 'Max' : 'Min')] = +r[2]; { const wk = / with (flying|decayed|deathtouch|lifelink|trample|haste|vigilance|reach|menace|defender)$/.exec(m[5]); if (wk) grp.withKw = wk[1]; } if (/without flying/.test(m[5])) grp.withoutKw = 'flying'; }
     return grp;
   }
   // a reference to an object in an effect: @tN, "it", "~", "you", a group
@@ -497,6 +498,7 @@
     if (/^opponent you have$/.test(t)) return { opponents: true };
     // Chromatic Orrery: "draw a card for each color among permanents you control"
     if (/^color among permanents you control$/.test(t)) return { colorsAmong: true };
+    if (/^creature that died this turn$/.test(t)) return { diedN: true };
     // Fumigate: "you gain 1 life for each creature destroyed this way"
     if (/^(?:creature|permanent|nonland permanent|artifact|land) destroyed this way$/.test(t)) return { destroyedN: true };
     // Seasoned Pyromancer: "for each nonland card discarded this way"
@@ -558,7 +560,7 @@
     if ((m = /^(?:its|that creature's) toughness is (\d+) or (greater|less)$/.exec(t))) return m[2] === 'greater' ? { evTouMin: +m[1] } : { evTouMax: +m[1] };
     if ((m = new RegExp(`^you control (a|an|another|no|${NUM} or more|${NUM} or fewer) (.+)$`).exec(t))) {
       let what = m[4];
-      const w = / (with (?:power|toughness|mana value) \d+ or (?:less|greater)|with flying)$/.exec(what);
+      const w = / (with (?:power|toughness|mana value) \d+ or (?:less|greater)|with (?:flying|decayed|deathtouch|lifelink|trample|haste|vigilance|reach|menace|defender))$/.exec(what);
       let tail = '';
       if (w) { tail = ' ' + w[1]; what = what.slice(0, w.index); }
       if (/ you control$|commander|basic land type/.test(what)) return null;
@@ -701,7 +703,7 @@
     return true;
   }
   // protection (CR 702.16): "protection from red and from blue" is one keyword
-  const PROT_Q = '(?:white|blue|black|red|green|each color|everything|creatures|artifacts|enchantments|multicolored|monocolored|instants|sorceries|planeswalkers|the color of your choice)';
+  const PROT_Q = '(?:white|blue|black|red|green|each color|everything|creatures|artifacts|enchantments|multicolored|monocolored|instants|sorceries|planeswalkers|colorless or from the color of your choice|colorless|the color of your choice)';
   function singular(w) {
     const irr = { elves: 'elf', dwarves: 'dwarf', wolves: 'wolf', werewolves: 'werewolf', faeries: 'faerie', allies: 'ally', mice: 'mouse', foxes: 'fox', sphinxes: 'sphinx', octopuses: 'octopus', walruses: 'walrus' };
     return irr[w] || w.replace(/s$/, '');
@@ -713,7 +715,8 @@
     for (const p of s.slice(5).split(/,? and from |, from /)) {
       const q = p.trim();
       if (COLORS[q] && q !== 'colorless') out.push(COLORS[q]);
-      else if (q === 'the color of your choice') out.push('choice');
+      else if (q === 'the color of your choice' || q === 'colorless or from the color of your choice') out.push('choice');
+      else if (q === 'colorless') out.push('colorless');
       else if (q === 'each color') out.push('W', 'U', 'B', 'R', 'G');
       else if (/^(everything|creatures|artifacts|enchantments|multicolored|monocolored|instants|sorceries|planeswalkers)$/.test(q)) out.push(q);
       else if (/^[a-z]+s$/.test(q) && !/^(lands|spells|permanents|players|abilities|colors|tokens)$/.test(q)) out.push('sub:' + singular(q));
@@ -721,7 +724,7 @@
     }
     return out.length ? out : null;
   }
-  const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|fear|intimidate|skulk|indestructible|hexproof|shroud|infect|defender|prowess|changeling|ward \\{\\d+\\}|ward—pay \\d+ life|ward—discard a card|nonbasic landwalk|(?:island|swamp|forest|mountain|plains)walk|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
+  const KWLIST = `(flying|first strike|double strike|deathtouch|lifelink|trample|haste|vigilance|reach|menace|fear|intimidate|skulk|indestructible|hexproof|shroud|infect|defender|prowess|decayed|undying|persist|changeling|ward \\{\\d+\\}|ward—pay \\d+ life|ward—discard a card|nonbasic landwalk|(?:island|swamp|forest|mountain|plains)walk|protection from ${PROT_Q}(?:&from ${PROT_Q})*)`;
   const MYRIAD_TRIG = () => ({ kind: 'trigger', text: 'myriad', event: ['attack'], effect: { targets: [], ops: [{ op: 'myriad' }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
   function kwSplit(s, walk) { s = String(s).replace(/protection from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `protection from ${a}&from `).replace(/&from ([a-z ]+?)(?:,)? and from /g, (m0, a) => `&from ${a}&from `);
   // Strict: every part must be a keyword, so "gains flying and gets +2/+2" never silently drops the pump
@@ -886,6 +889,7 @@
     [/^(@t\d+|you|each opponent|that player) mills? cards equal to (.+)$/, (m, ctx) => { const w = readRef(m[1], ctx), a = readCount(m[2], ctx); return w && a ? [{ op: 'mill', who: w, amt: a }] : null; }],
     // Sanguine Bond, Exquisite Blood: "that much" is the life the event gained or lost
     // Old Gnawbone: "create that many Treasure tokens" (as much as the trigger counted)
+    [/^put that many ([a-z+\-/0-9]+) counters on ~$/, (m, ctx) => ctx.evAmt ? [{ op: 'counters', to: { self: true }, kind: m[1], amt: { evAmt: true } }] : null],
     [/^(?:you )?draw that many cards$/, (m, ctx) => ctx.evAmt ? [{ op: 'draw', who: { you: true }, amt: { evAmt: true } }] : null],
     // Pest Infestation: "create twice x ..." is two batches of x
     [/^create twice (x|that many) (.+)$/, (m, ctx) => { const ops = subOps('create ' + m[1] + ' ' + m[2], ctx); return ops && ops.length === 1 && ops[0].op === 'tokens' ? [ops[0], Object.assign({}, ops[0])] : null; }],
@@ -1066,6 +1070,7 @@
     [new RegExp(`^exile the top ${NUM} cards? of your library$`), (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileTop', amt: amount(m[1], ctx) }]; }],
     // Ragavan, Gonti: the top card of another player's library
     [/^exile the top card of (that player's|target player's|target opponent's|each opponent's|defending player's) library( face down)?$/, (m, ctx) => { const who = readRef(m[1].replace(/'s$/, ''), ctx); if (!who) return null; ctx.last = 'exiled'; return [{ op: 'exileTop', amt: { n: 1 }, who, faceDown: !!m[2] }]; }],
+    [new RegExp(`^(defending player|each opponent|target player|@t\\d+|that player) exiles? the top ${NUM} cards of their library$`), (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx); return w && a ? [{ op: 'exileTop', who: w, amt: a }] : null; }],
     [/^exile the top card of your library( face down)?$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileTop', amt: { n: 1 }, faceDown: !!m[1] }]; }],
     // Necropotence: the exiled card goes to your hand later
     [/^put (?:it|them|that card|those cards) into your hand$/, (m, ctx) => ctx.last === 'exiled' && !ctx.dig ? [{ op: 'bounce', to: { exiled: true } }] : null],
@@ -1971,6 +1976,7 @@
     [/^you put one or more ([a-z+\-/0-9]+) counters on ~$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[1], any: true } })],
     // Hollowmurk Siege: any kind of counter on a creature you control
     [/^an? counter is put on an? creature you control$/, () => ({ event: ['counterAdded'], filter: { mine: true, creature: true, anyKind: true } })],
+    [/^one or more ([a-z+\-/0-9]+) counters are put on a creature you control$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[1], mine: true, creature: true } })],
     [/^you put one or more \+1\/\+1 counters on a creature you control$/, () => ({ event: ['counterAdded'], filter: { kind: '+1/+1', mine: true, creature: true } })],
     [/^(another |~ or another |an? )?(nontoken )?(creature or artifact|artifact or creature|artifact|enchantment|land|permanent|nonland permanent) you control is put into a graveyard from the battlefield$/, (m) => ({ event: ['permToGy'], filter: { kind: { 'creature or artifact': '(?:creature|artifact)', 'artifact or creature': '(?:creature|artifact)', 'nonland permanent': '(?:creature|artifact|enchantment|planeswalker|battle)' }[m[3]] || (m[3] === 'permanent' ? null : m[3]), other: m[1] === 'another ', nontoken: !!m[2], ctrl: 'you' } })],
     // Tarrian's Soulcleaver: anyone's artifact or creature
@@ -2073,6 +2079,8 @@
     [/^(?:equipped|enchanted) creature deals combat damage to a player(?: or planeswalker)?$/, () => ({ event: ['combatDamagePlayer'], attached: true })],
     // any damage, combat or not (Curiosity, Ophidian Eye)
     [/^(?:equipped|enchanted) creature deals damage to (a player|an opponent)$/, (m) => ({ event: ['dmgPlayer'], attached: true, filter: { opp: m[1] === 'an opponent' } })],
+    // Mikaeus, the Unhallowed: "whenever a Human deals damage to you"
+    [/^an? ([a-z]+) deals damage to you$/, (m) => /^(?:source|creature|player|permanent|spell|opponent)$/.test(m[1]) ? null : ({ event: ['dmgPlayer'], filter: { toYou: true, srcSub: m[1] } })],
     [/^~ deals damage to (a player|an opponent)$/, (m) => ({ event: ['dmgPlayer'], filter: { opp: m[1] === 'an opponent' } })],
     [/^(?:equipped|enchanted) creature dies$/, () => ({ event: ['attachedDies'] })],
     [/^(?:equipped|enchanted) (?:creature|creature or planeswalker|permanent) dies or is put into exile$/, () => ({ event: ['attachedDies', 'attachedExiled'] })],
@@ -2204,7 +2212,9 @@
     let effHint = /^~ /.test(cond) ? Object.assign({ last: 'self' }, hint || {}) : evHint ? Object.assign(evHint, hint || {}) : hint;
     if (trig.event.includes('attachedDies')) effHint = Object.assign({}, effHint || {}, { attachedEv: true });
     if (trig.event.includes('cast') || trig.event.includes('oppCast')) effHint = Object.assign({}, effHint || {}, { castEv: true });   // "copy that spell": the spell that was cast
-    if (trig.batch) effHint = Object.assign({}, effHint || {}, { batchEv: true });   // "them": the batch of cards that triggered it
+    if (trig.batch) effHint = Object.assign({}, effHint || {}, { batchEv: true });
+    if (trig.filter && trig.filter.toYou) effHint = Object.assign({}, effHint || {}, { last: 'ev' });
+    if (trig.event.includes('counterAdded')) effHint = Object.assign({}, effHint || {}, { evAmt: true });   // "them": the batch of cards that triggered it
     const eff = parseEffect(body, null, effHint);
     // a triggered "add {G}{G}": the table keeps no mana pool, so the trigger tells its controller what to add (CR 605.5b)
     if (eff.status === 'none' && eff.manaOnly && /^add (?:\{[^}]+\})+$/.test(body)) { eff.ops = [{ op: 'manaNote', text: body }]; eff.status = 'auto'; }
@@ -2359,6 +2369,8 @@
     // "~ has first strike during your turn" (Razorkin Needlehead) reads the same as "during your turn, ~ has first strike"
     const dyt = /^(.+?) during (your|each opponent's|an opponent's) turn$/.exec(line);
     if (dyt && /^(?:~|creatures you control|other creatures you control|[a-z ]+ you control) (?:has|have|gets?) /.test(dyt[1])) line = (dyt[2] === 'your' ? 'during your turn, ' : "as long as it's not your turn, ") + dyt[1];
+    // Topiary Stomper: "~ can't attack or block unless you control seven or more lands" (CR 508.1c, 509.1b)
+    { const ul = new RegExp(`^(~ can't (?:attack or block|attack|block)) unless you control ${NUM} or more (lands|creatures|artifacts|enchantments|permanents)$`).exec(line); if (ul && typeof num(ul[2]) === 'number' && num(ul[2]) > 0) line = `as long as you control ${num(ul[2]) - 1} or fewer ${ul[3]}, ${ul[1]}`; }
     // Wayward Swordtooth: "~ can't attack or block unless you have the city's blessing"
     { const ub = /^(~ can't (?:attack or block|attack|block)) unless you have the city's blessing$/.exec(line); if (ub) line = "as long as you don't have the city's blessing, " + ub[1]; }
     let cm = /^as long as (.+?), (.+)$/.exec(line) || /^during your turn, (.+)$/.exec(line) || /^(.+) as long as (.+)$/.exec(line);
@@ -2563,6 +2575,8 @@
     if (/^your opponents can't cast spells from anywhere other than their hands$/.test(line)) return { kind: 'static', text: line, oppCastHandOnly: true, status: 'auto' };
     // Teferi, Time Raveler (CR 307.1)
     if (/^each opponent can cast spells only any time they could cast a sorcery$/.test(line)) return { kind: 'static', text: line, oppSorceryOnly: true, status: 'auto' };
+    if (/^equipped creature gets \+1\/\+1 for each color among permanents you control$/.test(line)) return { kind: 'static', text: line, buff: { who: 'attached', p: 1, t: 1, kws: [], perColors: true }, status: 'auto' };
+    if (/^as long as ~ is attached to a creature, your opponents can't cast spells during your turn$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', whenAttached: true, status: 'auto' };
     if (/^your opponents can't cast spells during your turn$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', status: 'auto' };
     if (/^during your turn, your opponents can't cast spells or activate abilities of artifacts, creatures, (?:or enchantments|enchantments, or planeswalkers)$/.test(line)) return { kind: 'static', text: line, oppCastLock: 'yourTurn', oppAbilityLock: /planeswalkers$/.test(line) ? 'yourTurn' : 'yourTurnNoPw', status: 'auto' };   // tapping an artifact or creature for mana is stopped at the tap too
     // Murktide Regent: "~ enters with a +1/+1 counter on it for each instant and sorcery card exiled with it" (the cards it delved)
@@ -2655,6 +2669,9 @@
       const sub = m[2].trim();
       const colorWords = sub.split(' ').filter(w => COLORS[w]);
       if (sub && !colorWords.length && sub.split(' ').length > 1) return null;
+      // Mikaeus, the Unhallowed: "other non-Human creatures"; "nontoken", "nonartifact", "nonblack"
+      const nm0 = /^non([a-z]+)$/.exec(sub);
+      if (nm0) { const w = nm0[1]; const ex = w === 'token' ? { nontoken: true } : COLORS[w] ? { notColor: COLORS[w] } : /^(artifact|enchantment|legendary|land)$/.test(w) ? { notType: w } : { notSubtype: w }; return { kind: 'static', text: line, buff: Object.assign({ who: 'mine', other: !!m[1], subtype: null, color: null, p: +m[3], t: +m[4], kws }, ex), status: m[5] && !kws.length ? 'assist' : 'auto' }; }
       return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], subtype: sub && !colorWords.length ? sub : null, color: colorWords.length ? COLORS[colorWords[0]] : null, p: +m[3], t: +m[4], kws }, status: m[5] && !kws.length ? 'assist' : 'auto' };
     }
     // creature-type lords written with the plural type: "other elves you control get +1/+1", "saprolings you control get +2/+2 and have haste"
@@ -2670,6 +2687,11 @@
     if ((m = /^(other )?creatures you control have (.+)$/.exec(line))) { const kws = kwSplit(m[2]); return kws.length ? { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws }, status: 'auto' } : null; }
     // Kodama of the West Tree: modified means it has a counter, an Equipment, or your Aura (CR 700.9)
     if ((m = /^(other )?modified creatures you control have (.+)$/.exec(line))) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], modified: true, p: 0, t: 0, kws }, status: 'auto' }; }
+    // Saryth: "other tapped creatures you control have deathtouch", "other untapped creatures you control have hexproof"
+    if ((m = /^(other )?(tapped|untapped) creatures you control have (.+)$/.exec(line))) { const kws = kwSplit(m[3]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws, tapped: m[2] === 'tapped' }, status: 'auto' }; }
+    // Teysa Karlov: "creature tokens you control have vigilance and lifelink"
+    if ((m = /^creature tokens you control have (.+)$/.exec(line))) { const kws = kwSplit(m[1]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: false, p: 0, t: 0, kws, token: true }, status: 'auto' }; }
+    if (/^if a creature dying causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDoubleEv: { dies: true }, status: 'auto' };
     // Cyberdrive Awakener: "other artifact creatures you control have flying"; one creature type, card type or color
     if ((m = /^(other )?([a-z]+) creatures you control have (.+)$/.exec(line)) && !/^(?:modified|attacking|blocking|tapped|untapped|token|nontoken|equipped|enchanted|nonartifact|noncreature|non[a-z]+)$/.test(m[2])) {
       const kws = kwSplit(m[3]);
@@ -3045,6 +3067,8 @@
           // myriad (CR 702.116): for each other opponent, you may create a token copy tapped and attacking that player, exiled at end of combat
           if (k.name === 'myriad') { k.status = 'auto'; out.triggers.push(MYRIAD_TRIG()); }
           // dethrone (CR 702.105): whenever it attacks the player with the most life or tied for most life, put a +1/+1 counter on it
+          // decayed (CR 702.147): it can't block, and when it attacks, it's sacrificed at end of combat
+          if (k.name === 'decayed') { k.status = 'auto'; out.statics.push({ kind: 'static', text: 'decayed', self: { cantBlock: true }, status: 'auto' }); out.triggers.push({ kind: 'trigger', text: 'decayed', event: ['attack'], effect: { targets: [], ops: [{ op: 'delayed', when: 'endCombat', text: 'decayed — sacrifice it at end of combat', ops: [{ op: 'sacSelf' }] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); }
           if (k.name === 'dethrone') { k.status = 'auto'; out.triggers.push({ kind: 'trigger', text: 'dethrone', event: ['attack'], ifCond: { attackingMostLife: true }, effect: { targets: [], ops: [{ op: 'counters', to: { self: true }, kind: '+1/+1', amt: { n: 1 } }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true }); }
           if (k.name === 'exalted') out.triggers.push({ kind: 'trigger', text: 'exalted', event: ['youAttack'], filter: { alone: true }, effect: { targets: [], ops: [{ op: 'pump', to: { ev: true }, p: 1, t: 1, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           if (k.name === 'bushido' && /^\d+$/.test(k.param)) out.triggers.push({ kind: 'trigger', text: 'bushido ' + k.param, event: ['block', 'blocked'], effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: +k.param, t: +k.param, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
