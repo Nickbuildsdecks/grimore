@@ -28,7 +28,7 @@
     indestructible: 'auto', hexproof: 'auto', shroud: 'auto', flash: 'auto', prowess: 'auto',
     menace: 'auto', infect: 'auto', changeling: 'auto', enchant: 'auto', equip: 'auto', cycling: 'auto',
     ward: 'auto', flashback: 'auto', harmonize: 'auto', undying: 'auto', persist: 'auto', toxic: 'auto', wither: 'auto',
-    convoke: 'none', delve: 'auto', improvise: 'none', affinity: 'none', 'split second': 'none',
+    convoke: 'auto', delve: 'auto', improvise: 'auto', affinity: 'none', 'split second': 'none',
     devoid: 'none', 'can\'t be countered': 'none',
     hideaway: 'manual', protection: 'assist', kicker: 'assist', multikicker: 'assist', exalted: 'auto', landfall: 'auto',
     cascade: 'manual', storm: 'auto', annihilator: 'auto', crew: 'assist', ninjutsu: 'auto', 'commander ninjutsu': 'auto',
@@ -1159,6 +1159,8 @@
     // connive (CR 701.50): draw, then discard; a nonland discard puts a +1/+1 counter on it
     // connive N (CR 701.50e): Spymaster's Vault
     [new RegExp(`^(~|it|@t\\d+|target creature you control) connives ${NUM}$`), (m, ctx) => { const r = m[1] === '~' || m[1] === 'it' ? { self: true } : readRef(m[1], ctx); const a = amount(m[2], ctx); return r && a ? [{ op: 'connive', to: r, amt: a }] : null; }],
+    // Lethal Scheme: each creature tapped to convoke it connives
+    [/^each creature that convoked ~ connives$/, () => [{ op: 'connive', to: { convoked: true }, each: true }]],
     [/^(?:(~|it|target creature you control) )?connives?$/, (m, ctx) => { const r = !m[1] || m[1] === '~' || m[1] === 'it' ? { self: true } : readRef(m[1], ctx); return r ? [{ op: 'connive', to: r }] : null; }],
     [/^permanents your opponents control lose hexproof and indestructible until end of turn$/, () => [{ op: 'shadowspear' }]],
     // Arcane Lighthouse
@@ -1655,6 +1657,8 @@
       if (/^the flashback cost is equal to its mana cost$/.test(s) && eff.ops.some(o => o.op === 'grantFlashback' || o.op === 'grantFlashbackAll')) continue;
       // Tezzeret, Cruel Captain's emblem: "if it's not a creature, it becomes a 0/0 Robot artifact creature" (no duration: it lasts, CR 611.2a)
       { const ab = /^if it's not a creature, it becomes an? (\d+)\/(\d+) ([a-z]+) artifact creature$/.exec(s); if (ab) { const to = readRef('it', ctx); if (to) { eff.ops.push({ op: 'animatePerm', to, p: +ab[1], t: +ab[2], subs: [ab[3]], ifNotCreature: true }); continue; } } }
+      // Kambal, Profiteering Mayor: a tapped token copy of each token in the batch that triggered it
+      if (/^for each of them, create a tapped token that's a copy of it$/.test(s)) { eff.ops.push({ op: 'copyToken', to: { evBatch: true }, amt: { n: 1 }, tapped: true }); ctx.last = 'created'; continue; }
       // Twinflame: "for each of them, create a token that's a copy of that creature" (one copy per target)
       if (/^for each of (?:them|those creatures), create a token that's a copy of (?:that creature|it)$/.test(s)) { const to = readRef('them', ctx); if (to) { eff.ops.push({ op: 'copyToken', to, amt: { n: 1 } }); ctx.last = 'created'; continue; } }
       // Ugin, the Ineffable: you may look at a card you exiled face down (CR 406.3), so "and look at it" needs nothing more
@@ -2058,7 +2062,7 @@
     [/^you create or sacrifice a token$/, () => ({ event: ['etbOther', 'sacrifice'], filter: { token: true, ctrl: 'you', mine: true } })],
     [/^you sacrifice a token$/, () => ({ event: ['sacrifice'], filter: { token: true, mine: true } })],
     // Welcoming Vampire
-    [/^one or more (creature |artifact )?tokens you control enter(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: Object.assign({ ctrl: 'you', token: true }, m[1] ? { kind: m[1].trim() } : {}), batch: true })],
+    [/^one or more (creature |artifact )?tokens (you|your opponents|an opponent) controls? enter(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: Object.assign({ ctrl: m[2] === 'you' ? 'you' : 'opp', token: true }, m[1] ? { kind: m[1].trim() } : {}), batch: true })],
     [/^one or more (other )?creatures (?:you control )?with mana value (\d+) or (less|greater) (?:you control )?enter(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: Object.assign({ kind: 'creature', ctrl: 'you', other: !!m[1] }, m[3] === 'less' ? { mvMax: +m[2] } : { mvMin: +m[2] }), batch: true })],
     [/^one or more (other )?creatures (?:you control )?with power (\d+) or less (?:you control )?enter(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', other: !!m[1], powMax: +m[2] }, batch: true })],
     [/^you gain life$/, () => ({ event: ['lifeGain'] })],
