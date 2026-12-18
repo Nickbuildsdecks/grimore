@@ -3761,6 +3761,7 @@ const Arena = (() => {
     if (!bt.isCreature || blocker.tapped || bt.cantBlock || at.isUnblockable) return false;
     if (at.hasFlying && !bt.hasFlying && !bt.hasReach) return false;
     if (state.groundNoBlockTurn === state.turn && !bt.hasFlying) return false;
+    if (FX && fxOn() && (blocker.cmc || 0) % 2 === 0) { const bs = fxCtrlOf(blocker.uid); if (bs && fxOppsOf(bs).map(P).filter(Boolean).some(p => p.zones.battlefield.some(x => !x.faceDown && ((fxOf(x) || {}).statics || []).some(st => st.oppBlockEven)))) return false; }
     return !fxEvasion(blocker, attacker);
   }
   // evasion beyond flying (CR 702.14 landwalk, 702.36 fear, 702.13 intimidate, 702.28 shadow,
@@ -4788,13 +4789,23 @@ const Arena = (() => {
   var isLocalSeat = (seat) => !!(P(seat) && !P(seat).isRemote);
   var fxOn = () => !!FX && settings.rulesMode !== 'off' && settings.autoCards !== false;
 
+  // Blood Moon (CR 305.7): a nonbasic land on the battlefield has only "{T}: Add {R}" while one is out
+  const MOON_RE = /(?:^|\n)nonbasic lands are mountains\.?(?:$|\n)/i;
+  function fxMoonedLand(c, tl) {
+    if (!/\bland\b/i.test(tl) || /\bbasic\b/i.test(tl) || !state || !state.players) return false;
+    const ps = Object.values(state.players);
+    if (!ps.some(p => p.zones.battlefield.includes(c))) return false;
+    return ps.some(p => p.zones.battlefield.some(x => !x.faceDown && x !== c && MOON_RE.test(String((faceOf(x) || {}).oracle || x.oracle || ''))));
+  }
   function fxOf(c) {
     if (!FX || !c || c.faceDown || c.isAbility) return null;
     const f = faceOf(c);
-    const oracle = f.oracle != null ? f.oracle : c.oracle;
+    let oracle = f.oracle != null ? f.oracle : c.oracle;
     if (!oracle || /\n\/\/\n/.test(oracle)) return null;          // split and adventure cards stay by hand
+    let tl0 = f.typeLine || c.typeLine || '';
+    if (fxMoonedLand(c, tl0)) { oracle = '({T}: Add {R}.)'; tl0 = 'Land — Mountain'; }
     let a;
-    try { a = FX.analyze({ name: f.name || c.name, oracle, typeLine: f.typeLine || c.typeLine || '' }); } catch (e) { return null; }
+    try { a = FX.analyze({ name: f.name || c.name, oracle, typeLine: tl0 }); } catch (e) { return null; }
     // a Class has only the abilities of the levels it has reached, and can gain only the next level (CR 716.2)
     if (a && a.classMax) {
       const lv = c.classLevel || 1;
@@ -4882,8 +4893,8 @@ const Arena = (() => {
             if (!isLocalSeat(s2) || (!b.perms && !isCreature(c))) return;
             if (b.who === 'mine' && s2 !== seat) return;
             if (b.who === 'theirs' && s2 === seat) return;
-            if (b.other && c.uid === src.uid) return;
             const tl = fxTypeLine(c).toLowerCase();
+            if (b.other && c.uid === src.uid && !(b.selfIfSub && new RegExp(`\\b${b.selfIfSub}s?\\b`).test(tl))) return;
             if (subT && !new RegExp(`\\b(?:${subT.split('|').map(x => x.replace(/s$/, '')).join('|')})s?\\b`).test(tl)) return;
             const colC = b.color === '@chosen' ? ({ white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' })[String(src.chosen || '').toLowerCase()] : b.color;
             if (b.color === '@chosen' && !colC) return;
@@ -6488,6 +6499,13 @@ const Arena = (() => {
         }
         return;
       }
+      case 'keepN': {
+        for (const pl of fxPlayersOf(fxRef(op.who, ctx))) {
+          if (!isLocalSeat(pl.seat)) { fxRemote(pl, 'keepN', { by: ctx.srcName || '', n: op.n, upTo: op.upTo ? 1 : 0 }); continue; }
+          await fxKeepNLocal(pl.seat, op.n, ctx.srcName || 'It', !!op.upTo);
+        }
+        return;
+      }
       case 'keepEachType': {
         for (const pl of fxPlayersOf(fxRef(op.who, ctx))) {
           const kopt = op.types ? { only: !!op.only, counter: op.counter || '', vow: !!op.vow } : null;
@@ -7950,6 +7968,25 @@ const Arena = (() => {
         requestRender(); return;
       }
       case 'speedUp': { const p = P(ctx.controller); if (p && p.speed != null && p.speed < 4) { p.speed += 1; log(`${pposs(ctx.controller, true)} speed increased to ${p.speed}.`); if (p.speed === 4) advise(`${ctx.controller === 'me' ? 'Your' : escapeHtml(p.name) + "'s"} speed is 4: max speed abilities are on.`, 'info', '702.178'); requestRender(); } return; }
+      case 'silencePlayer':
+        for (const pl of fxPlayersOf(fxRef(op.who, ctx))) {
+          state.fxSilenceP = (state.fxSilenceP || []).filter(x => x.turn === state.turn).concat([{ turn: state.turn, seat: pl.seat, name: ctx.srcName }]);
+          if (!isLocalSeat(pl.seat)) fxRemote(pl, 'silenceYou', { by: String(ctx.srcName || '').slice(0, 80) });
+          log(`${escapeHtml(ctx.srcName)}: ${pname(pl.seat)} can't cast spells this turn.`);
+        }
+        return;
+      case 'untapAttacked': {
+        let n = 0;
+        Object.keys(state.players).forEach(s2 => { if (!isLocalSeat(s2) || !P(s2)) return; P(s2).zones.battlefield.forEach(x => { if (x.tapped && x._attackedTurn === state.turn && typesOf(x).isCreature) { setTapped(x, false); n++; } }); });
+        log(`${escapeHtml(ctx.srcName)}: untapped ${n} creature${n === 1 ? '' : 's'} that attacked this turn.`);
+        return;
+      }
+      case 'noAttacksTurn':
+        state.fxNoAttack = { turn: state.turn, name: ctx.srcName };
+        Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'noAttacks', by: String(ctx.srcName || '').slice(0, 80) }); });
+        log(`${escapeHtml(ctx.srcName)}: creatures can't attack this turn.`);
+        requestRender();
+        return;
       case 'silence':
         state.fxSilence = { turn: state.turn, seat: ctx.controller, name: ctx.srcName, nonCreature: !!op.nonCreature };
         Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'silence', by: String(ctx.srcName || '').slice(0, 80), nc: op.nonCreature ? 1 : 0 }); });
@@ -8736,6 +8773,20 @@ const Arena = (() => {
     const p = P(def); if (!p) return null;
     const want = String(st.atkUnlessDef).toLowerCase().replace(/s$/, '');
     return p.zones.battlefield.some(o => new RegExp(`\\b${want}s?\\b`).test(fxTypeLine(o).toLowerCase())) ? null : want;
+  }
+  // Archfiend of Depravity: keep up to N creatures, sacrifice the other creatures
+  async function fxKeepNLocal(seat, n, by, upTo) {
+    const p = P(seat); if (!p) return 0;
+    const pool = p.zones.battlefield.filter(c => typesOf(c).isCreature);
+    let keep;
+    if (pool.length <= n && !upTo) keep = pool.map(c => c.uid);
+    else if (fxHuman(seat)) { const got = await fxPick({ title: `${by}: choose ${upTo ? 'up to ' : ''}${n} creature${n === 1 ? '' : 's'} to keep`, sub: 'Every other creature you control is sacrificed.', cards: pool.map(card => ({ card })), min: upTo ? 0 : Math.min(n, pool.length), max: Math.min(n, pool.length), ok: 'Keep', allowCancel: false }); keep = got || pool.slice().sort((a, b) => fxWorst(b, a)).slice(0, n).map(c => c.uid); }
+    else keep = pool.slice().sort((a, b) => fxWorst(b, a)).slice(0, n).map(c => c.uid);
+    const ks = new Set(keep);
+    const gone = pool.filter(c => !ks.has(c.uid));
+    gone.forEach(c => { moveCard(c.uid, c.owner || seat, 'graveyard', { silent: true }); fxSacrificed(seat, c); });
+    log(`${pname(seat)} kept ${ks.size} creature${ks.size === 1 ? '' : 's'} and sacrificed ${gone.length} (${escapeHtml(by)}).`);
+    return gone.length;
   }
   async function fxKeepEachTypeLocal(seat, types, by, opt) {
     const p = P(seat); if (!p) return 0;
@@ -10285,6 +10336,9 @@ const Arena = (() => {
     { const nc = state.fxNoMoreCasts; if (nc && nc.turn === state.turn && nc.seat === seat) return escapeHtml(nc.name || 'Conduit of Worlds'); }
     const s = state.fxSilence;
     if (s && s.turn === state.turn && s.seat !== seat && !(s.nonCreature && card && typesOf(card).isCreature)) return escapeHtml(s.name || 'Silence');
+    { const sp = (state.fxSilenceP || []).find(x => x.turn === state.turn && x.seat === seat); if (sp) return escapeHtml(sp.name || 'a spell'); }
+    // Void Winnower: a spell with an even mana value (an {X} spell is judged by the X chosen, so it isn't stopped here)
+    if (card && !/\{x\}/i.test(String((faceOf(card) || {}).manaCost || card.manaCost || '')) && (card.cmc || 0) % 2 === 0) { const vw = fxOppsOf(seat).map(P).filter(Boolean).flatMap(p => p.zones.battlefield).find(x => !x.faceDown && ((fxOf(x) || {}).statics || []).some(st => st.oppCastEven)); if (vw) return nm(vw); }
     // Teferi, Time Raveler: opponents cast only at sorcery speed (CR 307.1)
     if (!(state.activeSeat === seat && MAIN_PHASES.includes(state.phase) && state.stack.length === 0)) { const tf = fxOppsOf(seat).map(P).filter(Boolean).flatMap(p => p.zones.battlefield).find(x => !x.faceDown && ((fxOf(x) || {}).statics || []).some(st => st.oppSorceryOnly)); if (tf) return nm(tf); }
     const act = state.activeSeat;
@@ -10572,7 +10626,7 @@ const Arena = (() => {
       log(`${nm(perm)} is exerted. It won't untap during its controller's next untap step.`);
       if (!(trig.effect.ops || []).length) return;
     }
-    const extra = { evBatch: ev.batchUids || null, evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evNoMana: !!ev.noMana, x: ev.name === 'etb' && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, castIS: ev.nIS || 0, evMv: ev.mv || 0, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), evAmt: ev.amt || ev.n || 0, evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: ev.name === 'oppUnblockedYou' ? ev.attSeat || null : trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
+    const extra = { evBatch: ev.batchUids || null, evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evNoMana: !!ev.noMana, x: (ev.name === 'etb' || ev.name === 'castSelf') && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, castIS: ev.nIS || 0, evMv: ev.mv || 0, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), evAmt: ev.amt || ev.n || 0, evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: ev.name === 'oppUnblockedYou' ? ev.attSeat || null : trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
     // a modal trigger chooses its modes as it goes on the stack (CR 700.2b)
     if (trig.effect.modal) {
       const picks = await fxChooseModes(trig.effect.modal, perm, seat, name);
@@ -10673,7 +10727,7 @@ const Arena = (() => {
       if (n > 0) for (let i = 0; i < cfx.storm; i++) fxPushAbility(c, seat, { ops: [{ op: 'storm', uid: c.uid, n }], targets: [], text: `Storm: copy it ${n} time${n === 1 ? '' : 's'}` }, [], { kindLabel: 'storm trigger' });
     }
     // "when you cast this spell" (Kozilek, Emrakul): the trigger goes on the stack above the spell (CR 603.2)
-    if (cfx) for (const tr of (cfx.triggers || [])) if ((tr.event || []).includes('castSelf')) fxPutTrigger(c, seat, tr, Object.assign({ name: 'castSelf' }, ev)).catch(e => console.warn(e));
+    if (cfx) for (const tr of (cfx.triggers || [])) if ((tr.event || []).includes('castSelf')) fxPutTrigger(c, seat, tr, Object.assign({ name: 'castSelf', x: x || 0 }, ev)).catch(e => console.warn(e));
     fxEvent('cast', ev);
     fxEvent('oppCast', ev);
     // "whenever ~ becomes the target of a spell" (Goldspan Dragon): targets were chosen as the spell was cast (CR 601.2c)
@@ -11559,6 +11613,7 @@ const Arena = (() => {
       case 'mill': fxMillLocal('me', int(d.n, 0, 60)); done(`you milled ${int(d.n, 0, 60)}.`); return;
       case 'gyToBottom': fxGyToBottomLocal('me'); done('your graveyard went to the bottom of your library.'); return;
       case 'sacAll': { const n = fxSacAllLocal('me', str(d.kind, 40) || 'permanent', !!d.colored); done(`you sacrificed ${n} permanent${n === 1 ? '' : 's'}.`); return; }
+      case 'keepN': fxKeepNLocal('me', int(d.n, 0, 20), str(d.by, 80) || 'It', !!d.upTo).then(() => done('you kept some creatures and sacrificed the rest.')); return;
       case 'keepEachType': { const kty = Array.isArray(d.ty) ? d.ty.filter(t => FX_PERM_TYPES.includes(t)).slice(0, 6) : null; const ko = kty && kty.length && d.kopt ? { only: !!d.kopt.only, counter: /^[a-z]{1,16}$/.test(String(d.kopt.counter || '')) ? d.kopt.counter : '', vow: !!d.kopt.vow, caster: slot } : null; fxKeepEachTypeLocal('me', kty && kty.length ? kty : FX_PERM_TYPES, str(d.by, 80) || 'their card', ko).then(n => done(`made you keep one permanent of each type and sacrifice the rest (${n}).`)); return; }
       case 'shuffleGraveIn': fxShuffleGraveLocal('me'); done('you shuffled your graveyard into your library.'); return;
       case 'twister': { const n = int(d.n, 0, 20); fxTwisterLocal('me', n); done(`made you shuffle your hand and graveyard into your library and draw ${n}.`); return; }
@@ -11586,6 +11641,8 @@ const Arena = (() => {
       case 'fog': { const had = state.fogTurn === state.turn && !(state.fogExcept && state.fogExcept.turn === state.turn); state.fogTurn = state.turn; if (!d.ex) state.fogExcept = null; else if (!had) state.fogExcept = { turn: state.turn, sub: String(d.ex).toLowerCase().replace(/[^a-z]/g, '').slice(0, 30) }; } done(`prevented all combat damage${d.ex ? ' from non-' + escapeHtml(String(d.ex).slice(0, 30)) + ' creatures' : ''} this turn.`); return;
       case 'noPrev': state.fxNoPrevTurn = state.turn; done("made damage unpreventable this turn."); return;
       case 'groundNoBlock': state.groundNoBlockTurn = state.turn; done("made creatures without flying unable to block this turn."); return;
+      case 'silenceYou': state.fxSilenceP = (state.fxSilenceP || []).filter(x => x.turn === state.turn).concat([{ turn: state.turn, seat: 'me', name: str(d.by, 80) || 'a spell' }]); done(`you can't cast spells this turn.`); return;
+      case 'noAttacks': state.fxNoAttack = { turn: state.turn, name: str(d.by, 80) || 'a spell' }; done(`creatures can't attack this turn.`); requestRender(); return;
       case 'silence': state.fxSilence = { turn: state.turn, seat: slot, name: str(d.by, 80) || 'Silence', nonCreature: !!d.nc }; done(`you can't cast ${d.nc ? 'noncreature ' : ''}spells this turn.`); return;
       case 'lose': eliminate('me', `${who} won the game with ${str(d.by, 80) || 'an effect'}`, '104.2a'); return;
       case 'monarch': {
@@ -12210,6 +12267,8 @@ const Arena = (() => {
     if (c.earthbent) { t.isCreature = true; t.hasHaste = true; }   // earthbend (CR 701.66): a 0/0 creature with haste that's still a land
     // goaded (CR 701.15b): it attacks each combat if able
     if (c.goaded && c.goaded.length) { t.mustAttack = true; t.goadedBy = c.goaded.map(g => g.by); }
+    // Orim's Chant kicked: no creature attacks this turn
+    if (state.fxNoAttack && state.fxNoAttack.turn === state.turn && t.isCreature) t.cantAttack = true;
     if (FX && !c.faceDown && !isRemoteUid(c.uid)) {
       const g = fxGrants().get(c.uid);
       if (g) {

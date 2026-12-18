@@ -369,6 +369,9 @@
     let et = false;
     if ((mm = / that entered(?: the battlefield)?(?: under your control)? this turn$/.exec(g))) { et = true; g = g.slice(0, mm.index); }
     if ((mm = /^((?:each|all) )?(other )?([a-z]+) (creatures?(?: you control| you don't control| your opponents control| an opponent controls)?)$/.exec(g)) && !GROUP_NOT_SUB.has(mm[3]) && !/^non/.test(mm[3])) { sub = mm[3]; g = (mm[1] || '') + (mm[2] || '') + mm[4]; }
+    // Crux of Fate: "all non-dragon creatures"
+    let nsub = null;
+    if (!sub && (mm = /^((?:each|all) )?(other )?non-([a-z]+) (creatures?(?: you control| you don't control| your opponents control| an opponent controls)?)$/.exec(g)) && !GROUP_NOT_SUB.has(mm[3])) { nsub = mm[3]; g = (mm[1] || '') + (mm[2] || '') + mm[4]; }
     // "Dragons you control", "other Elves you control": a creature type standing alone
     // "Birds, Frogs, Otters, and Rats you control" (Valley Floodcaller): several creature types
     if ((mm = /^((?:each|all) )?(other )?((?:[a-z]+, )*[a-z]+,? and [a-z]+) (you control|your opponents control)$/.exec(g))) {
@@ -385,8 +388,8 @@
       return grp;
     }
     const grp0 = readGroup0(g);
-    if (grp0 && typeof grp0 === 'object' && grp0.adj) { if (sub) grp0.subtype = sub; if (wc) grp0.withCounter = wc; if (woc) grp0.withoutCounter = woc; if (et) grp0.enteredTurn = true; }
-    else if ((sub || wc || woc || et) && grp0) return null;
+    if (grp0 && typeof grp0 === 'object' && grp0.adj) { if (sub) grp0.subtype = sub; if (nsub) grp0.notSubtype = nsub; if (wc) grp0.withCounter = wc; if (woc) grp0.withoutCounter = woc; if (et) grp0.enteredTurn = true; }
+    else if ((sub || nsub || wc || woc || et) && grp0) return null;
     return grp0;
   }
   function readGroup0(g) {
@@ -559,6 +562,8 @@
     if ((m = new RegExp(`^you control ${NUM} or more artifacts with the same name as one another$`).exec(t))) return { sameNameArtMin: num(m[1]) };
     // Essence Flux: "if it's a spirit, ..." asks about the card the sentence before acted on
     if ((m = /^it's an? (artifact|enchantment|legendary) (creature|artifact|land)$/.exec(t))) return { itSub: m[1] + ' ' + m[2] };
+    // Scavenging Ooze: "exile target card from a graveyard. if it was a creature card, ..."
+    if ((m = /^it was an? (creature|artifact|enchantment|instant|sorcery|land|planeswalker) card$/.exec(t))) return { itSub: m[1] };
     if ((m = /^it's an? ([a-z]+)(?: card)?$/.exec(t)) && !/^(?:land|permanent|nonland|token)$/.test(m[1])) return { itSub: m[1] };
     // Arclight Phoenix: "if you've cast three or more instant and sorcery spells this turn"
     { const im = new RegExp(`^you've cast ${NUM} or more instant and(?:/or)? sorcery spells this turn$`).exec(t); if (im) return { castISMin: num(im[1]) }; }
@@ -882,6 +887,8 @@
     [new RegExp(`^(.+?) gains? (.+?) until end of turn$`), (m, ctx) => { const to = readRef(m[1], ctx); const kws = kwSplit(m[2]); return to && kws.length ? [{ op: 'pump', to, p: 0, t: 0, kws }] : null; }],
     // cards
     [new RegExp(`^(?:you )?draws? ${NUM} cards?$`), (m, ctx) => [{ op: 'draw', who: { you: true }, amt: amount(m[1], ctx) }]],
+    // Hydroid Krasis: "you gain half x life and draw half x cards. round down each time"
+    [/^gain-draw-half-x down$/, (m, ctx) => { ctx.x = true; return [{ op: 'gainLife', who: { you: true }, amt: { x: true, half: 'down' } }, { op: 'draw', who: { you: true }, amt: { x: true, half: 'down' } }]; }],
     // Wan Shi Tong, Librarian: "draw half x cards, rounded down"
     [/^(?:you )?draw half x cards, rounded (down|up)$/, (m, ctx) => { ctx.x = true; return [{ op: 'draw', who: { you: true }, amt: { x: true, half: m[1] } }]; }],
     [new RegExp(`^(@t\\d+|each player|each opponent|an opponent|that player|its controller) (?:may )?draws? up to ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: w, amt: amount(m[2], ctx), upTo: true }] : null; }],
@@ -915,7 +922,7 @@
     [new RegExp(`^discards? ${NUM} cards?( at random)?$`), (m, ctx) => [{ op: 'discard', who: { you: true }, amt: amount(m[1], ctx), random: !!m[2] }]],
     [new RegExp(`^(?:you )?put ${NUM} cards? from your hand on top of your library(?: in any order)?$`), (m, ctx) => [{ op: 'putBack', amt: amount(m[1], ctx) }]],
     [new RegExp(`^(?:you )?put ${NUM} cards? from your hand on the bottom of your library(?: in any order)?$`), (m, ctx) => [{ op: 'putBack', amt: amount(m[1], ctx), bottom: true }]],
-    [/^regenerate (~|@t\d+|it|enchanted creature|equipped creature)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'regen', to }] : null; }],
+    [/^regenerate (~|@t\d+|it|enchanted creature|equipped creature|each creature you control)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'regen', to }] : null; }],
     [new RegExp(`^(@t\\d+|each player|each opponent|an opponent|that player|you) discards? ${NUM} cards?( at random)?$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'discard', who: w, amt: amount(m[2], ctx), random: !!m[3] }] : null; }],
     [new RegExp(`^(@t\\d+|each player|each opponent|an opponent|that player|you|that permanent's controller|its controller) mills? ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'mill', who: w, amt: amount(m[2], ctx) }] : null; }],
     [new RegExp(`^mill ${NUM} cards?$`), (m, ctx) => [{ op: 'mill', who: { you: true }, amt: amount(m[1], ctx) }]],
@@ -1206,6 +1213,13 @@
     [/^selvala draw$/, () => [{ op: 'selvalaDraw' }]],
     // Silence
     [/^your opponents can't cast spells this turn$/, () => [{ op: 'silence' }]],
+    // Orim's Chant: one target player is silenced; "creatures can't attack this turn" covers every creature
+    [/^(@t\d+) can't cast spells this turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'silencePlayer', who: r }] : null; }],
+    [/^creatures can't attack this turn$/, () => [{ op: 'noAttacksTurn' }]],
+    // Archfiend of Depravity: "that player chooses up to two creatures they control, then sacrifices the rest"
+    [new RegExp(`^keepn (that player|each player|each opponent) :: (up to )?(${NUM})$`), (m, ctx) => { const who = m[1] === 'that player' ? readRef('that player', ctx) : { group: { each: m[1] === 'each player' ? 'player' : 'opponent' } }; return who ? [{ op: 'keepN', who, n: num(m[3]), kind: 'creature', upTo: !!m[2] }] : null; }],
+    // Relentless Assault: the creatures that attacked this turn untap now
+    [/^untap all creatures that attacked this turn$/, () => [{ op: 'untapAttacked' }]],
     [/^your opponents can't cast noncreature spells this turn$/, () => [{ op: 'silence', nonCreature: true }]],
     // Forgotten Ancient
     [/^(?:you may )?move any number of \+1\/\+1 counters from ~ onto other creatures$/, () => [{ op: 'spreadCounters', kind: '+1/+1' }]],
@@ -1454,6 +1468,8 @@
     s = s.replace(/^(you may )?have (that player|@t\d+|each opponent|its controller) (lose|gain|draw|discard|mill) /, (q, may, w, v) => `${may || ''}${w} ${v}s `);
     s = s.replace(/^draw an additional card(?=$|, then )/, 'draw a card');   // Monastery Siege: the draw step's extra card
     s = s.replace(/^(that player|you|each player) draws? an additional card$/, (q, w) => `${w} draw${w === 'you' ? '' : 's'} a card`).replace(/^(that player|you|each player) draws? (two|three) additional cards$/, (q, w, n) => `${w} draw${w === 'you' ? '' : 's'} ${n} cards`);
+    // Archfiend of Depravity: choosing and sacrificing the rest is one act
+    s = s.replace(new RegExp(`^(that player|each player|each opponent) chooses (up to )?(${NUM}) creatures? they control,? (?:then|and) sacrifices the rest$`), (q, w, u, n) => `keepn ${w} :: ${u || ''}${n}`);
     // Windfall, Wheel of Fortune: discard and draw are one act (the draw count depends on the discard)
     s = s.replace(/^each player discards (?:all the cards in their hand|their hand), then draws that many cards(?: (minus|plus) one)?$/, (q, d) => 'wheel same' + (d ? ' ' + d : ''));
     s = s.replace(/^each player discards their hand, then draws (?:cards equal to the greatest number of cards a player discarded this way|(seven|\d+) cards)$/, (q, n) => `wheel ${n ? num(n) : 'greatest'}`);
@@ -1654,6 +1670,7 @@
     if (/^you may sacrifice an artifact, creature, enchantment, land, or planeswalker\. if you do, each opponent may sacrifice a permanent (?:of their choice |they control )?that shares a card type with it\. for each opponent who doesn't, that player loses 2 life and you draw a card$/.test(whole)) sents.splice(0, sents.length, 'braids');
     // Ezuri's Predation: one token for each creature the opponents control, and each token fights a different one of them
     { const ez = /^for each creature (?:your opponents control|an opponent controls), (create an? [^.]+? creature token)\. each of those tokens fights a different one of those creatures$/.exec(whole); if (ez) sents.splice(0, sents.length, 'predation ' + ez[1]); }
+    if (/^you gain half x life and draw half x cards\. round down each time$/.test(whole)) sents.splice(0, sents.length, 'gain-draw-half-x down');
     // Peer into the Abyss: each half is counted for that player and rounded up
     { const pa = /^(target player|@t\d+) draws cards equal to half the number of cards in their library and loses half their life\. round up each time$/.exec(whole); if (pa) sents.splice(0, sents.length, `${pa[1]} peers into the abyss`); }
     // Scapeshift: the number sacrificed sets how many lands are found
@@ -2762,6 +2779,16 @@
     if (/^(?:lands|creatures|artifacts|permanents|other creatures|nontoken creatures|each creature you control with a counter on it) (?:you control )?ha(?:ve|s) "\{t\}: add [^"]+\."?$|^each land is an? (?:plains|island|swamp|mountain|forest) in addition to its other land types$/.test(line)) return { kind: 'static', text: line, status: 'none' };
     if ((m = /^(?:~ enters(?: the battlefield)? with|~ enters with) (\w+) ([+-]1\/[+-]1|\w+) counters? on it$/.exec(line))) return { kind: 'static', text: line, entersWith: { n: num(m[1]), kind: m[2] }, status: 'auto' };
     if (/^(?:~|this spell) can't be countered$/.test(line)) return { kind: 'static', text: line, selfUncounter: true, status: 'auto' };
+    // Death Baron: "skeletons you control and other zombies you control get +1/+1 and have deathtouch"
+    if ((m = /^([a-z]+) you control and other ([a-z]+) you control get \+(\d+)\/\+(\d+)(?: and have (.+))?$/.exec(line)) && !GROUP_NOT_SUB.has(m[1]) && !GROUP_NOT_SUB.has(m[2])) {
+      const kws = m[5] ? kwSplit(m[5]) : []; if (m[5] && !kws.length) return null;
+      return { kind: 'static', text: line, buff: { who: 'mine', other: true, selfIfSub: singular(m[1]), subtype: singular(m[1]) + '|' + singular(m[2]), p: +m[3], t: +m[4], kws }, status: 'auto' };
+    }
+    // Void Winnower: even mana values (zero is even)
+    if (/^your opponents can't cast spells with even mana values$/.test(line)) return { kind: 'static', text: line, oppCastEven: true, status: 'auto' };
+    if (/^your opponents can't block with creatures with even mana values$/.test(line)) return { kind: 'static', text: line, oppBlockEven: true, status: 'auto' };
+    // Blood Moon, Magus of the Moon (CR 305.7): a nonbasic land becomes a plain Mountain and loses its other abilities
+    if (/^nonbasic lands are mountains$/.test(line)) return { kind: 'static', text: line, nonbasicMountains: true, status: 'auto' };
     // Champion of Lambholt: "creatures with power less than ~'s power can't block creatures you control"
     if (/^creatures with power less than ~'s power can't block creatures you control$/.test(line)) return { kind: 'static', text: line, blockPowLock: true, status: 'auto' };
     // Chimil, Hexing Squelcher, Allosaurus Shepherd: "(green) spells you control can't be countered" (CR 101.2)
