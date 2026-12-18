@@ -544,6 +544,8 @@
     if (/^you (?:win|won) the flip$/.test(t)) return { flipWon: true };
     if (/^you lose the flip$|^you lost the flip$/.test(t)) return { flipWon: false };
     if ((m = /^you put an? ([a-z]+) onto the battlefield this way$/.exec(t))) return { foundIs: m[1] };
+    // Arid Archway: "if another desert was returned this way"
+    if ((m = /^(another )?an? ([a-z]+) was returned this way$|^(another) ([a-z]+) was returned this way$/.exec(t))) return { returnedIs: m[2] || m[4], other: !!(m[1] || m[3]) };
     // Bonehoard Dracosaur: "if you exiled a land card this way"
     if ((m = /^you exiled an? (land|nonland|creature|noncreature|instant|sorcery|artifact|enchantment) card this way$/.exec(t))) return { exiledIs: m[1] };
     if (/^it's the first combat phase of the turn$/.test(t)) return { firstCombat: true };
@@ -977,7 +979,8 @@
     // Green Sun's Zenith, the Beacons
     [/^shuffle ~ into its owner's library$/, () => [{ op: 'shuffleSelfIn' }]],
     // Gleaming Splendor, Priest of Forgotten Gods: "two target players each draw a card", "any number of target players each lose 2 life and sacrifice a creature"
-    [/^(@t\d+) each (.+)$/, (m, ctx) => subOps(m[1] + ' ' + m[2].replace(/ and (?=(?:lose|draw|sacrifice|discard|gain|mill)s?\b)/g, ' and ' + m[1] + ' '), ctx)],
+    // each verb takes the players as its subject: "@t0 loses 2 life and @t0 sacrifices a creature" (never "you sacrifice")
+    [/^(@t\d+) each (.+)$/, (m, ctx) => { const v = s => s.replace(/^(lose|draw|sacrifice|discard|gain|mill)\b/, '$1s'); return subOps(m[1] + ' ' + m[2].split(/ and (?=(?:lose|draw|sacrifice|discard|gain|mill)s?\b)/).map(v).join(' and ' + m[1] + ' '), ctx); }],
     [/^shuffle (?:it|~) into its owner's library$/, (m, ctx) => ctx.selfGy ? [{ op: 'shuffleSelfIn', from: 'graveyard' }] : null],
     [/^you gain life equal to the (?:total )?life lost this way$/, (m, ctx) => [{ op: 'gainLife', who: { you: true }, amt: { lifeLost: true } }]],
     // counters
@@ -1336,7 +1339,9 @@
     // Goblin Guide, Dark Confidant style: reveal the top card, a land goes to hand
     [/^(defending player|each opponent|@t\d+|you) reveals? the top card of (?:their|your) library$/, (m, ctx) => { const who = readRef(m[1], ctx); if (!who) return null; const op = { op: 'revealTop', who }; ctx._top = op; ctx.last = 'revealedTop'; return [op]; }],
     [/^if it's a land card, (?:that player|you|they) puts? it into (?:their|your) hand$/, (m, ctx) => { if (!ctx._top) return null; ctx._top.ifLand = 'hand'; return []; }],
-    [/^add (?:\{[^}]+\})+(?: or (?:\{[^}]+\})+)*$|^add (?:one|two|three|x) mana .*$/, () => [{ op: 'mana' }]],
+    [/^add (?:\{[^}]+\})+(?: or (?:\{[^}]+\})+)*$|^add (?:one|two|three|x) mana .*$/, (m) => [/^add (?:\{[^}]+\})+$/.test(m[0]) ? { op: 'mana', text: m[0] } : { op: 'mana' }]],
+    // Priest of Forgotten Gods: "you add {B}{B}" mid-ability; the table keeps no mana pool, so it says what to add
+    [/^you add ((?:\{[^}]+\})+)$/, (m) => [{ op: 'manaNote', text: 'add ' + m[1] }]],
     [/^scapeshift$/, () => [{ op: 'scapeshift' }]],
     [/^each player gains control of all creatures they own$/, () => [{ op: 'homeward' }]],
     [/^(@t\d+|target player) peers into the abyss$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: w, amt: { halfLib: true } }, { op: 'loseLife', who: w, amt: { halfLife: true } }] : null; }],
@@ -1440,6 +1445,8 @@
     s = s.replace(/^each opponent discards a card, then each opponent who didn't discard a nonland card this way loses (\d+) life$/, 'kroxa-discard $1');
     s = s.replace(/ and (it|~) can't be blocked this turn$/, '; $1 can\'t be blocked this turn');
     s = s.replace(/^(?:until end of turn, )?creatures your opponents control lose hexproof and shroud and can't have hexproof or shroud(?: until end of turn)?$/, 'lighthouse');
+    // "two target players each lose 2 life and sacrifice a creature": every verb keeps the players as its subject (Priest of Forgotten Gods)
+    { const em = /^(@t\d+) each ((?:lose|draw|sacrifice|discard|gain|mill)\b.*)$/.exec(s); if (em && / and (?:lose|draw|sacrifice|discard|gain|mill)\b/.test(em[2])) s = em[2].split(/,? and (?=(?:lose|draw|sacrifice|discard|gain|mill)\b)/).map(x => em[1] + ' ' + x.replace(/^(lose|draw|sacrifice|discard|gain|mill)\b/, '$1s')).join(', then '); }
     // a quoted ability ("whenever this creature ...") is one piece of text: don't split inside it
     const qs = []; s = s.replace(/"[^"]*"/g, q => { qs.push(q); return '\u0001' + (qs.length - 1) + '\u0001'; });
     const parts = s.split(new RegExp(`(?:,? then |; |(?<!gets? [+-][\\dx]+/[+-][\\dx]+),? and (?=${VERB})|,? and (?=(?:put )?the rest\\b|(?:put )?the others? (?:into your graveyard|on the bottom of your library)\\b)|,? and (?=they (?:gain|get) [^.]* until end of turn$)|,? and (?=(?:you|that player|each opponent|each player|its controller) (?:may )?(?:gain|lose|draw|create|untap|mill|discard|return|search|sacrifice|exile|put|scry|surveil)s? ))`)).map(x => x.trim().replace(/^then /, '').replace(/^you (create|investigate|proliferate|surveil|scry|untap) /, '$1 ').replace(/^they (lose|gain(?! (?:[a-z ,]+ )?until end of turn$)|draw|discard|mill|sacrifice|create)\b/, (q, v) => 'that player ' + v + 's').replace(/^you (investigate|proliferate)$/, '$1')).filter(Boolean);
@@ -1957,7 +1964,9 @@
         all = all.concat(hit);
       }
       if (!ok) { const tm = /@t(\d+)/.exec(t); if (tm) ctx.last = 'T' + tm[1]; eff.unparsed.push(raw); continue; }
-      if (all.length && all.every(o => o.op === 'mana')) { eff.manaOnly = true; continue; }
+      // a fixed amount of mana after other effects (Priest of Forgotten Gods) is told to the player; mana alone stays a mana ability
+      if (all.length && all.every(o => o.op === 'mana') && eff.ops.length && all.every(o => o.text)) all = all.map(o => ({ op: 'manaNote', text: o.text }));
+      else if (all.length && all.every(o => o.op === 'mana')) { eff.manaOnly = true; continue; }
       if (xIs) { replaceX(all, xIs); ctx.x = ctx._xBefore || false; ctx.xIsLast = xIs; }
       if (optional) { all.forEach(o => { o.optional = true; o._sent = si; }); eff._lastText = s; (eff._optT = eff._optT || {})[si] = s; }
       eff._lastStart = eff.ops.length;
@@ -2139,7 +2148,7 @@
     [/^the beginning of each player's (upkeep|draw step|end step)$/, (m) => ({ event: [m[1] === 'upkeep' ? 'upkeep' : m[1] === 'draw step' ? 'drawStep' : 'endStep'], each: true, active: true })],
     [/^the beginning of each opponent's (draw step|end step)$/, (m) => ({ event: [m[1] === 'draw step' ? 'drawStep' : 'endStep'], oppOnly: true, active: true })],
     [/^you sacrifice (?:a|an) (clue|food|treasure|blood|artifact|creature|permanent)$/, (m) => ({ event: ['sacrifice'], filter: { mine: true, sacKind: m[1] } })],
-    [/^the beginning of your postcombat main phase$|^the beginning of your second main phase$/, () => ({ event: ['main2'] })],
+    [/^the beginning of (?:each of )?your (?:postcombat|second) main phases?$/, () => ({ event: ['main2'] })],
     [/^(another )?(nontoken )?creature you control dies$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you' } })],
     // Luminous Broodmoth: "a creature you control without flying dies" (as it last existed on the battlefield)
     [/^(another )?(nontoken )?creature you control without (flying|deathtouch|lifelink|trample|haste|reach|vigilance) dies$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you', noKw: m[3] } })],
@@ -2560,7 +2569,7 @@
     if (/^if one or more \+1\/\+1 counters would be put on an artifact or creature you control, that many plus one \+1\/\+1 counters are put on (?:it|that permanent) instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneAdd: 1, artCr: true }, status: 'auto' };   // Ozolith
     if (/^if one or more \+1\/\+1 counters would be put on a (?:creature|permanent) you control, that many plus one \+1\/\+1 counters are put on (?:it|that (?:creature|permanent)) instead$/.test(line)) return { kind: 'static', text: line, repl: /a permanent you control/.test(line) ? { plusOneAdd: 1, perm: true } : { plusOneAdd: 1 }, status: 'auto' };
     // Lae'zel, Vlaakith's Champion: counters you put on your creatures, planeswalkers or yourself (CR 614)
-    if (line === 'if you would put one or more counters on a creature or planeswalker you control or on yourself, put that many plus one instead') return { kind: 'static', text: line, repl: { counterAddYou: 1 }, status: 'auto' };
+    if (/^if you would put one or more counters on a creature or planeswalker you control or on yourself, put that many plus one(?: of each of those kinds of counters on that permanent or player)? instead$/.test(line)) return { kind: 'static', text: line, repl: { counterAddYou: 1 }, status: 'auto' };
     // Blightsteel Colossus, Darksteel Colossus, Progenitus: the card shuffles into its owner's library instead (CR 614.1a)
     // Ulamog's Crusher-style self replacement: "if ~ would be put into a graveyard from anywhere, exile it instead" (CR 614.1a)
     // Vigor: damage to your other creatures becomes +1/+1 counters (CR 615, prevention)
@@ -3475,9 +3484,10 @@
     if (!spec) return 'a target';
     if (spec.any) return 'any target (creature, player, planeswalker or battle)';
     const words = [];
-    if (spec.upTo) words.push('up to ' + (spec.count === 'X' ? 'X' : spec.count));
+    if (spec.count === 'any') words.push('any number of');
+    else if (spec.upTo) words.push('up to ' + (spec.count === 'X' ? 'X' : spec.count));
     else if (spec.count === 'X') words.push('X');
-    const plural = spec.count === 'X' || (+spec.count > 1);
+    const plural = spec.count === 'X' || spec.count === 'any' || (+spec.count > 1);
     if (spec.other) words.push(plural ? 'other' : 'another');
     words.push(...(spec.adj || []));
     if (spec.notSubtype) words.push('non-' + spec.notSubtype);

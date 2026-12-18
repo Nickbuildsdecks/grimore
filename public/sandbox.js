@@ -5287,7 +5287,7 @@ const Arena = (() => {
           if (got === null) return null;
           pick = got.length ? cands.find(o => o.uid === got[0]) : null;
         } else {
-          const label = FX.describeTarget(spec) + (need > 1 ? ` (${k + 1} of ${need})` : '');
+          const label = FX.describeTarget(spec) + (need > 1 && spec.count !== 'any' ? ` (${k + 1} of ${need})` : (spec.count === 'any' && k > 0 ? ` (${k} chosen)` : ''));
           pick = await fxClickTarget(spec, cands, src, label, spec.upTo || k > 0, list);
           if (pick === null) return null;          // cancelled
           if (pick === 'done') pick = null;
@@ -7389,6 +7389,7 @@ const Arena = (() => {
         else { const other = pool.filter(c => c.uid !== ctx.srcUid); pick = (other.find(c => c.tapped) || other[0] || pool[0]).uid; }
         const c = pick && cardByUid(pick); if (!c) return;
         moveCard(pick, c.owner || seat, 'hand', { silent: true });
+        ctx.returned = (ctx.returned || []).concat([pick]);
         log(`${escapeHtml(ctx.srcName)}: ${pname(seat)} returned ${nm(c)} to ${seat === 'me' ? 'your' : 'their'} hand.`);
         return;
       }
@@ -8204,10 +8205,11 @@ const Arena = (() => {
         return;
       }
       case 'note': advise(escapeHtml(op.text || ''), 'info'); return;
-      case 'mana': return;                        // mana is paid by tapping lands at this table
+      case 'mana': if (!op.text) return;          // mana is paid by tapping lands at this table; a fixed amount is told to the player
+      // falls through
       case 'manaNote': {                            // Frontier Siege: the table keeps no mana pool, so say what to add
         const src = cardByUid(ctx.srcUid); const mtxt = String(op.text || '').replace(/^add /, '').toUpperCase();
-        log(`${pname(ctx.controller)} adds ${escapeHtml(mtxt)}${src ? ` (${nm(src)})` : ''}.`);
+        log(`${pname(ctx.controller)} ${ctx.controller === 'me' ? 'add' : 'adds'} ${escapeHtml(mtxt)}${src ? ` (${nm(src)})` : ''}.`);
         if (fxHuman(ctx.controller)) toast(`Add ${escapeHtml(mtxt)} to your mana for this phase.`);
         return;
       }
@@ -9224,6 +9226,7 @@ const Arena = (() => {
     if (cond.evNoMana && !ctx.evNoMana) return false;
     if (cond.dealtPlayer && !ctx.dealtPlayer) return false;
     if (cond.flipWon != null && !!ctx.flipWon !== cond.flipWon) return false;
+    if (cond.returnedIs) { if (!(ctx.returned || []).some(u => { const x = cardByUid(u); return x && (!cond.other || u !== ctx.srcUid) && fxMatches(x, cond.returnedIs); })) return false; }
     if (cond.exiledIs) { if (!(ctx.exiled || []).some(u => { const x = cardByUid(u); return x && fxMatches(x, cond.exiledIs); })) return false; }
     if (cond.foundIs) { if (!(ctx.found || []).some(u => { const x = cardByUid(u); return x && fxMatches(x, cond.foundIs); })) return false; }
     if (cond.sameNameArtMin) { const n = {}; (p ? p.zones.battlefield : []).forEach(x => { if (typesOf(x).isArtifact) n[x.name] = (n[x.name] || 0) + 1; }); if (!Object.values(n).some(v => v >= cond.sameNameArtMin)) return false; }
