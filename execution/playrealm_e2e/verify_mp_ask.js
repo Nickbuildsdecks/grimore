@@ -82,6 +82,7 @@ async function waitFor(x, sel, ms = 30000) { try { await x.page.waitForSelector(
     for (let i = 0; i < 6; i++) { if (await act.page.locator('body.fx-choosing').count()) { await act.page.locator('.seat-opp .plate .plate-name').first().click().catch(() => {}); } await wait(act.page, 400); }
     const yn = await waitFor(other, '#dialog-modal.open');
     check(yn, `${other.name} is asked whether to let ${act.name} draw`);
+    if (!yn) for (const x of [act, other]) console.log(`  ${x.name} log:`, await x.page.evaluate(() => [...document.querySelectorAll('#advisor-rules-feed > *')].slice(-12).map(e => e.textContent.trim().slice(0, 90)).join(' | ')), JSON.stringify(await x.page.evaluate(() => { const s = Arena._state(); return { stack: s.stack.map(i => i.card && i.card.name), bf: s.players.me.zones.battlefield.map(c => c.name).slice(-3), choosing: document.body.classList.contains('fx-choosing'), dlg: !!document.querySelector('#dialog-modal.open'), picker: !!document.querySelector('#fx-picker.open') }; })));
     if (yn) await other.page.locator('#dialog-modal.open #dialog-foot .arena-btn-ghost').click();
     await wait(act.page, 2500);
     const g1 = await view(act);
