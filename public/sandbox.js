@@ -875,6 +875,8 @@ const Arena = (() => {
       Object.values(state.players).forEach(p => p.zones.battlefield.forEach(o => { if (o.attachedTo === c.uid) { c._hadAttached.push(o.uid); o.attachedTo = null; } }));
       state.arrows = state.arrows.filter(a => a.from.uid !== c.uid && a.to.uid !== c.uid);
       c._wasAtk = fxIsAttacking(c, fromSeat);
+      // last-known keywords (CR 608.2h): Luminous Broodmoth asks whether it had flying as it died
+      try { const t0 = typesOf(c); c._lkiKw = Object.keys(KW_FLAG).filter(k => t0[KW_FLAG[k]]); } catch (e) { c._lkiKw = null; }
       state.attackers.delete(c.uid);
       state.blocks.delete(c.uid);
       // an Aura left attached to nothing goes to its owner's graveyard (CR 704.5m)
@@ -5542,6 +5544,9 @@ const Arena = (() => {
       if (w === 'permanent' || w === 'permanents') return /\b(?:artifact|creature|enchantment|land|planeswalker|battle)\b/.test(tl);
       if (w === 'nonpermanent') return !/\b(?:artifact|creature|enchantment|land|planeswalker|battle)\b/.test(tl);
       if (w === 'noncreature') return !/\bcreature\b/.test(tl);
+      // a token copy of a card keeps the card's type line, so ask the card itself (CR 111.1)
+      if (w === 'token' || w === 'tokens') return !!c.isToken || /\btoken\b/.test(tl);
+      if (w === 'nontoken') return !c.isToken && !/\btoken\b/.test(tl);
       if (FX_COLOR_WORDS[w]) return fxHasColor(c, FX_COLOR_WORDS[w]);
       if (/^non(white|blue|black|red|green)$/.test(w)) return !fxHasColor(c, FX_COLOR_WORDS[w.slice(3)]);
       if (/^non[a-z]{3,}$/.test(w)) return !new RegExp(`\\b${w.slice(3).replace(/s$/, '')}s?\\b`).test(tl);
@@ -5722,6 +5727,7 @@ const Arena = (() => {
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
           const f = findCard(o.uid); if (!f) return;
           if (op.fromGrave && f.zone !== 'graveyard') return;
+          if (op.withCounter && f.zone !== 'graveyard') return;   // Persist, Broodmoth: only from the graveyard (CR 400.7)
           if (!isLocalSeat(f.seat)) { toast(`Put ${nm(f.card)} onto the battlefield by hand: it's in another player's graveyard.`, 'info'); return; }
           // "return it ... transformed": it comes back with its back face up (CR 712.14); a card with no back face stays put (CR 712.14b)
           if (op.transformed) { if (f.card.isToken || !(hasBackFace(f.card) || f.card.sid)) { log(`${nm(f.card)} has no back face, so it stays where it is.`); return; } f.card.flipped = true; }
@@ -8373,6 +8379,7 @@ const Arena = (() => {
       if (k === 'permanent') return true;
       if (k === 'nontoken creature') return t.isCreature && !c.isToken;
       if (k === 'token') return !!c.isToken;
+      if (k === 'creature token') return t.isCreature && !!c.isToken;   // Sheoldred's Edict
       const tk = t['is' + k[0].toUpperCase() + k.slice(1)];
       if (tk !== undefined) return tk;
       // Food, Clue, Treasure, Blood, Map: by subtype (CR 205.3g)
@@ -9834,7 +9841,8 @@ const Arena = (() => {
         if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(tl)) return false;
         if (ev.name === 'diesOther' && !f.kind && !/\bcreature\b/.test(tl)) return false;   // a planeswalker dying is "diesOther" only for triggers that name planeswalkers
         if (f.color) { const c = cardByUid(ev.uid); if (!c || !fxHasColor(c, FX_COLOR_WORDS[f.color])) return false; }
-        if (f.kw) { const c = cardByUid(ev.uid); if (!c || !typesOf(c)['has' + f.kw[0].toUpperCase() + f.kw.slice(1)]) return false; }
+        if (f.kw) { if (ev.lkiKw && ev.name !== 'etbOther') { if (!ev.lkiKw.includes(f.kw)) return false; } else { const c = cardByUid(ev.uid); if (!c || !typesOf(c)['has' + f.kw[0].toUpperCase() + f.kw.slice(1)]) return false; } }
+        if (f.noKw) { if (ev.lkiKw && ev.name !== 'etbOther') { if (ev.lkiKw.includes(f.noKw)) return false; } else { const c = cardByUid(ev.uid); if (c && typesOf(c)['has' + f.noKw[0].toUpperCase() + f.noKw.slice(1)]) return false; } }
         if (f.powMin != null) { const c = cardByUid(ev.uid); const pt = c ? effectivePT(c) : null; if (!pt || pt.power < f.powMin) return false; }
         if (f.powMax != null) { const c = cardByUid(ev.uid); const pt = c ? effectivePT(c) : null; if (!pt || pt.power > f.powMax) return false; }
         if (f.mvMax != null || f.mvMin != null) { const c = cardByUid(ev.uid); const mv = c ? (c.cmc || 0) : 0; if (!c || (f.mvMax != null && mv > f.mvMax) || (f.mvMin != null && mv < f.mvMin)) return false; }
@@ -11257,7 +11265,7 @@ const Arena = (() => {
     fxDirty();
     if (!FX || c.isAbility || !isLocalSeat(seat)) return;
     const dies = toZone === 'graveyard';
-    const ev = { uid: c.uid, seat, card: c, mv: c.isToken ? 0 : (c.cmc || 0), counters: Object.keys(c.counters || {}).some(k => c.counters[k] > 0) ? Object.assign({}, c.counters) : null, typeLine: fxTypeLine(c), isToken: !!c.isToken, wasCreature: !!typesOf(c).isCreature, wasAttacking: !!c._wasAtk, plus: !!(c.counters && c.counters['+1/+1']), minus: !!(c.counters && c.counters['-1/-1']) };
+    const ev = { uid: c.uid, seat, card: c, mv: c.isToken ? 0 : (c.cmc || 0), counters: Object.keys(c.counters || {}).some(k => c.counters[k] > 0) ? Object.assign({}, c.counters) : null, typeLine: fxTypeLine(c), isToken: !!c.isToken, wasCreature: !!typesOf(c).isCreature, wasAttacking: !!c._wasAtk, lkiKw: c._lkiKw || null, plus: !!(c.counters && c.counters['+1/+1']), minus: !!(c.counters && c.counters['-1/-1']) };
     if (c.faceDown) return;
     if (dies && c.blitzed && typesOf(c).isCreature) fxPushAbility(c, seat, { ops: [{ op: 'draw', who: { you: true }, amt: { n: 1 } }], targets: [], unparsed: [], status: 'auto', text: 'Blitz: draw a card' }, [], { kindLabel: 'blitz trigger', isTrigger: true });
     if (dies && typesOf(c).isCreature && state.mode === 'mp' && seat === 'me' && fxOn()) mpSend('fx', { op: 'died', u: c.uid, tl: String(ev.typeLine || '').slice(0, 80), tok: c.isToken ? 1 : 0 });
@@ -11540,6 +11548,8 @@ const Arena = (() => {
       else if (k === 'unblockable') t.isUnblockable = true;
       else if (k.startsWith('prot-')) (t.prot || (t.prot = [])).push(k.slice(5));
     });
+    // keyword counters (CR 122.1b): a flying counter gives flying, and so on
+    if (c.counters) Object.keys(c.counters).forEach(k => { if (c.counters[k] > 0) { const kk = k.replace(/-/g, ' '); if (KW_FLAG[kk]) t[KW_FLAG[kk]] = true; } });
     fxTempKws(c).forEach(k => { if (KW_FLAG[k]) t[KW_FLAG[k]] = true; else fxAddProt(t, k); });
     if (c.eotFlags) { if (c.eotFlags.unblockable) t.isUnblockable = true; if (c.eotFlags.cantBlock) t.cantBlock = true; if (c.eotFlags.mustAttack) t.mustAttack = true; if (c.eotFlags.creature) { t.isCreature = true; if (!c.eotFlags.noArt) t.isArtifact = true; } }
     if (c.kwWire && c.kwWire.includes('animated')) t.isCreature = true;
