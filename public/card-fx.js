@@ -1991,6 +1991,8 @@
       return { event, filter: { is: [m[3]].concat(m[4] ? [m[4]] : []) } };
     }],
     [/^(another )?(nontoken )?creature you control enters(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you' } })],
+    // Weftstalker Ardent: "whenever another creature or artifact you control enters"
+    [/^(another|a|an) (nontoken )?(creature|artifact|enchantment|land|planeswalker) or (creature|artifact|enchantment|land|planeswalker) you control enters(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: { kinds: [m[3], m[4]], other: m[1] === 'another', nontoken: !!m[2], ctrl: 'you' } })],
     // Glaring Fleshraker: "whenever another colorless creature you control enters"
     [/^(another )?(nontoken )?colorless creature you control enters(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you', colorless: true } })],
     [/^(another )?creature enters(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', other: !!m[1], ctrl: /your control/.test(m[0]) ? 'you' : null } })],
@@ -2192,6 +2194,8 @@
       else if (/^sacrifice (an?|another) ([a-z]+) or ([a-z]+)$/.test(part) && !/\b(?:artifacts?|creatures?|enchantments?|lands?)\b/.test(part)) { const r = /^sacrifice (\S+) ([a-z]+) or ([a-z]+)$/.exec(part); c.sac = { kind: r[2] + ' or ' + r[3], other: r[1] === 'another', n: 1 }; }   // Kalitas: "sacrifice another Vampire or Zombie"
       else if (/^sacrifice x (other )?([a-z]+s)$/.test(part)) { const r = /^sacrifice x (other )?([a-z]+)$/.exec(part); c.sac = { kind: singular(r[2]), other: !!r[1], n: 'X' }; }   // Grim Hireling: "sacrifice X Treasures"
       else if (/^sacrifice (an?|another|two|three) (other )?(artifacts?|creatures?|enchantments?|lands?)(?: and\/or | or )(artifacts?|creatures?|enchantments?|lands?)$/.test(part)) { const r = /^sacrifice (\S+) (other )?(\w+?)s?(?: and\/or | or )(\w+?)s?$/.exec(part); c.sac = { kind: r[3] + ' or ' + r[4], other: !!r[2] || r[1] === 'another', n: /^an?$|^another$/.test(r[1]) ? 1 : num(r[1]) }; }
+      // The Shire, Springleaf Drum: "tap an untapped creature you control" (summoning sickness doesn't matter, CR 302.6)
+      else if (/^tap (an|a|one|two|three|four|five|x) untapped (other )?([a-z]+?)s? you control$/.test(part) && !/^tap \w+ untapped (?:other )?(?:~|it)$/.test(part)) { const r = /^tap (\w+) untapped (other )?([a-z]+?)s? you control$/.exec(part); c.tapOwn = { n: r[1] === 'x' ? 'X' : num(r[1]), kind: r[3], other: !!r[2] }; }
       else if (/^put (a|one|two|three) ([+-]1\/[+-]1|\w+) counters? on ~$/.test(part)) { const r = /^put (\w+) (\S+)/.exec(part); c.putCounters = { n: num(r[1]), kind: r[2] }; }
       // Tekuthal, Inquiry Dominus: "remove three counters from among other artifacts, creatures, and planeswalkers you control"
       else if (/^remove (a|one|two|three|four|five) counters? from among (other )?([a-z, ]+?) you control$/.test(part)) { const r = /^remove (\w+) counters? from among (other )?([a-z, ]+?) you control$/.exec(part); c.rmAmong = { n: num(r[1]), other: !!r[2], kinds: r[3].split(/,? and |,? or |, /).map(w => w.trim().replace(/s$/, '')).filter(Boolean) }; }
@@ -2444,6 +2448,8 @@
     // Ojer Taq, Deepest Foundation
     if (/^if one or more creature tokens would be created under your control, three times that many of those tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { creatureTokenMult: 3 }, status: 'auto' };
     // Thousand-Year Elixir (CR 302.6)
+    if (/^during your turn, you may activate equip abilities any time you could cast an instant$/.test(line)) return { kind: 'static', text: line, equipInstant: true, status: 'auto' };
+    if (/^you may pay \{0\} rather than pay the equip cost of the first equip ability you activate during each of your turns$/.test(line)) return { kind: 'static', text: line, equipFirstFree: true, status: 'auto' };
     if (/^you may activate abilities of creatures you control as though those creatures had haste$/.test(line)) return { kind: 'static', text: line, abilityHaste: true, status: 'auto' };
     // Metallic Mimic
     if (/^each other creature you control of the chosen type enters with an additional \+1\/\+1 counter on it$/.test(line)) return { kind: 'static', text: line, otherEntersPlus: { chosen: true }, status: 'auto' };
@@ -2845,6 +2851,18 @@
           if (k.name === 'mutate' && /^(\{[^}]+\})+$/.test(k.param || '')) { k.status = 'auto'; out.mutate = k.param.toUpperCase(); }
           if (k.name === 'extort') { const ex = parseEffect('you may pay {w/b}. if you do, each opponent loses 1 life and you gain that much life'); if (ex.status === 'auto') { k.status = 'auto'; out.triggers.push({ kind: 'trigger', text: 'extort', event: ['cast'], filter: {}, effect: ex, status: 'auto', keyword: true }); } }
           if (k.name === 'prowess') out.triggers.push({ kind: 'trigger', text: 'prowess', event: ['cast'], filter: { not: 'creature' }, effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: 1, t: 1, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
+          // equip (CR 702.6): "[cost]: attach this to target creature you control. Activate only as a sorcery."
+          if (k.name === 'equip') {
+            const em = /^(?:([a-z][a-z' ]*?) )?((?:\{[^}]+\})+|pay \d+ life)$/.exec(String(k.param || '').trim());
+            if (em && !(typeLine || '').toLowerCase().includes('creature')) {
+              const qual = em[1] ? em[1].replace(/ creature$/, '') : '';
+              const eff = parseEffect(`attach ~ to target ${qual ? qual + (/(^| )creature$/.test(em[1]) ? ' creature' : '') : 'creature'} you control`);
+              if (eff.status === 'auto' && eff.targets.length === 1) {
+                k.status = 'auto';
+                out.activated.push({ kind: 'activated', text: 'equip ' + k.param, costText: em[2], cost: parseCost(em[2]), effect: eff, sorcery: true, equip: true, status: 'auto' });
+              } else k.status = 'assist';
+            } else k.status = 'assist';
+          }
           if (k.name === 'crew' && /^\d+$/.test(k.param)) {
             k.status = 'auto';
             out.activated.push({ kind: 'activated', text: 'crew ' + k.param, costText: 'crew ' + k.param, cost: { tap: false, mana: '', other: [], crew: +k.param }, effect: { targets: [], ops: [{ op: 'animate', to: { self: true } }], unparsed: [], status: 'auto', text: '~ becomes an artifact creature until end of turn' }, status: 'auto', crew: true });

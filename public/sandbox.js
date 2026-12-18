@@ -2815,7 +2815,7 @@ const Arena = (() => {
     { const mk = c.faceDown && fxOn() ? fxMorphKw(fxFaceUpOf(c)) : null;
       items.push({ label: c.faceDown ? (mk ? `Turn face up (${mk.name} ${String(mk.param).toUpperCase()})` : 'Turn face up') : 'Turn face down', fn: () => toggleFaceDown(c.uid) }); }
     if (c.attachedTo) items.push({ label: 'Detach', fn: () => { checkpoint('Detach'); c.attachedTo = null; requestRender(); } });
-    else items.push({ label: t.isAura ? 'Enchant...' : /\breconfigure\b/i.test(String(faceOf(c).oracle || c.oracle || '')) ? 'Reconfigure (attach)...' : t.isEquipment ? 'Equip...' : 'Attach to...', fn: () => setMode({ kind: 'attach', uid: c.uid }) });
+    else items.push({ label: t.isAura ? 'Enchant...' : /\breconfigure\b/i.test(String(faceOf(c).oracle || c.oracle || '')) ? 'Reconfigure (attach)...' : t.isEquipment ? (fxOn() && (fxOf(c) || { activated: [] }).activated.some(a => a.equip) ? 'Attach manually (no cost)...' : 'Equip...') : 'Attach to...', fn: () => setMode({ kind: 'attach', uid: c.uid }) });
     items.push({ label: 'Draw arrow from this', kbd: 'A', fn: () => setMode({ kind: 'arrow', from: { seat, uid: c.uid } }) });
     items.push({ label: 'Create token copy', fn: () => tokenCopy(c.uid) });
     items.push({ label: 'Move row', fn: () => { checkpoint('Move row'); uids.forEach(u => { const x = cardByUid(u); x.row = x.row === 'front' ? 'back' : 'front'; }); requestRender(); } });
@@ -10410,7 +10410,9 @@ const Arena = (() => {
     const name = faceOf(c).name || c.name;
     const t = typesOf(c);
     if (fxGyAbility(ab) && !rulesGate(loc.zone === 'graveyard', `${escapeHtml(name)}'s ability works only from your graveyard.`, '113.6k')) return;
-    if (ab.kind === 'loyalty' || ab.sorcery) {
+    // Forge Anew: "during your turn, you may activate equip abilities any time you could cast an instant"
+    const equipFast = ab.equip && state.activeSeat === seat && fxStaticsWhere(st => !!st.equipInstant).some(h => h.seat === seat);
+    if (ab.kind === 'loyalty' || (ab.sorcery && !equipFast)) {
       if (!rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, `${escapeHtml(name)}'s ability can only be activated at sorcery speed.`, ab.kind === 'loyalty' ? '606.3' : '602.5d')) return;
     }
     if (ab.kind === 'loyalty' && c._loyaltyTurn === state.turn && !rulesGate(false, `${escapeHtml(name)} has already used a loyalty ability this turn.`, '606.3')) return;
@@ -10494,6 +10496,15 @@ const Arena = (() => {
       if (fxHuman(seat)) { const pk = await fxPick({ title: `${name}: station`, sub: 'Tap another creature. Its power is how many charge counters go on.', cards: pool.map(card => ({ card, note: `power ${pw(card)}` })), min: 1, max: 1, ok: 'Tap it' }); if (!pk || !pk.length) return; stationUid = pk[0]; }
       else stationUid = pool.slice().sort((a, b) => pw(b) - pw(a))[0].uid;
     }
+    // The Shire: "tap an untapped creature you control" as a cost; summoning sickness doesn't stop it (CR 302.6)
+    let tapOwnUids = [];
+    if (cost.tapOwn && typeof cost.tapOwn.n === 'number') {
+      const to = cost.tapOwn;
+      const pool = P(seat).zones.battlefield.filter(x => !x.tapped && !x.isAbility && (!(to.other || cost.tap) || x.uid !== c.uid) && fxMatches(x, to.kind));
+      if (pool.length < to.n) { toast(`You need ${to.n === 1 ? 'an untapped ' + escapeHtml(to.kind) : to.n + ' untapped ' + escapeHtml(to.kind) + 's'} to tap for ${escapeHtml(name)}.`, 'warn', '118.3'); return; }
+      if (fxHuman(seat) && pool.length > to.n) { tapOwnUids = await fxPick({ title: `${name}: tap ${to.n === 1 ? 'an untapped ' + to.kind : to.n + ' untapped ' + to.kind + 's'} you control`, cards: pool.map(card => ({ card })), min: to.n, max: to.n, ok: 'Tap' }); if (!tapOwnUids || tapOwnUids.length < to.n) return; }
+      else tapOwnUids = pool.slice().sort(fxWorst).slice(0, to.n).map(x => x.uid);
+    }
     // Tekuthal: "remove three counters from among other artifacts, creatures, and planeswalkers you control" (CR 118.3)
     let rmAmong = [];
     if (cost.rmAmong) {
@@ -10529,6 +10540,7 @@ const Arena = (() => {
     // pay costs (CR 602.2b)
     if (cost.tap) setTapped(c, true);
     crewUids.forEach(u => { const x = cardByUid(u); if (x) setTapped(x, true); });
+    tapOwnUids.forEach(u => { const x = cardByUid(u); if (x) { setTapped(x, true); log(`${pname(seat)} tapped ${nm(x)} to activate ${nm(c)}.`); } });
     if (crewUids.length) log(`${pname(seat)} ${cost.saddle ? 'saddled' : 'crewed'} ${nm(c)} with ${crewUids.map(u => nm(cardByUid(u))).join(', ')}.`);
     if (stationUid) { const x = cardByUid(stationUid); if (x) { const pt = effectivePT(x); sacPower = pt ? Math.max(0, pt.power) : 0; setTapped(x, true); log(`${pname(seat)} tapped ${nm(x)} to station ${nm(c)}.`); } }
     if (cost.untap) setTapped(c, false);
@@ -10550,7 +10562,14 @@ const Arena = (() => {
     const lk = effectivePT(c);
     if (cost.sacSelf) { sacPower = lk ? Math.max(0, lk.power) : 0; sacMv = c.cmc || 0; moveCard(c.uid, c.owner || seat, 'graveyard', { silent: true }); log(`${pname(seat)} sacrificed ${nm(c)}.`); fxSacrificed(seat, c); }
     if (cost.exileSelf) moveCard(c.uid, c.owner || seat, 'exile', { silent: true });
-    if (cost.mana) log(`${nm(c)}: pay ${escapeHtml(cost.mana.toUpperCase())} (tap your mana).`);
+    // Forge Anew: "you may pay {0} rather than pay the equip cost of the first equip ability you activate during each of your turns"
+    let equipFree = false;
+    if (ab.equip && state.activeSeat === seat) {
+      state.fxEquipFirst = state.fxEquipFirst || {};
+      if (state.fxEquipFirst[seat] !== state.turn) { state.fxEquipFirst[seat] = state.turn; equipFree = fxStaticsWhere(st => !!st.equipFirstFree).some(h => h.seat === seat); }
+    }
+    if (equipFree) log(`${nm(c)}: paid {0} instead of ${escapeHtml(String(cost.mana || '').toUpperCase())} for the first equip ability this turn.`);
+    else if (cost.mana) log(`${nm(c)}: pay ${escapeHtml(cost.mana.toUpperCase())} (tap your mana).`);
     const item = fxPushAbility(c, seat, abEff, tg, { x, sacPower, sacMv, kindLabel: ab.kind === 'loyalty' ? 'loyalty ability' : 'ability' });
     if (ab.status === 'assist' || ab.status === 'manual' || (ab.effect.unparsed || []).length) advise(`${escapeHtml(name)}: part of this ability is done by hand.`, 'info');
     runSBA();
