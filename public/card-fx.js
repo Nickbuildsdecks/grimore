@@ -1752,6 +1752,8 @@
     [/^~ becomes level (\d+)$/, (m) => ({ event: ['classLevel'], filter: { lv: +m[1] } })],
     // monstrosity (CR 701.37)
     [/^~ becomes monstrous$/, () => ({ event: ['monstrous'] })],
+    // mutate (CR 702.140d): "whenever this creature mutates"
+    [/^(?:~|this creature) mutates$/, () => ({ event: ['mutated'] })],
     [/^~ exploits a creature$/, () => ({ event: ['exploits'] })],
     // Orcish Bowmasters
     [/^~ enters(?: the battlefield)? and whenever an opponent draws a card except the first one they draw in each of their draw steps$/, () => ({ event: ['etb', 'oppDraw'], filter: { notFirstDraw: true } })],
@@ -2614,6 +2616,8 @@
           if (k.name === 'unearth' && /^\{/.test(k.param || '')) k.status = 'auto';
           if (k.name === 'transmute' && /^(\{[^}]+\})+$/.test(k.param || '')) k.status = 'auto';
           if ((k.name === 'embalm' || k.name === 'eternalize') && /^(\{[^}]+\})+$/.test(k.param || '')) k.status = 'auto';
+          // mutate (CR 702.140): cast it for its mutate cost onto a non-Human creature you own; it merges on resolution
+          if (k.name === 'mutate' && /^(\{[^}]+\})+$/.test(k.param || '')) { k.status = 'auto'; out.mutate = k.param.toUpperCase(); }
           if (k.name === 'extort') { const ex = parseEffect('you may pay {w/b}. if you do, each opponent loses 1 life and you gain that much life'); if (ex.status === 'auto') { k.status = 'auto'; out.triggers.push({ kind: 'trigger', text: 'extort', event: ['cast'], filter: {}, effect: ex, status: 'auto', keyword: true }); } }
           if (k.name === 'prowess') out.triggers.push({ kind: 'trigger', text: 'prowess', event: ['cast'], filter: { not: 'creature' }, effect: { targets: [], ops: [{ op: 'pump', to: { self: true }, p: 1, t: 1, kws: [] }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           if (k.name === 'crew' && /^\d+$/.test(k.param)) {

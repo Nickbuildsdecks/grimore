@@ -829,6 +829,7 @@ const Arena = (() => {
     if (toZone !== 'stack') delete c.splitHalf;
     if (fromZone === 'battlefield' && toZone !== 'battlefield') delete c.harnessed;
     if (toZone !== 'stack' && toZone !== 'battlefield' && c._bestowTl) fxBestow(c, false);
+    if (toZone !== 'stack' && toZone !== 'battlefield') delete c.mutOnto;
     if (fromZone === 'battlefield' && toZone !== 'battlefield' && c.ringBearer) { delete c.ringBearer; if (P(fromSeat) && P(fromSeat).ringBearer === c.uid) P(fromSeat).ringBearer = null; }
     // Grafdigger's Cage: creature cards in graveyards and libraries can't enter the battlefield
     if (toZone === 'battlefield' && (fromZone === 'graveyard' || fromZone === 'library') && !opts.force && typesOf(c).isCreature) {
@@ -879,6 +880,20 @@ const Arena = (() => {
       fxOnLeave(c, fromSeat, toZone);
       resetOnLeave(c);
       if (c._orig) { Object.assign(c, c._orig); delete c._orig; delete c._cloneKws; }   // a copy is itself again off the battlefield (CR 707.2)
+      // a merged (mutated) creature leaving: every card in it goes to the same zone, tokens cease to exist (CR 702.140f, 721.3)
+      if (c.mut) {
+        const parts = c.mut; delete c.mut;
+        const own = parts.find(x => x.uid === c.uid);
+        if (own) Object.assign(c, own.chars);
+        parts.filter(x => x.uid !== c.uid && x.card && !x.card.isToken).forEach(x => {
+          const o = x.card; resetOnLeave(o);
+          const ow = P(o.owner) && !P(o.owner).isRemote ? o.owner : (isLocalSeat(fromSeat) ? fromSeat : 'me');
+          const z = toZone === 'command' && !o.isCommander ? 'graveyard' : toZone;
+          P(ow).zones.exile.push(o);
+          if (z !== 'exile') moveCard(o.uid, ow, z, { silent: true, toBottom: opts.toBottom });
+          log(`${nm(o)} (part of the mutated creature) also went to ${z === 'graveyard' ? 'the graveyard' : z === 'hand' ? 'hand' : z === 'library' ? 'the library' : z}.`);
+        });
+      }
       if (c.borrowed) {
         const b = c.borrowed; delete c.borrowed;
         if (b.remote) { mpSend('fx', { to: P(b.from) ? P(b.from).mpSeat : null, op: 'giveBack', id: b.id, dest: toZone }); fxDirty(); requestRender(); return null; }
@@ -1644,6 +1659,7 @@ const Arena = (() => {
     const note = e.querySelector('.card-note');
     const tags = [];
     if (c.note) tags.push(c.note);
+    if (c.mut && ctx.zone === 'battlefield') tags.push(`Mutated: ${c.mut.length} cards`);
     if (c.doesntUntap && ctx.zone === 'battlefield') tags.push("Doesn't untap");
     else if (c._skipUntap && ctx.zone === 'battlefield') tags.push("Won't untap next turn");
     if (c.classLevel > 1 && ctx.zone === 'battlefield') tags.push(`Level ${c.classLevel}`);
@@ -2563,6 +2579,7 @@ const Arena = (() => {
     const cnt = Object.entries(c.counters);
     if (cnt.length) right.appendChild(el('div', 'insp-counters', cnt.map(([k, v]) => `${v} ${k}`).join(' · ')));
     if (c.note) right.appendChild(el('div', 'insp-note', `Note: ${c.note}`));
+    if (c.mut) right.appendChild(el('div', 'insp-note', `Mutated, top to bottom: ${c.mut.map(x => x.chars.name).join(', ')}`));
     const links = el('div', 'insp-links');
     const q = encodeURIComponent(c.name);
     const sc = el('a', 'arena-btn arena-btn-ghost btn-xs', 'Scryfall');
@@ -9000,6 +9017,10 @@ const Arena = (() => {
       moveCard(pick, seat, 'graveyard', { silent: true });
       if (land) log(`${pname(seat)} discarded ${nm(land)} for ${nm(c)}.`);
     }
+    if (c.mutOnto) {
+      if (await fxMutateResolve(c, seat)) return;
+      log(`${nm(c)}'s mutate target is no longer legal, so it enters as a creature on its own.`);
+    }
     if (fx && fx.auraTarget && cfx0 && cfx0.statics.some(st => st.animateDead)) {
       // Animate Dead (CR 303.4j): return the card under your control and attach to it
       const o = fx.auraTarget;
@@ -9078,6 +9099,49 @@ const Arena = (() => {
   // "whenever you cast" abilities trigger (i). Returns false if the player backed out.
   // bestow (CR 702.103b): while bestowed it's an Aura enchantment with enchant creature, not a creature
   var BESTOW_SPEC = { kinds: ['creature'], ctrl: null, adj: [] };
+  // ── mutate (CR 702.140) ───────────────────────────────────
+  const MUT_CHARS = ['name', 'sid', 'img', 'imgBack', 'typeLine', 'oracle', 'manaCost', 'cmc', 'power', 'toughness', 'loyalty', 'colors', 'faces', 'isToken', 'tokenParts'];
+  function fxMutChars(x) { const o = {}; MUT_CHARS.forEach(k => { o[k] = x[k] == null ? x[k] : structuredClone(x[k]); }); return o; }
+  function fxMutateOk(x, c) {
+    return !!x && x.uid !== c.uid && !x.isAbility && typesOf(x).isCreature && (x.owner || 'me') === (c.owner || 'me') && !/\bhuman\b/i.test(fxTypeLine(x));
+  }
+  function fxMutateTargets(c) {
+    const out = [];
+    Object.entries(state.players).forEach(([s2, p]) => { if (!isLocalSeat(s2)) return; p.zones.battlefield.forEach(x => { if (fxMutateOk(x, c)) out.push(x); }); });
+    return out;
+  }
+  // the merged creature has the top card's characteristics and every component's abilities (CR 702.140e)
+  function fxMutateApply(t) {
+    const top = t.mut[0].chars;
+    MUT_CHARS.forEach(k => { t[k] = top[k] == null ? top[k] : structuredClone(top[k]); });
+    t.faces = null;
+    t.oracle = t.mut.map(x => { const o = x.chars.oracle || ''; return x.chars.name && x.chars.name !== top.name ? o.split(x.chars.name).join(top.name) : o; }).filter(Boolean).join('\n');
+  }
+  async function fxMutateResolve(c, seat) {
+    const tu = c.mutOnto; delete c.mutOnto;
+    const f = findCard(tu);
+    // the target must still be a non-Human creature with the same owner (CR 702.140b)
+    if (!f || f.zone !== 'battlefield' || !fxMutateOk(f.card, c) || !isLocalSeat(f.seat)) return false;
+    const t = f.card;
+    let over = true;
+    if (fxHuman(seat)) {
+      const r = await ask({ title: `${escapeHtml(c.name)} mutates onto ${escapeHtml(t.name)}`, message: 'The card on top gives the name, types, power and toughness. The merged creature has every ability of both, and keeps its counters, Auras and whether it can attack this turn.', fields: [{ key: 'o', type: 'select', label: 'Put it', value: '1', options: [{ label: `Over (it becomes ${c.name})`, value: '1' }, { label: `Under (it stays ${t.name})`, value: '0' }] }], ok: 'Mutate' });
+      over = !r || r.o !== '0';
+    }
+    fxClearArrows(c.uid);
+    const loc = findCard(c.uid);
+    if (loc && loc.zone === 'stack') state.stack.splice(loc.index, 1); else if (loc) P(loc.seat).zones[loc.zone].splice(loc.index, 1);
+    const before = t.name;
+    if (!t.mut) t.mut = [{ uid: t.uid, chars: fxMutChars(t) }];
+    const part = { uid: c.uid, chars: fxMutChars(c), card: c };
+    if (over) t.mut.unshift(part); else t.mut.push(part);
+    fxMutateApply(t);
+    fxDirty(); requestRender();
+    log(`${escapeHtml(c.name)} mutated ${over ? 'onto' : 'under'} ${escapeHtml(before)}. It's now ${nm(t)}, made of ${t.mut.length} cards.`);
+    fxEvent('mutated', { uid: t.uid, seat: f.seat });
+    advise(`${escapeHtml(c.name)} resolved.`, 'success');
+    return true;
+  }
   function fxBestow(c, on) {
     if (!c) return;
     if (on && !c._bestowTl) { c._bestowTl = c.typeLine; c.typeLine = 'Enchantment \u2014 Aura'; c.bestowed = true; }
@@ -9111,6 +9175,22 @@ const Arena = (() => {
       const r = await ask({ title: `Cast ${escapeHtml(c.name)}`, message: `Cast it as a creature, or for its bestow cost ${escapeHtml(fx0.bestow)} as an Aura on a creature. If that creature leaves the battlefield, it becomes a creature again.`, fields: [{ key: 'b', type: 'select', label: 'Cast as', options: [{ label: 'Creature', value: '0' }, { label: `Aura (bestow ${fx0.bestow})`, value: '1' }], value: '0' }] });
       if (!r) return false;
       if (r.b === '1') { fxBestow(c, true); log(`${nm(c)} is cast for its bestow cost ${escapeHtml(fx0.bestow)}.`); }
+    }
+    // mutate (CR 702.140a): cast it normally, or for its mutate cost targeting a non-Human creature with the same owner
+    if (fx0 && fx0.mutate) {
+      delete c.mutOnto;
+      const cands = fromHand && fxHuman(seat) ? fxMutateTargets(c) : [];
+      if (cands.length) {
+        const r = await ask({ title: `Cast ${escapeHtml(c.name)}`, message: `Cast it as a creature, or for its mutate cost ${escapeHtml(fx0.mutate)} onto a non-Human creature you own. When it resolves you put it over or under that creature, and they become one creature with every ability of both.`, fields: [{ key: 'm', type: 'select', label: 'Cast as', value: '0', options: [{ label: 'A creature', value: '0' }, { label: `Mutate (${fx0.mutate})`, value: '1' }] }], ok: 'Cast' });
+        if (!r) return false;
+        if (r.m === '1') {
+          const ch = await fxPick({ title: `${escapeHtml(c.name)}: mutate onto which creature?`, sub: 'A non-Human creature you own.', cards: cands.map(card => ({ card })), min: 1, max: 1, ok: 'Target' });
+          if (!ch || !ch[0]) return false;
+          const tg = cardByUid(ch[0]);
+          c.mutOnto = ch[0];
+          log(`${nm(c)} is cast for its mutate cost ${escapeHtml(fx0.mutate)}, targeting ${nm(tg)}. Tap that much mana.`);
+        }
+      }
     }
     const fx = fx0;
     const t = typesOf(c);
@@ -9548,6 +9628,7 @@ const Arena = (() => {
       case 'chapter': return ev.uid === perm.uid && (f.ch || []).includes(ev.n);
       case 'classLevel': return ev.uid === perm.uid && f.lv === ev.n;
       case 'monstrous': return ev.uid === perm.uid;
+      case 'mutated': return ev.uid === perm.uid;
       case 'exploits': return ev.uid === perm.uid;
       case 'flanked': return ev.uid === perm.uid;
       case 'tappedManaAny': { if (f.mine && ev.seat !== seat) return false; if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(String(ev.typeLine || '').toLowerCase())) return false; return true; }
