@@ -5621,8 +5621,16 @@ const Arena = (() => {
     return n;
   }
   function fxAddShield(holder, n) { const sh = holder.prevShield && holder.prevShield.turn === state.turn ? holder.prevShield : { turn: state.turn, n: 0 }; sh.n += n; holder.prevShield = sh; }
+  // Obscuring Haze: a creature whose controller is an opponent of a player who cast it this turn deals no damage
+  function fxHazed(src, srcSeat) {
+    if (!src || state.fxNoPrevTurn === state.turn) return false;
+    const f = findCard(src.uid); if (!f || f.zone !== 'battlefield' || !typesOf(f.card).isCreature) return false;
+    const sSeat = srcSeat != null ? srcSeat : f.seat;
+    return state.seats.some(s => P(s) && P(s).hazeTurn === state.turn && String(s) !== String(sSeat));
+  }
   function fxDamage(o, n, ctx, srcTypes) {
     if (n <= 0) return 0;
+    if (ctx && ctx.srcUid && fxHazed(cardByUid(ctx.srcUid))) { log(`${n} damage from ${escapeHtml(ctx.srcName || 'a creature')} was prevented.`); return 0; }
     { const vf = o.kind === 'player' ? null : findCard(o.uid); n = fxDmgRepl(n, ctx && ctx.srcUid ? cardByUid(ctx.srcUid) : null, ctx && ctx.controller, o.kind === 'player' ? o.seat : vf ? vf.seat : null, false); }
     const infect = !!(srcTypes && srcTypes.hasInfect), wither = !!(srcTypes && srcTypes.hasWither), dt = !!(srcTypes && srcTypes.hasDeathtouch);
     if (o.kind === 'player' && fxProtected(o.seat) && state.fxNoPrevTurn !== state.turn) { log(`${n} damage to ${pname(o.seat)} was prevented: protection from everything.`); return 0; }
@@ -6641,6 +6649,31 @@ const Arena = (() => {
         const p = P(ctx.controller); if (!p || !isLocalSeat(ctx.controller)) return;
         p.landsThisTurn = (p.landsThisTurn || 0) - (op.n || 1);
         log(`${pname(ctx.controller)} may play ${op.n > 1 ? op.n : 'an'} additional land${op.n > 1 ? 's' : ''} this turn.`);
+        return;
+      }
+      case 'typeBidding': {
+        // Patriarch's Bidding: each player chooses a creature type; each returns every creature card of any chosen type from their graveyard
+        const seats = state.seats.filter(s => P(s) && !P(s).eliminated);
+        const subsOf = (c) => { const x = fxCreatureSubs(c); return x === '*' ? [] : [...x]; };
+        const counts = {};
+        seats.forEach(s => P(s).zones.graveyard.filter(c => typesOf(c).isCreature).forEach(c => subsOf(c).forEach(t => { counts[t] = (counts[t] || 0) + 1; })));
+        const options = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b)).slice(0, 60);
+        const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+        const chosen = {};
+        for (const s of seats) {
+          const v = await fxDecide(s, { kind: 'pickType', src: ctx.srcName, options },
+            () => { const own = {}; P(s).zones.graveyard.filter(c => typesOf(c).isCreature).forEach(c => subsOf(c).forEach(t => { own[t] = (own[t] || 0) + 1; })); const best = Object.keys(own).sort((a, b) => own[b] - own[a])[0]; return best || options[0] || 'human'; },
+            () => ask({ title: `${ctx.srcName}: choose a creature type`, message: `${escapeHtml(pname(s))}, every player returns all creature cards of each chosen type from their graveyard to the battlefield.`, fields: [{ key: 't', type: options.length ? 'select' : 'text', label: 'Creature type', options: options.map(t => ({ label: `${cap(t)} (${counts[t]} in graveyards)`, value: t })), value: options[0] || '' }] }).then(v => v ? v.t : null));
+          chosen[s] = String(v || '').toLowerCase().trim();
+        }
+        const types = [...new Set(Object.values(chosen).filter(Boolean))];
+        log(`${ctx.srcName}: ${seats.map(s => `${pname(s)} chose ${chosen[s] ? cap(chosen[s]) : 'no type'}`).join(', ')}.`);
+        for (const s of seats) {
+          if (!isLocalSeat(s)) { fxRemote({ kind: 'player', seat: s }, 'typeBidding', { types }); continue; }
+          const back = P(s).zones.graveyard.filter(c => { if (!typesOf(c).isCreature) return false; const x = fxCreatureSubs(c); return x === '*' ? types.length > 0 : types.some(t => x.has(t)); });
+          back.forEach(c => moveCard(c.uid, s, 'battlefield', { silent: true }));
+          log(`${pname(s)} returned ${back.length} creature card${back.length === 1 ? '' : 's'} to the battlefield${back.length ? ': ' + back.map(nm).join(', ') : ''}.`);
+        }
         return;
       }
       case 'secretWheel': {
@@ -8190,6 +8223,12 @@ const Arena = (() => {
         // Inkshield, Holy Day for one player: combat damage to this player is prevented this turn (CR 615)
         P(ctx.controller).fogYou = { turn: state.turn, each: op.each || null, src: ctx.srcName };
         log(`${ctx.srcName}: all combat damage that would be dealt to ${pname(ctx.controller) === 'You' ? 'you' : pname(ctx.controller)} this turn will be prevented.`);
+        return;
+      case 'haze':
+        // Obscuring Haze: damage from creatures this player's opponents control is prevented this turn (combat and otherwise)
+        P(ctx.controller).hazeTurn = state.turn;
+        Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'haze' }); });
+        log(`${escapeHtml(ctx.srcName)}: all damage that would be dealt this turn by creatures ${ctx.controller === 'me' ? 'your' : `${pname(ctx.controller)}'s`} opponents control is prevented.`);
         return;
       case 'fog':
         { const had = state.fogTurn === state.turn && !(state.fogExcept && state.fogExcept.turn === state.turn);
@@ -10195,8 +10234,14 @@ const Arena = (() => {
       }
       if (!picks.length) return false;
       extra.modes = picks; extra.modal = md; extra.modeTargets = {};
+      // a modal spell with {X} in its cost announces X with its modes (CR 601.2b), e.g. Heliod's Intervention
+      const mHasX = /\{X\}/i.test(String(faceOf(c).manaCost || c.manaCost || '')) || picks.some(mi => { const e = md.effects[mi] || {}; return e.x || (e.targets || []).some(t => t.count === 'X'); });
+      if (mHasX && !extra.x) {
+        if (!fxHuman(seat)) extra.x = Math.max(0, P(seat).zones.battlefield.filter(l => typesOf(l).isLand && !l.tapped).length - Math.max(0, (c.cmc || 0)));
+        else { const n = await askNumber(`${extra.srcName}: choose X`, 1, 'X', 0, 99); if (n === null) return false; extra.x = n; }
+      }
       for (const mi of picks) {
-        const tg = await fxChooseTargets(md.effects[mi], c, seat, 0);
+        const tg = await fxChooseTargets(md.effects[mi], c, seat, extra.x || 0);
         if (tg === null) return false;
         extra.modeTargets[mi] = tg;
       }
@@ -11764,6 +11809,8 @@ const Arena = (() => {
         return;
       }
       case 'fog': { const had = state.fogTurn === state.turn && !(state.fogExcept && state.fogExcept.turn === state.turn); state.fogTurn = state.turn; if (!d.ex) state.fogExcept = null; else if (!had) state.fogExcept = { turn: state.turn, sub: String(d.ex).toLowerCase().replace(/[^a-z]/g, '').slice(0, 30) }; } done(`prevented all combat damage${d.ex ? ' from non-' + escapeHtml(String(d.ex).slice(0, 30)) + ' creatures' : ''} this turn.`); return;
+      case 'typeBidding': { const types = (Array.isArray(d.types) ? d.types.slice(0, 8) : []).map(t => str(String(t), 30).toLowerCase()); const back = me().zones.graveyard.filter(c => { if (!typesOf(c).isCreature) return false; const x = fxCreatureSubs(c); return x === '*' ? types.length > 0 : types.some(t => x.has(t)); }); back.forEach(c => moveCard(c.uid, 'me', 'battlefield', { silent: true })); done(`returned ${back.length} of your creature cards to the battlefield.`); return; }
+      case 'haze': if (P(slot)) P(slot).hazeTurn = state.turn; done("prevented all damage from creatures their opponents control this turn."); return;
       case 'noPrev': state.fxNoPrevTurn = state.turn; done("made damage unpreventable this turn."); return;
       case 'groundNoBlock': state.groundNoBlockTurn = state.turn; done("made creatures without flying unable to block this turn."); return;
       case 'silenceYou': state.fxSilenceP = (state.fxSilenceP || []).filter(x => x.turn === state.turn).concat([{ turn: state.turn, seat: 'me', name: str(d.by, 80) || 'a spell' }]); done(`you can't cast spells this turn.`); return;
@@ -12246,7 +12293,7 @@ const Arena = (() => {
     const fog0 = state.fogTurn === state.turn && state.fxNoPrevTurn !== state.turn;
     const fogEx = fog0 && state.fogExcept && state.fogExcept.turn === state.turn ? state.fogExcept.sub : null;
     // Arachnogenesis: creatures of the excepted type still deal combat damage
-    const fogged = (src) => fog0 && !(fogEx && src && (() => { const subs = fxCreatureSubs(src); return subs === '*' || subs.has(fogEx); })());
+    const fogged = (src) => fxHazed(src) || (fog0 && !(fogEx && src && (() => { const subs = fxCreatureSubs(src); return subs === '*' || subs.has(fogEx); })()));
     const fog = fog0 && !fogEx;
     if (fog0) lines.push(fogEx ? `combat damage from non-${fogEx} creatures is prevented this turn` : 'combat damage is prevented this turn');
     // Maze of Ith: this creature neither deals nor is dealt combat damage this turn
@@ -12529,6 +12576,11 @@ const Arena = (() => {
       reply((got || []).map(u => cards.findIndex(c => c.uid === u)).filter(i => i >= 0));
     } else if (d.kind === 'yesno') {
       reply(!!(await confirmDialog(src, escapeHtml(str(d.text, 300)), plainText(str(d.yes, 40) || 'Yes'))));
+    } else if (d.kind === 'pickType') {
+      // Patriarch's Bidding: a creature type for another player's spell
+      const opts = (Array.isArray(d.options) ? d.options.slice(0, 60) : []).map(t => str(String(t), 30));
+      const v = await ask({ title: `${src}: choose a creature type`, message: 'Every player returns all creature cards of each chosen type from their graveyard to the battlefield.', fields: [{ key: 't', type: opts.length ? 'select' : 'text', label: 'Creature type', options: opts.map(t => ({ label: t, value: t })), value: opts[0] || '' }] });
+      reply(v && v.t ? str(String(v.t), 30) : null);
     } else if (d.kind === 'number') {
       // Wheel of Misfortune: a secret number for another player's spell
       const v = await ask({ title: `${src}: choose a number`, message: `${escapeHtml(str(d.text, 300))} Nobody sees your number until everyone has chosen.`, fields: [{ key: 'n', type: 'number', label: 'Your number', value: 0, min: 0, max: 999 }] });

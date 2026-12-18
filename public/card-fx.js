@@ -955,6 +955,8 @@
     [new RegExp(`^scry ${NUM}$`), (m, ctx) => [{ op: 'scry', amt: amount(m[1], ctx) }]],
     [new RegExp(`^surveil ${NUM}$`), (m, ctx) => [{ op: 'surveil', amt: amount(m[1], ctx) }]],
     // life
+    // Heliod's Intervention: "target player gains twice x life"
+    [/^(you|@t\d+|that player|each opponent) (gains?|loses?) twice x life$/, (m, ctx) => { const w = readRef(m[1], ctx); ctx.x = true; return w ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: { x: true, mul: 2 } }] : null; }],
     [new RegExp(`^(you|@t\\d+|each player|each opponent|that player|defending player|its controller|enchanted creature's controller) (gains?|loses?) ${NUM} life$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: amount(m[3], ctx) }] : null; }],
     [/^(you|its controller|that player|that creature's controller|that permanent's controller|@t\d+) gains? life equal to (?:its|that creature's|the exiled creature's) (power|toughness)$/, (m, ctx) => { const w = readRef(m[1], ctx); return w && ctx.last ? [{ op: 'gainLife', who: w, amt: { [m[2] + 'Of']: { t: +ctx.last.slice(1) } } }] : null; }],
     // poison counters on players (CR 122.1f): "each opponent gets two poison counters", Etali: "they get that many poison counters"
@@ -1183,6 +1185,7 @@
     [/^pact dig$/, () => [{ op: 'pactDig' }]],
     [/^agadeem return$/, (m, ctx) => { ctx.x = true; return [{ op: 'distinctMvReturn', kind: 'creature' }]; }],
     [/^secret number wheel$/, () => [{ op: 'secretWheel', n: 7 }]],
+    [/^patriarch bidding$/, () => [{ op: 'typeBidding' }]],
     [/^approach sun (\d+)$/, (m) => [{ op: 'if', cond: { castFrom: 'hand', castNamedBefore: true }, ops: [{ op: 'winGame' }], orElse: [{ op: 'selfToLibrary', index: 6 }, { op: 'gainLife', who: { you: true }, amt: { n: +m[1] } }] }]],
     // "you may play that card this turn", "until the end of your next turn, you may play those cards" (CR 611.2)
     [/^(?:play|cast) (?:that card|those cards|them|it|the exiled cards?)( without paying (?:its|their) mana costs?)? (?:this turn|until (?:the )?end of (your next )?turn|(until your next end step))( without paying (?:its|their) mana costs?)?$/, (m, ctx) => ctx.last === 'exiled' ? [Object.assign(m[3] ? { op: 'playExiled', endStep: true } : { op: 'playExiled', next: !!m[2] }, /\bcast\b/.test(m[0]) ? { castOnly: true } : {}, m[1] || m[4] ? { free: true } : {})] : null],
@@ -1365,6 +1368,10 @@
     // Deflecting Palm, Circles of Protection: a one-time shield against one source the player picks (CR 615.7)
     [/^the next time an? (?:(white|blue|black|red|green|artifact) )?source of your choice would deal damage to you this turn, prevent that damage$/, (m) => [{ op: 'palmShield', color: m[1] || null }]],
     [/^prevent all combat damage that would be dealt this turn$/, () => [{ op: 'fog' }]],
+    // Obscuring Haze: all damage (combat or not) from the opponents' creatures this turn
+    [/^prevent all damage that would be dealt this turn by creatures your opponents control$/, () => [{ op: 'haze' }]],
+    // In Garruk's Wake: "destroy all creatures you don't control and all planeswalkers you don't control"
+    [/^(destroy|exile) all (.+?) and all (.+)$/, (m, ctx) => { const a = subOps(`${m[1]} all ${m[2]}`, ctx), b = subOps(`${m[1]} all ${m[3]}`, ctx); return a && b && a.length === 1 && b.length === 1 && a[0].to && a[0].to.group && b[0].to && b[0].to.group ? a.concat(b) : null; }],
     // Arachnogenesis: creatures of one type still deal combat damage
     [/^prevent all combat damage that would be dealt this turn by non-([a-z]+) creatures$/, (m) => [{ op: 'fog', except: m[1] }]],
     [/^predation (create .+)$/, (m) => { const sub = parseEffect(m[1], null, {}); const tk = sub && sub.ops.length === 1 && !sub.unparsed.length && sub.ops[0].op === 'tokens' && sub.ops[0].amt && sub.ops[0].amt.n === 1 ? sub.ops[0] : null; return tk ? [{ op: 'predation', def: tk.def }] : null; }],
@@ -1715,6 +1722,8 @@
     if (/^look at the top three cards of your library\. put one of them into your hand, put one of them on the bottom of your library, and exile one of them(\.|$)/.test(whole)) sents.splice(0, 2, 'split dig 3');
     if (/^exile the top card of your library\. you may put that card into your hand unless it has the same name as another card exiled this way\. repeat this process until you put a card into your hand or you exile two cards with the same name, whichever comes first$/.test(whole)) sents.splice(0, sents.length, 'pact dig');
     if (/^if (?:~|this spell) was cast from your hand and you've cast another spell named ~ this game, you win the game\. otherwise, put ~ into its owner's library seventh from the top and you gain (\d+) life$/.test(whole)) sents.splice(0, sents.length, 'approach sun ' + /gain (\d+) life$/.exec(whole)[1]);
+    // Patriarch's Bidding: each player names a creature type, then every player returns their creature cards of any named type
+    if (/^each player chooses a creature type\. each player returns all creature cards of a type chosen this way from their graveyard to the battlefield$/.test(whole)) sents.splice(0, sents.length, 'patriarch bidding');
     // Wheel of Misfortune: each player secretly chooses a number; the highest take that much damage, all but the lowest wheel
     if (/^each player secretly chooses a number 0 or greater, then all players reveal those numbers simultaneously and determine the highest and lowest numbers revealed this way\. ~ deals damage equal to the highest number to each player who chose that number\. each player who didn't choose the lowest number discards their hand, then draws seven cards$/.test(whole)) sents.splice(0, sents.length, 'secret number wheel');
     // Decimate: "choose target A, target B ... destroy the chosen permanents" is one destroy of each target
