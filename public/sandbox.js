@@ -5486,6 +5486,13 @@ const Arena = (() => {
       return new RegExp(`\\b${w.replace(/s$/, '')}s?\\b`).test(tl);
     }));
   }
+  // the seven Role tokens (CR 111.10s)
+  var FX_ROLE = (kind) => {
+    const k = String(kind || '').toLowerCase();
+    const T = { cursed: 'Enchanted creature is 1/1.', monster: 'Enchanted creature gets +1/+1 and has trample.', royal: 'Enchanted creature gets +1/+1 and has ward {1}.', sorcerer: 'Enchanted creature gets +1/+1 and has "Whenever this creature attacks, scry 1."', virtuous: 'Enchanted creature gets +1/+1 for each enchantment you control.', wicked: 'Enchanted creature gets +1/+1.\nWhen this token is put into a graveyard, each opponent loses 1 life.', 'young hero': 'Enchanted creature has "Whenever this creature attacks, if its toughness is 3 or less, put a +1/+1 counter on it."' };
+    const name = k.replace(/\b[a-z]/g, ch => ch.toUpperCase()) + ' Role';
+    return { name, typeLine: 'Token Enchantment — Aura Role', oracle: 'Enchant creature\n' + (T[k] || ''), colors: '' };
+  };
   var FX_NAMED_TOKEN = (name) => TOKEN_PRESETS.find(t => t.name.toLowerCase() === String(name).toLowerCase()) || ({ gold: { name: 'Gold', typeLine: 'Token Artifact — Gold', oracle: 'Sacrifice this artifact: Add one mana of any color.', colors: 'C' }, powerstone: { name: 'Powerstone', typeLine: 'Token Artifact — Powerstone', oracle: '{T}: Add {C}. This mana can\'t be spent to cast a nonartifact spell.', colors: 'C' }, shard: { name: 'Shard', typeLine: 'Token Enchantment — Shard', oracle: '{2}, Sacrifice this enchantment: Scry 1, then draw a card.', colors: 'C' }, junk: { name: 'Junk', typeLine: 'Token Artifact — Junk', oracle: '{T}, Sacrifice this artifact: Exile the top card of your library. You may play that card this turn. Activate only as a sorcery.', colors: 'C' }, incubator: { name: 'Incubator', typeLine: 'Token Artifact — Incubator', oracle: '{2}: Transform this artifact.', colors: 'C' }, lander: { name: 'Lander', typeLine: 'Token Artifact — Lander', oracle: '{2}, {T}, Sacrifice this token: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.', colors: 'C' } })[String(name).toLowerCase()] || { name: String(name), typeLine: 'Token Artifact — ' + name, colors: 'C' };
   function fxScry(seat, n, kind) {
     return new Promise(resolve => {
@@ -6544,6 +6551,43 @@ const Arena = (() => {
         const seat = ctx.controller, n = fxAmount(op.amt, ctx);
         if (P(seat).life < n) { if (fxHuman(seat)) advise(`You can't pay ${n} life with ${P(seat).life}.`, 'warning', '119.4'); return false; }
         if (n) changeLife(seat, -n, { noCheckpoint: true });
+        return;
+      }
+      // Role tokens (CR 111.10s): an Aura token attached to the creature; the same player's older Role on it goes to the graveyard (CR 303.7, 704.5y)
+      case 'role': {
+        const def = FX_ROLE(op.kind);
+        for (const r of fxCardsOf(fxRef(op.to, ctx))) {
+          const f = findCard(r.uid);
+          const o = f && f.card;
+          if (!f || f.zone !== 'battlefield' || !typesOf(o).isCreature) continue;
+          if (!isLocalSeat(ctx.controller)) continue;
+          const made = fxMakeTokens(def, 1, ctx.controller) || [];
+          if (!made.length) continue;
+          made.forEach(t => { t.attachedTo = o.uid; t.row = 'back'; });
+          const keep = made[made.length - 1].uid;
+          const roles = P(ctx.controller).zones.battlefield.filter(x => x.attachedTo === o.uid && x.uid !== keep && /\bRole\b/.test(String(x.typeLine || '')));
+          roles.forEach(x => { moveCard(x.uid, x.owner || ctx.controller, 'graveyard', { silent: true }); log(`${nm(x)} was put into the graveyard: a creature can have only one Role from each player.`); });
+          log(`${escapeHtml(ctx.srcName)}: ${nm(o)} got a ${escapeHtml(def.name)}.`);
+        }
+        fxDirty(); requestRender(); return;
+      }
+      // Well of Lost Dreams: "you may pay {X}, where X is up to the life you gained. if you do, draw X cards"
+      case 'payXUpTo': {
+        const max = Math.max(0, fxAmount(op.max, ctx) || 0); if (!max) return;
+        const seat = ctx.controller; let x = 0;
+        if (fxHuman(seat)) {
+          const r = await ask({ title: `${escapeHtml(ctx.srcName)}: pay {X}?`, message: `X can be up to ${max}. Pick 0 to pay nothing.`, fields: [{ key: 'x', type: 'select', label: 'X', value: String(max), options: Array.from({ length: max + 1 }, (_, i) => ({ label: String(i), value: String(i) })) }], ok: 'Pay' });
+          x = r ? Math.min(max, Math.max(0, parseInt(r.x, 10) || 0)) : 0;
+          if (x) log(`${pname(seat)} paid {${x}} for ${escapeHtml(ctx.srcName)}. Tap that much mana.`);
+        } else if (isLocalSeat(seat)) {
+          const lands = P(seat).zones.battlefield.filter(c => !c.tapped && typesOf(c).isLand);
+          x = Math.min(max, lands.length);
+          lands.slice(0, x).forEach(c => { c.tapped = true; });
+          if (x) log(`${pname(seat)} paid {${x}} for ${escapeHtml(ctx.srcName)}.`);
+        }
+        if (!x) { log(`${pname(seat)} didn't pay for ${escapeHtml(ctx.srcName)}.`); return; }
+        const sub = Object.assign({}, ctx, { x });
+        for (const o of op.ops || []) await fxRunOp(o, sub);
         return;
       }
       case 'payMana': {
@@ -8709,6 +8753,12 @@ const Arena = (() => {
       const pw = c ? (effectivePT(c) || { power: 0 }).power : 0;
       if (cond.evPowMin != null && pw < cond.evPowMin) return false;
       if (cond.evPowMax != null && pw > cond.evPowMax) return false;
+    }
+    if (cond.evTouMin != null || cond.evTouMax != null) {
+      const c = ctx.evUid && (cardByUid(ctx.evUid) || (ctx.lki && ctx.lki[ctx.evUid] && ctx.lki[ctx.evUid].card));
+      const tg = c ? (effectivePT(c) || { toughness: 0 }).toughness : 0;
+      if (cond.evTouMin != null && tg < cond.evTouMin) return false;
+      if (cond.evTouMax != null && tg > cond.evTouMax) return false;
     }
     if (cond.lifeMin != null && (p.life || 0) < cond.lifeMin) return false;
     if (cond.lifeMax != null && (p.life || 0) > cond.lifeMax) return false;

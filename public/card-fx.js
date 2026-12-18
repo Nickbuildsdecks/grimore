@@ -515,6 +515,7 @@
     if (/^that player controls more lands than you$/.test(t)) return { evCtrlMoreLands: true };
     if (/^no mana was spent to cast (?:it|that spell)$/.test(t)) return { evNoMana: true };
     if ((m = /^(?:its|that creature's) power is (\d+) or (greater|less)$/.exec(t))) return m[2] === 'greater' ? { evPowMin: +m[1] } : { evPowMax: +m[1] };
+    if ((m = /^(?:its|that creature's) toughness is (\d+) or (greater|less)$/.exec(t))) return m[2] === 'greater' ? { evTouMin: +m[1] } : { evTouMax: +m[1] };
     if ((m = new RegExp(`^you control (a|an|another|no|${NUM} or more|${NUM} or fewer) (.+)$`).exec(t))) {
       let what = m[4];
       const w = / (with (?:power|toughness|mana value) \d+ or (?:less|greater)|with flying)$/.exec(what);
@@ -989,9 +990,14 @@
     // Myr Battlesphere: tap any number of untapped Myr; X is how many you tapped
     [/^battlesphere tap (\w+)$/, (m, ctx) => { ctx.x = true; return [{ op: 'tapGroupX', sub: m[1] }, { op: 'pump', to: { self: true }, p: { x: true }, t: 0 }, { op: 'damage', amt: { x: true }, to: { defending: true }, src: { self: true } }]; }],
     // the real Malakir Rebirth: the creature gains a dies trigger until end of turn, which works as a delayed trigger watching it
-    [/^(?:until end of turn, )?(?:that creature|it|(@t\d+)) gains "when (?:~|this creature|it) dies, return it to the battlefield (tapped )?under (your|its owner's) control\.?"(?: until end of turn)?$/, (m, ctx) => {
+    [/^(?:until end of turn, )?(?:that creature|it|(@t\d+)) gains "when (?:~|this creature|it) dies, return it to the battlefield (tapped )?under (your|its owner's) control(?:, then create an? (cursed|monster|royal|sorcerer|virtuous|wicked|young hero) role token attached to it)?\.?"(?: until end of turn)?$/, (m, ctx) => {
       const w = m[1] ? readRef(m[1], ctx) : { t: 0 };
-      return w ? [{ op: 'delayed', when: 'dies', watch: w, ops: [{ op: 'reanimate', to: w, fromGrave: true, owner: m[3] !== 'your', tapped: !!m[2] }] }] : null;
+      return w ? [{ op: 'delayed', when: 'dies', watch: w, ops: [{ op: 'reanimate', to: w, fromGrave: true, owner: m[3] !== 'your', tapped: !!m[2] }].concat(m[4] ? [{ op: 'role', kind: m[4], to: w }] : []) }] : null;
+    }],
+    // Role tokens (CR 111.10s, 303.7): an Aura token with fixed abilities; a player's newest Role on a creature replaces their older one
+    [/^create an? (cursed|monster|royal|sorcerer|virtuous|wicked|young hero) role token attached to (@t\d+|it|that creature|~|each creature you control|each other creature you control)$/, (m, ctx) => {
+      const w = readRef(m[2], ctx);
+      return w ? [{ op: 'role', kind: m[1], to: w }] : null;
     }],
     // Herd Heirloom: "until end of turn, target creature gains trample and \"whenever this creature ...\"" (a granted triggered ability, CR 613.1f)
     [/^(?:until end of turn, )?(@t\d+|it|that creature) gains? (?:(.+?) and )?"((?:when|whenever|at) [^"]+?)\.?"( until end of turn)?$/, (m, ctx) => {
@@ -1347,6 +1353,11 @@
     // Sevinne's Reclamation: a copy of a mass return resolves first and returns the same cards, so the original finds nothing more (CR 707.10)
     if (/^return all permanent cards with mana value \d+ or less from your graveyard to the battlefield\. if (?:~|this spell) was cast from a graveyard, you may copy (?:~|this spell)(?: and may choose a new target for the copy)?$/.test(whole)) sents.splice(1);
     // Conduit of Worlds: cast a permanent card from your graveyard only if it's your first spell this turn, then no more spells this turn
+    // Well of Lost Dreams: "you may pay {x}, where x is less than or equal to the amount of life you gained. if you do, draw x cards"
+    if (/^you may pay \{x\}, where x is less than or equal to the amount of life you gained\. if you do, draw x cards$/.test(whole)) {
+      eff.ops.push({ op: 'payXUpTo', max: { evAmt: true }, ops: [{ op: 'draw', who: { you: true }, amt: { x: true } }] });
+      eff.status = 'auto'; return eff;
+    }
     if (/^choose target nonland permanent card in your graveyard\. if you haven't cast a spell this turn, you may cast that card\. if you do, you can't cast additional spells this turn$/.test(whole)) {
       eff.targets.push({ kinds: ['card'], ctrl: 'you', adj: ['nonland'], cardTypes: ['permanent'], zone: 'graveyard' });
       eff.ops.push({ op: 'conduitCast', to: { t: 0 } });
@@ -1766,6 +1777,10 @@
     // Nadier's Nightblade: "a token you control leaves the battlefield"
     [/^a (creature )?token you control leaves the battlefield$|^(another )?(nontoken )?(creature|permanent) you control leaves the battlefield$/, (m) => ({ event: ['ltbOther'], filter: m[1] !== undefined || /^a (creature )?token/.test(m[0]) ? { token: true, kind: m[1] ? 'creature' : null, ctrl: 'you', other: true } : { kind: m[4] === 'creature' ? 'creature' : null, nontoken: !!m[3], ctrl: 'you', other: true } })],
     [/^~ dies$|^~ is put into a graveyard from the battlefield$/, () => ({ event: ['dies'] })],
+    // Wicked Role: "when this token is put into a graveyard" (a token only gets there from the battlefield)
+    [/^~ is put into a graveyard$/, () => ({ event: ['dies'] })],
+    // Scrap Trawler: "whenever this creature dies or another artifact you control is put into a graveyard from the battlefield"
+    [/^~ dies or another (artifact|creature|permanent) you control is put into a graveyard from the battlefield$/, (m) => ({ event: ['permToGy'], filter: { kind: m[1] === 'permanent' ? null : m[1], ctrl: 'you' } })],
     // Evolution Witness: "one or more +1/+1 counters are put on ~"
     [/^one or more ([a-z+\-/0-9]+) counters are put on ~$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[1], any: true } })],
     [/^you put one or more ([a-z+\-/0-9]+) counters on ~$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[1], any: true } })],
@@ -1905,6 +1920,8 @@
     [/^you take the initiative$/, () => ({ event: ['initiativeTaken'] })],
     [/^an opponent searches their library$/, () => ({ event: ['oppSearch'] })],
     [/^an opponent draws their (second|third) card each turn$/, (m) => ({ event: ['oppDraw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
+    // Charismatic Conqueror (current wording): "an artifact or creature an opponent controls enters untapped"
+    [/^an? (artifact|creature|land|enchantment)(?: or (?:an? )?(artifact|creature|land|enchantment))? an opponent controls enters(?: the battlefield)? untapped$/, (m) => ({ event: ['etbOther'], filter: { kinds: [m[1], m[2]].filter(Boolean), ctrl: 'opp', untapped: true } })],
     [/^an? (artifact|creature|land|enchantment)(?: or (?:an? )?(artifact|creature|land|enchantment))? enters(?: the battlefield)? untapped and under an opponent's control$/, (m) => ({ event: ['etbOther'], filter: { kinds: [m[1], m[2]].filter(Boolean), ctrl: 'opp', untapped: true } })],
     [/^(?:a|an) (creature|artifact|land|permanent|nontoken creature) an opponent controls enters(?: the battlefield)?$|^(?:a|an) (creature|artifact|land|permanent) enters(?: the battlefield)? under an opponent's control$/, (m) => ({ event: ['etbOther'], filter: { kind: (m[1] || m[2]).replace(/^nontoken /, '').replace('permanent', ''), nontoken: /nontoken/.test(m[0]), ctrl: 'opp' } })],
     // Dragon Tempest: "a creature you control with flying enters"
@@ -2059,6 +2076,8 @@
     let m, rest, lose = false;
     const ov = {};
     if (/^enchanted (?:creature|permanent) loses all abilities$/.test(line)) return { loseAll: true };
+    // Cursed Role: "enchanted creature is 1/1" sets its base power and toughness (CR 613.4b)
+    if ((m = /^enchanted creature (?:is|has base power and toughness) (\d+)\/(\d+)$/.exec(line))) return { pt: [+m[1], +m[2]] };
     if ((m = /^enchanted (?:creature|permanent) loses all abilities and is (an? .+)$/.exec(line))) { lose = true; rest = m[1]; }
     else if ((m = /^enchanted (?:creature|permanent) is (an? .+)$/.exec(line))) rest = m[1];
     else return null;
