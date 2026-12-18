@@ -336,6 +336,8 @@
       else if (m[3]) spec.count = num(m[3]);
       if (m[4]) spec.other = true;
       if (/\beach of $/.test(s.slice(Math.max(0, m.index - 8), m.index))) spec.each = true;
+      // Secret Tunnel: "two target creatures you control that share a creature type" (CR 205.3, checked as the targets are chosen)
+      { const sh = /^ that share a creature type\b/.exec(s.slice(end)); if (sh && spec.count) { spec.shareType = true; end += sh[0].length; } }
       out += s.slice(i, m.index) + '@t' + specs.length;
       specs.push(spec);
       i = end;
@@ -723,6 +725,8 @@
     // Aggravated Assault, Relentless Assault: one more combat this turn (CR 500.8)
     [/^after (?:this|the) (?:main )?phase, there is an additional combat phase(?: followed by an additional main phase)?$/, () => [{ op: 'extraCombat' }]],
     [/^there(?:'s| is) an additional combat phase after this phase$/, () => [{ op: 'extraCombat' }]],
+    [/^at the beginning of each combat this turn, untap all creatures that attacked this turn$/, () => [{ op: 'untapAttackedEachCombat' }]],
+    [/^after (?:this|the) (?:main )?phase, there are (two|three) additional combat phases$/, (m) => [{ op: 'extraCombat', n: num(m[1]), chain: true }]],
     // Great Train Heist: "choose target opponent. whenever a creature you control deals combat damage to that player this turn, create a tapped treasure token" (a delayed trigger, CR 603.7)
     [/^whenever a creature you control deals combat damage to (that player|@t\d+) this turn, (.+)$/, (m, ctx) => { const w = readRef(m[1], ctx); const sub = w && parseEffect(m[2], null, { evAmt: true }); return sub && sub.status === 'auto' && sub.ops.length && !(sub.targets || []).length ? [{ op: 'delayed', when: 'combatDamageBy', watch: w, ops: sub.ops }] : null; }],
     // Time Warp, Temporal Mastery, Nexus of Fate: an extra turn after this one (CR 500.7)
@@ -906,6 +910,8 @@
     [/^(?:that player|they) discards? (?:that card|it)$/, (m, ctx) => { if (!ctx._reveal || !ctx._reveal.choose) return null; ctx._reveal.choose.dest = 'graveyard'; return []; }],
     [/^exile (?:that card|it)$/, (m, ctx) => { if (!ctx._reveal || !ctx._reveal.choose || ctx._reveal.choose.dest) return null; ctx._reveal.choose.dest = 'exile'; return []; }],
     [/^double the power and toughness of (each creature you control|@t\d+|~|each other creature you control)(?: until end of turn)?$/, (m, ctx) => { const to = readRef(m[1].replace(/^each (other )?creature you control$/, (q, o) => (o ? 'other ' : '') + 'creatures you control'), ctx); return to ? [{ op: 'pump', to, double: 'pt', p: 0, t: 0, kws: [] }] : null; }],
+    // Legion Leadership: "double target creature's power"
+    [/^double (@t\d+|~)'s power( and toughness)?(?: until end of turn)?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'pump', to, double: m[2] ? 'pt' : 'p', p: 0, t: 0, kws: [] }] : null; }],
     [/^double the power of (each creature you control|@t\d+|~)(?: until end of turn)?$/, (m, ctx) => { const to = readRef(m[1] === 'each creature you control' ? 'creatures you control' : m[1], ctx); return to ? [{ op: 'pump', to, double: 'p', p: 0, t: 0, kws: [] }] : null; }],
     [/^choose a creature type$/, (m, ctx) => { ctx.typeChosen = true; return [{ op: 'chooseType' }]; }],
     [/^return all creatures that aren't of the chosen type to their owners' hands$/, (m, ctx) => ctx.typeChosen ? [{ op: 'bounce', to: { group: { each: 'creature', adj: [], notSubtype: '@chosen' } } }] : null],
@@ -1657,10 +1663,18 @@
       if (/^the flashback cost is equal to its mana cost$/.test(s) && eff.ops.some(o => o.op === 'grantFlashback' || o.op === 'grantFlashbackAll')) continue;
       // Tezzeret, Cruel Captain's emblem: "if it's not a creature, it becomes a 0/0 Robot artifact creature" (no duration: it lasts, CR 611.2a)
       { const ab = /^if it's not a creature, it becomes an? (\d+)\/(\d+) ([a-z]+) artifact creature$/.exec(s); if (ab) { const to = readRef('it', ctx); if (to) { eff.ops.push({ op: 'animatePerm', to, p: +ab[1], t: +ab[2], subs: [ab[3]], ifNotCreature: true }); continue; } } }
+      // Vraska, Betrayal's Sting: the creature becomes a Treasure and nothing else (CR 205.1a, 613.1d)
+      if (/^target creature becomes a treasure artifact with "\{t\}, sacrifice ~: add one mana of any color" and loses all other card types and abilities$/.test(s)) { extractTargets('target creature', eff.targets); eff.ops.push({ op: 'becomeTreasure', to: { t: eff.targets.length - 1 } }); continue; }
+      { const pz = /^if target (player|opponent) has fewer than (nine|ten|\d+) poison counters, they get a number of poison counters equal to the difference$/.exec(s); if (pz) { extractTargets('target ' + pz[1], eff.targets); eff.ops.push({ op: 'poison', who: { t: eff.targets.length - 1 }, toN: num(pz[2]) }); continue; } }
+      // Wheel of Misfortune: the whole card is one secret-number choice
+      if (/^each player secretly chooses a number of 0 or greater, then all players reveal those numbers simultaneously and determine the highest and lowest numbers revealed this way$/.test(s)) { eff.ops.push({ op: 'secretNumbers', kind: 'misfortune' }); continue; }
+      if (eff.ops.some(o => o.op === 'secretNumbers') && (/^~ deals damage equal to its highest number to each player who chose that number$/.test(s) || /^each player who didn't choose the lowest number discards their hand, then draws seven cards$/.test(s))) continue;
+      // Mount Doom: choose up to two creatures, then destroy every other creature
+      { const cd = /^choose up to (one|two|three) creatures?, then destroy the rest$/.exec(s); if (cd) { eff.ops.push({ op: 'chooseDestroyRest', kind: 'creature', n: num(cd[1]) }); continue; } }
       // Kambal, Profiteering Mayor: a tapped token copy of each token in the batch that triggered it
       if (/^for each of them, create a tapped token that's a copy of it$/.test(s)) { eff.ops.push({ op: 'copyToken', to: { evBatch: true }, amt: { n: 1 }, tapped: true }); ctx.last = 'created'; continue; }
       // Twinflame: "for each of them, create a token that's a copy of that creature" (one copy per target)
-      if (/^for each of (?:them|those creatures), create a token that's a copy of (?:that creature|it)$/.test(s)) { const to = readRef('them', ctx); if (to) { eff.ops.push({ op: 'copyToken', to, amt: { n: 1 } }); ctx.last = 'created'; continue; } }
+      { const tf = /^for each of (?:them|those creatures), create a token that's a copy of (?:that creature|it)(, except it has haste)?$/.exec(s); if (tf) { const to = readRef('them', ctx); if (to) { eff.ops.push(Object.assign({ op: 'copyToken', to, amt: { n: 1 } }, tf[1] ? { haste: true } : {})); ctx.last = 'created'; continue; } } }
       // Ugin, the Ineffable: you may look at a card you exiled face down (CR 406.3), so "and look at it" needs nothing more
       s = s.replace(/^(exile the top card of your library face down) and look at it$/, '$1');
       // Ugin, the Ineffable: a delayed trigger watching the token (CR 603.7)
@@ -1941,6 +1955,8 @@
     [/^an? counter is put on an? creature you control$/, () => ({ event: ['counterAdded'], filter: { mine: true, creature: true, anyKind: true } })],
     [/^you put one or more \+1\/\+1 counters on a creature you control$/, () => ({ event: ['counterAdded'], filter: { kind: '+1/+1', mine: true, creature: true } })],
     [/^(another |~ or another |an? )?(nontoken )?(creature or artifact|artifact or creature|artifact|enchantment|land|permanent|nonland permanent) you control is put into a graveyard from the battlefield$/, (m) => ({ event: ['permToGy'], filter: { kind: { 'creature or artifact': '(?:creature|artifact)', 'artifact or creature': '(?:creature|artifact)', 'nonland permanent': '(?:creature|artifact|enchantment|planeswalker|battle)' }[m[3]] || (m[3] === 'permanent' ? null : m[3]), other: m[1] === 'another ', nontoken: !!m[2], ctrl: 'you' } })],
+    // Tarrian's Soulcleaver: anyone's artifact or creature
+    [/^(another |an? )(nontoken )?(creature or artifact|artifact or creature|artifact|enchantment|nonland permanent) is put into a graveyard from the battlefield$/, (m) => ({ event: ['permToGy'], filter: { kind: { 'creature or artifact': '(?:creature|artifact)', 'artifact or creature': '(?:creature|artifact)', 'nonland permanent': '(?:creature|artifact|enchantment|planeswalker|battle)' }[m[3]] || m[3], other: m[1] === 'another ', nontoken: !!m[2] } })],
     [/^~ enters(?: the battlefield)? untapped$/, () => ({ event: ['etb'], ifCond: { selfTapped: false } })],
     [/^~ leaves the battlefield$/, () => ({ event: ['ltb'] })],
     [/^~ attacks(?: or blocks)?$/, (m) => ({ event: /blocks/.test(m[0]) ? ['attack', 'block'] : ['attack'] })],
@@ -2198,6 +2214,8 @@
       else if (/^(?:pay )?(\{e\})+$/.test(part)) c.energy = (part.match(/\{e\}/g) || []).length;   // energy (CR 107.14)
       else if (/^(\{[^}]+\})+$/.test(part)) c.mana += part;
       else if (/^sacrifice ~$/.test(part)) c.sacSelf = true;
+      // Mount Doom: "sacrifice ~ and a legendary artifact"
+      else if (/^sacrifice ~ and (a|an) (legendary [a-z]+|[a-z]+)$/.test(part)) { const r = /^sacrifice ~ and \S+ (.+)$/.exec(part); c.sacSelf = true; c.sac = { kind: r[1], other: true, n: 1 }; }
       else if (/^exile ~ from your graveyard$/.test(part)) c.exileSelf = true;
       else if (/^exile ~$/.test(part)) { c.exileSelf = true; c.exileSelfBf = true; }
       else if (/^pay (\d+) life$/.test(part)) c.life = +/(\d+)/.exec(part)[1];
@@ -2779,6 +2797,8 @@
     const sgMark = () => { for (const [arr, k] of [[out.triggers, 't'], [out.activated, 'a'], [out.statics, 's'], [out.keywords, 'k']]) for (let j = sgOpen[k]; j < arr.length; j++) arr[j].siege = sgOpen.name; };
     const maxMark = () => { for (const [arr, k] of [[out.triggers, 't'], [out.activated, 'a'], [out.statics, 's'], [out.keywords, 'k']]) for (let j = maxOpen[k]; j < arr.length; j++) arr[j].maxSpeed = true; out.maxSpeed = true; maxOpen = null; };
     for (let i = 0; i < lines.length; i++) {
+      // Full Throttle: a spell's own "at the beginning of each combat this turn" is part of its effect, not a triggered ability of a permanent
+      if (isSpell && /^at the beginning of each combat this turn, untap all creatures that attacked this turn\.?$/.test(lines[i])) { spellParts.push(lines[i].replace(/\.$/, '')); continue; }
       if (maxOpen) maxMark();
       if (sgOpen) { sgMark(); sgOpen = null; }
       // Sieges and the like: "as ~ enters, choose A or B." then "• A — ability" lines; only the chosen line works

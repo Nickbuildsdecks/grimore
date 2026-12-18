@@ -816,6 +816,7 @@ const Arena = (() => {
     delete c.hexFromEot; delete c.evadeColorEot; delete c.evadeSeatEot;
     if (c._animOrig) { c.typeLine = c._animOrig.typeLine; c.permPT = c._animOrig.permPT; if (!c.permPT) delete c.permPT; delete c._animOrig; }
     if (c._protoOrig) { Object.assign(c, c._protoOrig); delete c._protoOrig; }
+    if (c._treasureOrig) { Object.assign(c, c._treasureOrig); if (!c.permPT) delete c.permPT; delete c._treasureOrig; }
     delete c.proto;
     // a choice made as it entered belongs to that object only (CR 400.7)
     if (c.chosen) { if (c.note) c.note = String(c.note).replace(/\s*Chosen: [^]*$/, '').trim() || undefined; delete c.chosen; }
@@ -3407,18 +3408,32 @@ const Arena = (() => {
     }
     checkpoint(`Leave ${PHASE_LABELS[state.phase]}`);
     const ph = state.phase;
-    if (ph === 'main1') { setPhase('beginCombat', { silent: true }); setPhase('declareAttackers'); log('Combat — declare attackers.'); mpSendPhase(); return; }
+    // additional combat phases that come right after a main phase or a combat, with no main phase between (Full Throttle)
+    if (ph === 'main1') { if (fxChainCombat(true)) return; fxUntapAttackedNow(); setPhase('beginCombat', { silent: true }); setPhase('declareAttackers'); log('Combat — declare attackers.'); mpSendPhase(); return; }
     if (ph === 'beginCombat') { setPhase('declareAttackers'); mpSendPhase(); return; }
     if (ph === 'declareAttackers' || ph === 'declareBlockers' || ph === 'combat') { resolveMyCombat(); return; }
-    if (ph === 'endCombat') { setPhase('main2'); mpSendPhase(); return; }
+    if (ph === 'endCombat') { if (fxAfterCombat()) return; setPhase('main2'); mpSendPhase(); return; }
+    if (ph === 'main2' && fxChainCombat()) { state.extraCombat.afterMain2 = true; return; }
     // an additional combat phase followed by an additional main phase (CR 500.8)
-    if (ph === 'main2' && state.extraCombat && state.extraCombat.turn === state.turn && state.extraCombat.n > 0) { state.extraCombat.n--; state.extraCombat.done = (state.extraCombat.done || 0) + 1; if (state.extraCombat.untap && state.extraCombat.untap.length) { const us = state.extraCombat.untap.shift(); if (isLocalSeat(us)) { P(us).zones.battlefield.forEach(x => { if (x.tapped && typesOf(x).isCreature) setTapped(x, false); }); log(`${pname(us)} untapped all creatures they control for the additional combat.`); } } state.attackers.clear(); state.blocks.clear(); setPhase('beginCombat', { silent: true }); setPhase('declareAttackers'); log('Additional combat — declare attackers.'); mpSendPhase(); return; }
+    if (ph === 'main2' && state.extraCombat && state.extraCombat.turn === state.turn && state.extraCombat.n > 0) { state.extraCombat.n--; state.extraCombat.done = (state.extraCombat.done || 0) + 1; if (state.extraCombat.untap && state.extraCombat.untap.length) { const us = state.extraCombat.untap.shift(); if (isLocalSeat(us)) { P(us).zones.battlefield.forEach(x => { if (x.tapped && typesOf(x).isCreature) setTapped(x, false); }); log(`${pname(us)} untapped all creatures they control for the additional combat.`); } } fxUntapAttackedNow(); state.attackers.clear(); state.blocks.clear(); setPhase('beginCombat', { silent: true }); setPhase('declareAttackers'); log('Additional combat — declare attackers.'); mpSendPhase(); return; }
     if (ph === 'main2' || ph === 'end' || ph === 'cleanup') { endTurn(); return; }
     const ni = state.phaseIdx + 1;
     setPhase(PHASE_ORDER[ni] || 'main1');
     mpSendPhase();
   }
 
+  // additional combat phases that come right after a main phase or a combat, with no main phase between (Full Throttle, CR 500.8)
+  function fxChainCombat(fromMain1) { const ec = state.extraCombat; if (!(ec && ec.turn === state.turn && ec.chain > 0)) return false; if (fromMain1 && !ec.chainAfterCombat) ec.chain++; ec.chainAfterCombat = true; ec.chain--; ec.done = (ec.done || 0) + 1; fxUntapAttackedNow(); state.attackers.clear(); state.blocks.clear(); setPhase('beginCombat', { silent: true }); setPhase('declareAttackers'); log('Additional combat — declare attackers.'); mpSendPhase(); return true; }
+  // after a combat ends: start a chained combat, end the turn if the chain began in main phase 2, or go on to main phase 2
+  function fxAfterCombat() { const ec = state.extraCombat; if (ec && ec.turn === state.turn && ec.chain > 0 && ec.chainAfterCombat && fxChainCombat()) return true; if (ec && ec.turn === state.turn && ec.afterMain2) { ec.afterMain2 = false; endTurn(); return true; } return false; }
+
+  // Full Throttle: untap every creature that attacked this turn as a combat begins
+  function fxUntapAttackedNow() {
+    const u = state.fxUntapAttacked; if (!u || u.turn !== state.turn) return;
+    let n = 0;
+    Object.keys(state.players).forEach(s2 => { if (!isLocalSeat(s2) || !P(s2)) return; P(s2).zones.battlefield.forEach(x => { if (x.tapped && x._attackedTurn === state.turn && typesOf(x).isCreature) { setTapped(x, false); n++; } }); });
+    if (n) log(`${escapeHtml(u.name || "It")}: untapped ${n} creature${n === 1 ? '' : 's'} that attacked this turn.`);
+  }
   async function endTurn() {
     if (!state.started || !isMyTurn() || state.aiBusy || state.fxEnding) return;
     if (state.stack.length) { toast('Resolve the stack before ending your turn.', 'warn'); return; }
@@ -3526,7 +3541,7 @@ const Arena = (() => {
     try { await resolveMyCombatNow(); } finally { combatBusy = false; }
   }
   async function resolveMyCombatNow() {
-    if (!state.attackers.size) { setPhase('endCombat', { silent: true }); setPhase('main2'); log('No attackers — on to main phase 2.'); mpSendPhase(); return; }
+    if (!state.attackers.size) { setPhase('endCombat', { silent: true }); if (fxAfterCombat()) return; setPhase('main2'); log('No attackers — on to main phase 2.'); mpSendPhase(); return; }
     let byDef = {};
     state.attackers.forEach((def, uid) => { (byDef[def] = byDef[def] || []).push(uid); });
     if (fxOn()) for (const d of Object.keys(byDef)) {
@@ -3538,7 +3553,7 @@ const Arena = (() => {
       delete byDef[d];
       log(`${pname('me')} didn't pay, so those creatures don't attack ${pname(d)}.`);
     }
-    if (!state.attackers.size) { setPhase('endCombat', { silent: true }); setPhase('main2'); log('No attackers — on to main phase 2.'); mpSendPhase(); requestRender(); return; }
+    if (!state.attackers.size) { setPhase('endCombat', { silent: true }); if (fxAfterCombat()) { requestRender(); return; } setPhase('main2'); log('No attackers — on to main phase 2.'); mpSendPhase(); requestRender(); return; }
     fxOnAttack('me', [...state.attackers.keys()], Object.fromEntries(state.attackers));
     await fxSettle();
     // a trigger may have put tokens onto the battlefield attacking (Adeline, Hero of Bladehold)
@@ -3598,6 +3613,7 @@ const Arena = (() => {
     state.attackers.forEach((s, uid) => { const c = cardByUid(uid); if (c) c._atkTapped = false; });
     state.attackers.clear(); state.blocks.clear();
     setPhase('endCombat', { silent: true });
+    if (fxAfterCombat()) return;
     setPhase('main2');
     mpSendPhase();
   }
@@ -5241,7 +5257,7 @@ const Arena = (() => {
       const list = [];
       for (let k = 0; k < need; k++) {
         const gyOf = (o) => { const f = o.kind === 'card' && findCard(o.uid); return f ? f.seat : null; };
-        const cands = fxCandidates(spec, seat, src ? src.uid : null, x).filter(o => !list.some(l => fxKey(l) === fxKey(o)) && (!spec.sameGy || !list.length || gyOf(o) === gyOf(list[0])) && (!spec.perOpp || !list.some(l => { const a = findCard(l.uid), b = o.kind === 'card' && findCard(o.uid); return a && b && a.seat === b.seat; })));
+        const cands = fxCandidates(spec, seat, src ? src.uid : null, x).filter(o => !list.some(l => fxKey(l) === fxKey(o)) && (!spec.shareType || !list.length || (() => { const a1 = cardByUid(o.uid), b1 = cardByUid(list[0].uid); return !a1 || !b1 || fxSharesCreatureType(a1, b1); })()) && (!spec.sameGy || !list.length || gyOf(o) === gyOf(list[0])) && (!spec.perOpp || !list.some(l => { const a = findCard(l.uid), b = o.kind === 'card' && findCard(o.uid); return a && b && a.seat === b.seat; })));
         if (!cands.length) {
           if (spec.upTo || k > 0) break;
           if (seat === 'me') toast(`There's nothing to choose for ${escapeHtml(FX.describeTarget(spec))}${src ? ` (${escapeHtml(src.name)})` : ''}.`, 'warn', '601.2c');
@@ -5401,6 +5417,8 @@ const Arena = (() => {
     // Steel Hellkite: nonland permanents with mana value X whose controllers it dealt combat damage to this turn
     // the creatures tapped to convoke this spell (CR 702.51)
     // "for each of them": every permanent in the batch of events that triggered a "one or more" ability (CR 603.2c)
+    if (r.seatList) return r.seatList.filter(s2 => P(s2) && !P(s2).eliminated).map(s2 => ({ kind: 'player', seat: s2 }));
+    if (r.uids) return r.uids.map(u => findCard(u)).filter(f => f && f.zone === 'battlefield').map(f => ({ kind: 'card', uid: f.card.uid, seat: f.seat, zone: 'battlefield' }));
     if (r.evBatch) return (ctx.evBatch || (ctx.evUid ? [ctx.evUid] : [])).map(u => findCard(u)).filter(f => f && f.zone === 'battlefield').map(f => ({ kind: 'card', uid: f.card.uid, seat: f.seat, zone: 'battlefield' }));
     if (r.convoked) { const sc = cardByUid(ctx.srcUid); return ((sc && sc._convoked) || []).map(u => findCard(u)).filter(f => f && f.zone === 'battlefield').map(f => ({ kind: 'card', uid: f.card.uid, seat: f.seat, zone: 'battlefield' })); }
     if (r.hellkiteX) {
@@ -5672,8 +5690,14 @@ const Arena = (() => {
         return;
       case 'extraCombat':
         if (!state.extraCombat || state.extraCombat.turn !== state.turn) state.extraCombat = { turn: state.turn, n: 0 };
-        state.extraCombat.n++;
-        log(`${escapeHtml(ctx.srcName || 'It')}: there will be an additional combat phase this turn, after main phase 2 begins.`); return;
+        // Full Throttle: "after this main phase, there are two additional combat phases" (no main phases between them, CR 500.8)
+        if (op.chain) { state.extraCombat.chain = (state.extraCombat.chain || 0) + (op.n || 1); log(`${escapeHtml(ctx.srcName || 'It')}: there will be ${op.n > 1 ? op.n + ' additional combat phases' : 'an additional combat phase'} right after this main phase.`); return; }
+        state.extraCombat.n += op.n || 1;
+        log(`${escapeHtml(ctx.srcName || 'It')}: there will be ${op.n > 1 ? op.n + ' additional combat phases' : 'an additional combat phase'} this turn, after main phase 2 begins.`); return;
+      case 'untapAttackedEachCombat':
+        // Full Throttle: at the beginning of each combat this turn, untap all creatures that attacked this turn
+        state.fxUntapAttacked = { turn: state.turn, seat: ctx.controller, name: ctx.srcName || "It" };
+        return;
       case 'emblem': {
         const p = P(ctx.controller); if (!p) return;
         p.emblems = (p.emblems || []).concat([{ uid: 'emblem' + Math.floor(Math.random() * 1e9), name: (ctx.srcName || 'Planeswalker') + ' emblem', typeLine: 'Emblem', oracle: op.text, colors: '' }]);
@@ -5775,6 +5799,56 @@ const Arena = (() => {
           log(`${nm(c)} gains toxic ${op.toxic || 0} and hexproof from ${col} until end of turn, and can't be blocked by ${col} creatures this turn.`);
         });
         fxDirty(); return;
+      }
+      case 'secretNumbers': {
+        // Wheel of Misfortune: each player secretly chooses a number of 0 or greater, then they're revealed together (CR 701.x "secretly choose")
+        const seats = state.seats.filter(s2 => P(s2) && !P(s2).eliminated);
+        const picks = {};
+        for (const s2 of seats) {
+          if (isLocalSeat(s2) && fxHuman(s2)) {
+            const n = await askNumber(`${ctx.srcName}: secretly choose a number`, 0, 'Your number (0 or greater)', 0, 99); picks[s2] = Math.max(0, parseInt(n, 10) || 0);
+          } else if (!isLocalSeat(s2)) {
+            const n = await askNumber(`${ctx.srcName}: the number ${pname(s2)} chose`, 0, `${pname(s2)}'s number`, 0, 99); picks[s2] = Math.max(0, parseInt(n, 10) || 0);
+          } else {
+            // the AI: a small hand wants a new seven, a full hand plays it safe with the lowest
+            const hand = P(s2).zones.hand.length;
+            picks[s2] = hand >= 5 ? 0 : 1 + Math.floor(Math.random() * 3);
+          }
+        }
+        const vals = seats.map(s2 => picks[s2]);
+        const hi = Math.max(...vals), lo = Math.min(...vals);
+        log(`${escapeHtml(ctx.srcName)}: ${seats.map(s2 => `${pname(s2)} chose ${picks[s2]}`).join(', ')}.`);
+        if (hi > 0) await fxRunOp({ op: 'damage', to: { seatList: seats.filter(s2 => picks[s2] === hi) }, amt: { n: hi } }, ctx);
+        const wheelers = seats.filter(s2 => picks[s2] !== lo);
+        if (wheelers.length) await fxRunOp({ op: 'wheel', n: 7, seatsOnly: wheelers }, ctx);
+        return;
+      }
+      case 'becomeTreasure': {
+        // Vraska, Betrayal's Sting: it's now only a Treasure artifact with the mana ability, until it leaves (CR 205.1a, 613.1d, 613.1f)
+        fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
+          const c = cardByUid(o.uid), f = findCard(o.uid); if (!c || !f || f.zone !== 'battlefield' || !isLocalSeat(f.seat)) return;
+          if (!c._treasureOrig) c._treasureOrig = { typeLine: c.typeLine, type_line: c.type_line, oracle: c.oracle, oracle_text: c.oracle_text, oracleText: c.oracleText, faces: c.faces, flipped: c.flipped, power: c.power, toughness: c.toughness, permPT: c.permPT || null };
+          const was = nm(c);
+          c.typeLine = 'Artifact — Treasure'; if (c.type_line != null) c.type_line = c.typeLine;
+          c.oracle = '{T}, Sacrifice this artifact: Add one mana of any color.'; if (c.oracle_text != null) c.oracle_text = c.oracle; if (c.oracleText != null) c.oracleText = c.oracle;
+          c.faces = null; c.flipped = false; c.power = null; c.toughness = null; delete c.permPT;
+          if (state.attackers && state.attackers.has(c.uid)) state.attackers.delete(c.uid);   // no longer a creature, so it leaves combat (CR 506.4)
+          log(`${was} became a Treasure artifact and lost its other card types and abilities.`);
+        });
+        fxDirty(); return;
+      }
+      case 'chooseDestroyRest': {
+        // Mount Doom: choose up to N creatures on the battlefield, then destroy every other one (CR 701.8)
+        const seat = ctx.controller;
+        const pool = Object.keys(state.players).filter(s2 => P(s2) && !P(s2).eliminated).flatMap(s2 => P(s2).zones.battlefield.filter(x => !x.isAbility && fxMatches(x, op.kind || 'creature') && typesOf(x).isCreature !== false).map(card => ({ card, seat: s2 })));
+        if (!pool.length) return;
+        let keep;
+        if (fxHuman(seat)) { keep = await fxPick({ title: `${ctx.srcName}: choose up to ${op.n} creature${op.n === 1 ? '' : 's'} to keep`, sub: 'Every other creature is destroyed.', cards: pool.map(p => ({ card: p.card })), min: 0, max: op.n, ok: 'Keep', allowCancel: false }) || []; }
+        else keep = pool.filter(p => p.seat === seat).map(p => p.card).sort((a, b) => fxWorst(b, a)).slice(0, op.n).map(c => c.uid);
+        const kept = new Set(keep);
+        if (keep.length) log(`${escapeHtml(ctx.srcName)}: ${pname(seat)} chose ${keep.map(u => nm(cardByUid(u))).join(', ')}.`);
+        await fxRunOp({ op: 'destroy', to: { uids: pool.filter(p => !kept.has(p.card.uid)).map(p => p.card.uid) } }, ctx);
+        return;
       }
       case 'animatePerm': {
         // Tezzeret's emblem: "it becomes a 0/0 Robot artifact creature" with no duration lasts until it leaves (CR 611.2a)
@@ -6418,7 +6492,7 @@ const Arena = (() => {
       }
       case 'wheel': {
         // each player discards their hand, then draws (Windfall: the greatest number discarded)
-        const seats = state.seats.filter(s => P(s) && !P(s).eliminated);
+        const seats = state.seats.filter(s => P(s) && !P(s).eliminated && (!op.seatsOnly || op.seatsOnly.includes(s)));
         const sizes = seats.map(s => isLocalSeat(s) ? P(s).zones.hand.length : (P(s).handCount != null ? P(s).handCount : P(s).zones.hand.length));
         const n = op.n === 'greatest' ? Math.max(0, ...sizes) : op.n;
         for (const s of seats) {
@@ -8084,8 +8158,12 @@ const Arena = (() => {
         return;
       }
       case 'poison': {
-        const n = fxAmount(op.amt, ctx); if (!(n > 0)) return;
+        const n0 = op.toN ? op.toN : fxAmount(op.amt, ctx); if (!(n0 > 0)) return;
         for (const pl of fxPlayersOf(fxRef(op.who, ctx))) {
+          // Vraska, Betrayal's Sting: "if they have fewer than nine, they get the difference"
+          const have = P(pl.seat) ? ((P(pl.seat).counters || {}).poison || 0) : 0;
+          const n = op.toN ? op.toN - have : n0;
+          if (!(n > 0)) { log(`${pname(pl.seat)} already ${pl.seat === 'me' ? 'have' : 'has'} ${have} poison counters.`); continue; }
           if (!isLocalSeat(pl.seat)) { fxRemote(pl, 'poison', { n }); continue; }
           const p = P(pl.seat); p.counters.poison = (p.counters.poison || 0) + n;
           log(`${pname(pl.seat)} ${pl.seat === 'me' ? 'get' : 'gets'} ${n} poison counter${n === 1 ? '' : 's'} (${p.counters.poison} in all).`);
