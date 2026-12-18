@@ -6530,6 +6530,30 @@ const Arena = (() => {
           fxCountersLocal(f.card, op.kind, n);
         });
         return;
+      case 'endure': {
+        // endure N (CR 701.63a): its controller puts N +1/+1 counters on it or creates an N/N white Spirit creature token;
+        // a permanent that isn't on the battlefield makes the token (CR 701.63b), and enduring 0 does nothing (CR 701.63c)
+        const n = fxAmount(op.amt, ctx); if (!(n > 0)) return;
+        const spirit = () => ({ name: 'Spirit', typeLine: 'Token Creature — Spirit', power: n, toughness: n, colors: 'W', oracle: '' });
+        for (const o of fxCardsOf(fxRef(op.to, ctx))) {
+          const f = findCard(o.uid);
+          const lki = !f && ctx.lki && ctx.lki[o.uid];
+          const seat = f ? f.seat : lki ? lki.seat : null; if (!seat) continue;
+          const onBf = !!f && f.zone === 'battlefield';
+          let tok = !onBf;
+          if (onBf) {
+            if (fxHuman(seat)) { const v = await ask({ title: `${nm(f.card)} endures ${n}`, fields: [{ key: 'v', type: 'select', label: 'Choice', options: [`Put ${n} +1/+1 counter${n === 1 ? '' : 's'} on it`, `Create a ${n}/${n} white Spirit token`], value: `Put ${n} +1/+1 counter${n === 1 ? '' : 's'} on it` }] }); tok = !!(v && /Spirit/.test(v.v)); }
+            else if (!isLocalSeat(seat)) tok = false;
+            else tok = false;   // the AI grows the creature it has
+          }
+          if (!tok) { if (!isLocalSeat(seat)) fxRemote(o, 'counters', { kind: '+1/+1', n }); else fxCountersLocal(f.card, '+1/+1', n); log(`${nm(f.card)} endures ${n}.`); continue; }
+          const def = spirit();
+          if (!isLocalSeat(seat)) { fxRemote({ kind: 'player', seat }, 'tokens', { n: 1, tapped: 0, named: '', def }); continue; }
+          fxMakeTokens(def, 1, seat, { noCheckpoint: true }); log(`${pname(seat)} ${seat === 'me' ? 'create' : 'creates'} a ${n}/${n} white Spirit token (endure).`);
+        }
+        requestRender();
+        return;
+      }
       case 'removeCounters': {
         // Heartless Act: "remove up to three counters from target creature" (any kinds; the caster picks which)
         for (const o of fxCardsOf(fxRef(op.to, ctx))) {
@@ -8265,9 +8289,9 @@ const Arena = (() => {
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
         const pool = P(seat).zones.battlefield.filter(c => !c.isAbility && fxMatches(c, String(op.among || 'creature')));
         if (!pool.length) { log(`${pname(seat)} controls no ${escapeHtml(op.among || 'creature')} to put a counter on.`); return; }
-        const uids = await fxPlayerChooses(seat, pool, 1, `${ctx.srcName}: put a ${op.kind} counter on a ${op.among || 'creature'} you control`, (a, b) => ((effectivePT(b) || {}).power || 0) - ((effectivePT(a) || {}).power || 0));
+        const uids = await fxPlayerChooses(seat, pool, 1, `${ctx.srcName}: put ${op.n > 1 ? op.n + " " + op.kind + " counters" : "a " + op.kind + " counter"} on a ${op.among || 'creature'} you control`, (a, b) => ((effectivePT(b) || {}).power || 0) - ((effectivePT(a) || {}).power || 0));
         const c = uids && uids[0] ? cardByUid(uids[0]) : null; if (!c) return;
-        fxCountersLocal(c, op.kind, 1);
+        fxCountersLocal(c, op.kind, op.n || 1);
         return;
       }
       case 'rmCounterOwn': {
@@ -8412,6 +8436,9 @@ const Arena = (() => {
         return;
       }
       case 'selfPing':
+        // Vengeful Ancestor: only the creature that attacked
+        if (op.ev) { const f = ctx.evUid ? findCard(ctx.evUid) : null; if (!f || f.zone !== 'battlefield') return; const t = typesOf(f.card);
+          fxDamage({ kind: 'player', seat: f.seat }, op.n || 1, Object.assign({}, ctx, { srcUid: f.card.uid, controller: f.seat }), isLocalSeat(f.seat) ? t : Object.assign({}, t, { hasLifelink: false })); return; }
         // Rakdos Charm: each creature deals damage to its own controller
         Object.keys(state.players).forEach(seat => {
           const p = P(seat); if (!p || p.eliminated) return;
@@ -11680,11 +11707,17 @@ const Arena = (() => {
         if (f.nthIS != null && ev.nIS !== f.nthIS) return false;   // Double Vision
         return true;
       }
-      case 'attackOther': { if (f.oppAttacker) return fxOppsOf(seat).includes(ev.seat) && (!f.defYou || ev.defending === seat); if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.commander) { const c = cardByUid(ev.uid); if (!c || !c.isCommander) return false; } if (f.kind) { const c = cardByUid(ev.uid); if (!c || !new RegExp(`\\b${f.kind}s?\\b`).test(String(faceOf(c).typeLine || c.typeLine || '').toLowerCase())) return false; } if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } if (f.token || f.powMin != null) { const c = cardByUid(ev.uid); if (!c) return false; if (f.token && !c.isToken) return false; if (f.powMin != null) { const pt = effectivePT(c); if (!pt || pt.power < f.powMin) return false; } } return true; }
+      case 'attackOther': { if (f.goaded) { const c = cardByUid(ev.uid); return !!c && !!(c.goaded && c.goaded.length); } if (f.oppAttacker) return fxOppsOf(seat).includes(ev.seat) && (!f.defYou || ev.defending === seat); if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.commander) { const c = cardByUid(ev.uid); if (!c || !c.isCommander) return false; } if (f.kind) { const c = cardByUid(ev.uid); if (!c || !new RegExp(`\\b${f.kind}s?\\b`).test(String(faceOf(c).typeLine || c.typeLine || '').toLowerCase())) return false; } if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } if (f.token || f.powMin != null) { const c = cardByUid(ev.uid); if (!c) return false; if (f.token && !c.isToken) return false; if (f.powMin != null) { const pt = effectivePT(c); if (!pt || pt.power < f.powMin) return false; } } return true; }
       case 'targeted': {
         if (!(ev.uid === perm.uid && (f.ability || ev.spell) && (!f.opp || ev.seat !== seat) && (!f.you || ev.seat === seat))) return false;
         // valiant: only the first time each turn one of your spells or abilities targets it
         if (f.firstEachTurn) { const first = !(perm._tgtYou && perm._tgtYou.turn === state.turn && perm._tgtYou.ev !== ev); if (!perm._tgtYou || perm._tgtYou.turn !== state.turn) perm._tgtYou = { turn: state.turn, ev }; return first && perm._tgtYou.ev === ev; }
+        return true;
+      }
+      case 'attacksPlayer': {
+        // Breena: "a player attacks one of your opponents, if that opponent has more life than another of your opponents"
+        const opps = fxOppsOf(seat); if (!opps.includes(ev.defending) || !P(ev.defending)) return false;
+        if (f.richer) { const others = opps.filter(s => s !== ev.defending && P(s) && !P(s).eliminated); if (!others.some(s => P(ev.defending).life > P(s).life)) return false; }
         return true;
       }
       case 'youAttack': if (f.anyone) return true; if (f.anyWithMin) return (ev.uids || []).length >= f.anyWithMin; if (f.otherNotYou) return ev.seat !== seat && (ev.uids || []).length >= (f.withMin || 1) && !((ev.atSeat || {})[seat] > 0); if (f.cursed) return !!perm.enchantedPlayer && ((ev.atSeat || {})[perm.enchantedPlayer] || 0) > 0; if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; if (f.selfOrCmd && !(ev.uids || []).some(u => u === perm.uid || (cardByUid(u) || {}).isCommander)) return false; if (f.player && !(ev.atPlayer ? ev.atPlayer.length : Object.keys(ev.atSeat || {}).length)) return false; if (f.nonSub && !(ev.uids || []).some(u => { const x = cardByUid(u); return x && !new RegExp(`\\b${f.nonSub}s?\\b`, 'i').test(fxTypeLine(x)); })) return false; if (f.withMin && (ev.uids || []).length < f.withMin) return false; return ev.seat === seat;
@@ -11885,7 +11918,7 @@ const Arena = (() => {
       log(`${nm(perm)} is exerted. It won't untap during its controller's next untap step.`);
       if (!(trig.effect.ops || []).length) return;
     }
-    const extra = { evLkiTough: ev.card && ev.card._lkiTough != null ? ev.card._lkiTough : null, evBatch: ev.batchUids || null, evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evNoMana: !!ev.noMana, x: (ev.name === 'etb' || ev.name === 'castSelf') && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, castIS: ev.nIS || 0, evMv: ev.mv || 0, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), evAmt: ev.amt || ev.n || (ev.batchUids ? ev.batchUids.length : 0), evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: ev.name === 'oppUnblockedYou' ? ev.attSeat || null : ev.name === 'youAttack' && trig.filter && trig.filter.otherNotYou ? ev.seat || null : trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped' || ev.name === 'landPlayed') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
+    const extra = { evLkiTough: ev.card && ev.card._lkiTough != null ? ev.card._lkiTough : null, evBatch: ev.batchUids || null, evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evNoMana: !!ev.noMana, x: (ev.name === 'etb' || ev.name === 'castSelf') && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, castIS: ev.nIS || 0, evMv: ev.mv || 0, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), evAmt: ev.amt || ev.n || (ev.batchUids ? ev.batchUids.length : 0), evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: ev.name === 'attacksPlayer' ? ev.seat || null : ev.name === 'oppUnblockedYou' ? ev.attSeat || null : ev.name === 'youAttack' && trig.filter && trig.filter.otherNotYou ? ev.seat || null : trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped' || ev.name === 'landPlayed') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
     // Phyrexian Obliterator: "that source's controller"
     if (ev.name === 'dealtDmg' && ev.srcSeat && P(ev.srcSeat)) extra.caster = ev.srcSeat;
     // a modal trigger chooses its modes as it goes on the stack (CR 700.2b)
@@ -13522,6 +13555,7 @@ const Arena = (() => {
     uids.forEach(u => { const d = targets[u]; let s2 = d; if (d && !P(d)) { const f = findCard(d); s2 = f ? f.seat : null; } if (s2) atSeat[s2] = (atSeat[s2] || 0) + 1; });
     const atPlayer = [...new Set(uids.map(u => targets[u]).filter(d => d && P(d)))];
     fxEvent('youAttack', { seat: attSeat, alone: uids.length === 1 ? uids[0] : null, atSeat, atPlayer, uids: uids.slice() });
+    Object.keys(atSeat).forEach(s2 => { if (s2 !== attSeat) fxEvent('attacksPlayer', { seat: attSeat, defending: s2 }); });   // Breena: one event per player attacked
     // melee (CR 702.121a): the opponents attacked directly by a creature this combat; a planeswalker or battle isn't its controller
     { const prev = state.fxOppsAttacked && state.fxOppsAttacked.turn === state.turn ? state.fxOppsAttacked.seats : []; const seats = new Set(prev); uids.forEach(u => { const d = targets[u]; if (d && P(d) && d !== attSeat) seats.add(d); }); state.fxOppsAttacked = { turn: state.turn, seats: [...seats] }; }
     const pa = state.fxAttacked;
@@ -13954,7 +13988,7 @@ const Arena = (() => {
     state.blocks.clear(); state.pendingBlocker = null;
     state.incoming = { seat: slot, attackers, targets };
     // "whenever an opponent attacks you", Duelist's Heritage: this player's own permanents see the attack (CR 508.3)
-    if (typeof fxOn === 'function' && fxOn()) { fxEvent('youAttack', { seat: slot, alone: attackers.length === 1 ? attackers[0] : null, atSeat: { me: attackers.length }, uids: attackers.slice() }); await fxSettle(); }
+    if (typeof fxOn === 'function' && fxOn()) { fxEvent('youAttack', { seat: slot, alone: attackers.length === 1 ? attackers[0] : null, atSeat: { me: attackers.length }, uids: attackers.slice() }); fxEvent('attacksPlayer', { seat: slot, defending: 'me' }); attackers.forEach(u => fxEvent('attackOther', { uid: u, seat: slot, defending: 'me' })); await fxSettle(); }
     state.phase = 'declareBlockers';
     playAudioSound('combat_hit');
     toast(`${escapeHtml(P(slot).name)} is attacking you with ${attackers.length} creature${attackers.length === 1 ? '' : 's'}! Assign blockers, then confirm.`, 'warn', '509.1');

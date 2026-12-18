@@ -558,6 +558,7 @@
     // Quartzwood Crasher: "the amount of damage those creatures dealt to that player"
     if (/^the amount of damage (?:those creatures|they) dealt(?: to that player)?$/.test(t)) return { evAmt: true };
     if ((m = /^the number of ([+-]1\/[+-]1|\w+) counters on ~$/.exec(t))) return { countersOn: m[1] };
+    if (/^the number of counters on ~$/.test(t)) return { countersOn: '*' };   // Warden of the Grove: every kind
     if (/^the number of opponents you have$/.test(t)) return { opponents: true };
     // Call the Coppercoats: "the number of creatures those opponents control" (the targeted players)
     if ((m = /^the number of (creatures|artifacts|lands|enchantments|permanents) those (?:opponents|players) control$/.exec(t))) return { tgtPlayersPerms: m[1].replace(/s$/, '') };
@@ -1098,6 +1099,8 @@
     [/^(@t\d+) becomes a creature with haste and "~'s power and toughness are each equal to the number of lands you control\.?"\.? it's still a land$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'animatePerm', to, p: 0, t: 0, artifact: false, landsPT: true }] : null; }],
     // Sword of Truth and Justice: "put a +1/+1 counter on a creature you control" (chosen as it resolves, not targeted)
     [/^put an? ([+\-]1\/[+\-]1|shield|stun|indestructible|deathtouch|flying|lifelink|trample|vigilance|menace|reach|first strike|hexproof) counter on a creature you control$/, (m) => [{ op: 'counterOwn', kind: m[1], among: 'creature' }]],
+    // Breena, the Demagogue: "put two +1/+1 counters on a creature you control"
+    [/^put (two|three|four|five) ([+\-]1\/[+\-]1) counters on a creature you control$/, (m) => [{ op: 'counterOwn', kind: m[2], among: 'creature', n: { two: 2, three: 3, four: 4, five: 5 }[m[1]] }]],
     // Mirror Entity: "until end of turn, creatures you control have base power and toughness X/X"
     [/^(?:until end of turn, )?creatures you control have base pt (x|\d+)\/(x|\d+)(?: until end of turn)?$/, (m, ctx) => m[1] === m[2] ? [{ op: 'basePTAll', amt: amount(m[1], ctx) }] : null],
     [/^(you|@t\d+|each opponent|each player|that player) mills? that many cards$/, (m, ctx) => { if (!ctx.evAmt) return null; const w = readRef(m[1], ctx); return w ? [{ op: 'mill', who: w, amt: { evAmt: true } }] : null; }],
@@ -1493,6 +1496,10 @@
     [/^you gain 1 life for each spell you've cast this turn$/, () => [{ op: 'gainLife', who: { you: true }, amt: { castThisTurn: true } }]],
     [/^you gain (?:1 life for each (?:other )?spells? you've cast (?:before it this turn|this turn before it)|life equal to the number of (?:other )?spells you've cast (?:before it this turn|this turn before it))$/, () => [{ op: 'gainLife', who: { you: true }, amt: { spellsBefore: true } }]],
     [/^each creature deals 1 damage to its controller$/, () => [{ op: 'selfPing', n: 1 }]],
+    // endure (CR 701.63): "~ endures 2" puts N +1/+1 counters on it or creates an N/N white Spirit token
+    [new RegExp(`^(~|it|that creature|@t\\d+) endures (${NUM}|x)$`), (m, ctx) => { const to = readRef(m[1], ctx); if (!to) return null; return [{ op: 'endure', to, amt: m[2] === 'x' ? { x: 1 } : amount(m[2], ctx) }]; }],
+    // Vengeful Ancestor: "it deals 1 damage to its controller" (the attacking creature is the source)
+    [/^(?:it|that creature) deals (\d+) damage to its controller$/, (m) => [{ op: 'selfPing', n: +m[1], ev: true }]],
     // bolster N (CR 701.39): N +1/+1 counters on the creature you control with the least toughness
     [/^bolster (\w+)$/, (m, ctx) => [{ op: 'bolster', amt: amount(m[1], ctx) }]],
     // explore (CR 701.44): reveal the top card; a land goes to hand, otherwise a +1/+1 counter and the card may go to the graveyard
@@ -2596,6 +2603,8 @@
     // The Gitrog Monster: "whenever one or more land cards are put into your graveyard from anywhere" (once per batch, CR 603.2c)
     [/^(one or more|an?) (?:(land|creature|artifact|enchantment|instant|sorcery|planeswalker) )?cards? (?:is|are) put into your graveyard from anywhere$/, (m) => ({ event: ['cardToGy'], filter: m[2] ? { kind: m[2] } : {}, batch: m[1] === 'one or more' })],
     [/^you cast (?:~|this spell)$/, () => ({ event: ['castSelf'] })],
+    // Cityscape Leveler: one ability with two trigger events (CR 603.2)
+    [/^you cast (?:~|this spell) and whenever ~ attacks$/, () => ({ event: ['castSelf', 'attack'] })],
     [/^you cast a noncreature spell$/, () => ({ event: ['cast'], filter: { not: 'creature' } })],
     [/^you cast an instant or sorcery spell$/, () => ({ event: ['cast'], filter: { is: ['instant', 'sorcery'] } })],
     [/^you cast a creature spell$/, () => ({ event: ['cast'], filter: { is: ['creature'] } })],
@@ -2803,6 +2812,10 @@
     [/^you draw your (second|third) card each turn$/, (m) => ({ event: ['draw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
     [/^a player draws a card$/, () => ({ event: ['draw', 'oppDraw'] })],
     [/^you attack$/, () => ({ event: ['youAttack'] })],
+    // Vengeful Ancestor: any player's goaded creature
+    [/^a goaded creature attacks$/, () => ({ event: ['attackOther'], filter: { goaded: true } })],
+    // Breena, the Demagogue: once for each of your opponents attacked (CR 603.2c), with its intervening "if" (CR 603.4)
+    [/^a player attacks one of your opponents(, if that opponent has more life than another of your opponents)?$/, (m) => ({ event: ['attacksPlayer'], filter: { opp: true, richer: !!m[1] } })],
     // Firemane Commando: another player attacks with two or more creatures and none of them attacked you
     [/^another player attacks with two or more creatures not you$/, () => ({ event: ['youAttack'], filter: { otherNotYou: true, withMin: 2 } })],
     // Aurelia, the Law Above: "whenever a player attacks with three or more creatures" (any player, you included)
@@ -2859,6 +2872,8 @@
     { const tm = /^([^.]+?) if ([^.,]+)\. (otherwise, .+)$/.exec(body); if (tm) body = `if ${tm[2]}, ${tm[1]}. ${tm[3]}`; }
     // Haliya: "draw a card if you've gained 3 or more life this turn" reads as "if ..., draw a card"
     { const tm = /^(draw a card|you draw a card) if (you've gained \d+ or more life this turn)$/.exec(body); if (tm) body = `if ${tm[2]}, ${tm[1]}`; }
+    // Breena: the life check is part of what the trigger looks for, and "that attacking player" is the attacker
+    { const am = /^if (that opponent has more life than another of your opponents), (.+)$/.exec(body); if (am && /^a player attacks one of your opponents$/.test(cond)) { cond += ', if ' + am[1]; body = am[2].replace(/^that attacking player draws a card and you put /, 'that player draws a card. put '); } }
     // Mangara: the attacker count is part of what the trigger looks for
     { const am = /^if ((?:two|three) or more of those creatures are attacking you(?: and\/or planeswalkers you control)?), (.+)$/.exec(body); if (am && /^an opponent attacks/.test(cond)) { cond += ', if ' + am[1]; body = am[2]; } }
     // Power Fist's granted trigger: "whenever this creature deals combat damage to a player, put that many +1/+1 counters on it" (it = the creature itself)
@@ -2873,7 +2888,7 @@
     if (!trig) { const em = /^~ enters(?: the battlefield)? and whenever (.+)$/.exec(cond); if (em) { let t2 = null; for (const [re, fn] of TRIGGERS) { const mm = re.exec(em[1]); if (mm) { t2 = fn(mm); if (t2) break; } } if (t2 && t2.event && !t2.event.includes('etb')) trig = Object.assign({}, t2, { event: ['etb'].concat(t2.event) }); } }
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); if (trig) break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
-    const hint = trig.filter && trig.filter.oppAttacker ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('oppUnblockedYou') || (trig.filter && trig.filter.otherNotYou) ? { thatPlayer: 'caster' } : trig.event.includes('untapped') && !(trig.filter && trig.filter.self) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('landPlayed') && trig.filter && trig.filter.anyP ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') || (trig.event.length === 1 && trig.event[0] === 'targeted') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('srcDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? Object.assign({ thatPlayer: 'damagedPlayer', defending: true, evAmt: true }, trig.anyMine && !trig.batch ? { last: 'ev' } : {}) : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
+    const hint = trig.event.includes('attacksPlayer') ? { thatPlayer: 'caster' } : trig.filter && trig.filter.oppAttacker ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('oppUnblockedYou') || (trig.filter && trig.filter.otherNotYou) ? { thatPlayer: 'caster' } : trig.event.includes('untapped') && !(trig.filter && trig.filter.self) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('landPlayed') && trig.filter && trig.filter.anyP ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') || (trig.event.length === 1 && trig.event[0] === 'targeted') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('srcDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? Object.assign({ thatPlayer: 'damagedPlayer', defending: true, evAmt: true }, trig.anyMine && !trig.batch ? { last: 'ev' } : {}) : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "do this only once each turn": the choice is checked as it resolves, so a turn's first yes uses it up
