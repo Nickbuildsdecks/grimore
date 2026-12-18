@@ -118,6 +118,8 @@
       if (ch === '"') q = !q;
       buf += ch;
       if (ch === '.' && !q && (i === text.length - 1 || text[i + 1] === ' ')) { out.push(buf.trim().replace(/\.$/, '')); buf = ''; }
+      // Nissa, Who Shakes the World: 'you get an emblem with "...." search your library ...' (the quote ends the sentence)
+      else if (ch === '"' && !q && text[i - 1] === '.' && text[i + 1] === ' ' && !/^ (?:and|or|as|until|for|where|if|unless|with|instead|to|in|on|this|that|except|it|they|its)\b/.test(text.slice(i + 1, i + 12))) { out.push(buf.trim()); buf = ''; }
     }
     if (buf.trim()) out.push(buf.trim().replace(/\.$/, ''));
     return out.filter(Boolean);
@@ -184,6 +186,8 @@
     ['artifact or enchantment spell', ['spell'], null, { spellTypes: ['artifact', 'enchantment'] }],
     ['creature or planeswalker', ['creature', 'planeswalker']],
     ['creature or player', ['creature', 'player']],
+    // Ardenn, Intrepid Archaeologist: "target permanent or player"
+    ['permanent or player', ['permanent', 'player']],
     ['player or planeswalker', ['player', 'planeswalker']],
     ['opponent or planeswalker', ['opponent', 'planeswalker']],
     ['artifact or enchantment', ['artifact', 'enchantment']],
@@ -510,6 +514,8 @@
     if ((m = /^twice (.+)$/.exec(t))) { const c = readCount(m[1], ctx); return c ? Object.assign({}, c, { mul: (c.mul != null ? c.mul : 1) * 2 }) : null; }
     if (/^(?:~'s|its) power$/.test(t)) return { powerOf: t[0] === '~' || !ctx.last ? { self: true } : ctx.last === 'self' ? { self: true } : { t: +ctx.last.slice(1) } };
     if (/^the number of cards in your hand$/.test(t)) return { hand: true };
+    // Proft's Eidetic Memory: "the number of cards you've drawn this turn minus one" (CR 121.1)
+    if ((m = /^the number of cards you've drawn this turn(?: minus (one|two|three|\d+))?$/.exec(t))) { const r = { drewTurn: true }; if (m[1]) r.plus = -num(m[1]); return r; }
     // converge (Painful Truths): the caster says how many colors of mana they spent, as it's cast
     if (/^the number of colors of mana spent to cast (?:this spell|~)$/.test(t)) return { colorsSpent: true };
     // Consuming Aberration: "the number of cards in your opponents' graveyards"
@@ -587,6 +593,10 @@
     // Temple of Power
     if ((m = /^red sources you controlled dealt (\d+) or more noncombat damage this turn$/.exec(t))) return { redNcMin: +m[1] };
     if (/^it was a creature$/.test(t)) return { evWasCreature: true };
+    // Proft's Eidetic Memory: "if you've drawn more than one card this turn"
+    if ((m = /^you've drawn (more than one card|two or more cards|three or more cards|four or more cards) this turn$/.exec(t))) return { drewMin: m[1] === 'more than one card' ? 2 : num(m[1].split(' ')[0]) };
+    // Vaultborn Tyrant: "when ~ dies, if it's not a token, ..." (the card that died, CR 603.10a)
+    if (/^it's not a token$/.test(t)) return { selfNotToken: true };
     if (/^you (?:win|won) the flip$/.test(t)) return { flipWon: true };
     if (/^you lose the flip$|^you lost the flip$/.test(t)) return { flipWon: false };
     if ((m = /^you put an? ([a-z]+) onto the battlefield this way$/.exec(t))) return { foundIs: m[1] };
@@ -935,7 +945,22 @@
     [/^destroy each nonland permanent with mana value x whose controller was dealt combat damage by ~ this turn$/, () => [{ op: 'destroy', to: { hellkiteX: true } }]],
     // Azorius Charm: "on top or bottom of its owner's library" (the caster picks)
     [/^put (@t\d+) on (?:the )?top or (?:the )?bottom of (?:its|their) owner's library$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'tuck', to: r, choose: true }] : null; }],
-    [/^put (@t\d+|~) on (top|the bottom) of (?:(?:its|their) owner's|your) library$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'tuck', to: r, bottom: m[2] !== 'top' }] : null; }],
+    [/^put (@t\d+|~|it) on (top|the bottom) of (?:(?:its|their) owner's|your) library$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'tuck', to: r, bottom: m[2] !== 'top' }] : null; }],
+    // Ardenn, Intrepid Archaeologist: move any of your Auras and Equipment onto one permanent or player
+    [/^(?:you may )?attach any number of auras and equipment you control to (@t\d+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'attachMany', to }] : null; }],
+    // Retreat to Coralhelm: "you may tap or untap target creature" (the controller chooses as it resolves)
+    [/^(?:you may )?tap or untap (@t\d+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'tapOrUntap', to }] : null; }],
+    // Nissa, Who Shakes the World: "it becomes a 0/0 elemental creature with vigilance and haste that's still a land" (no duration, CR 611.2a)
+    [/^(it|@t\d+) becomes an? (\d+)\/(\d+) ([a-z]+) creature with ([a-z ,]+?) that's still a land$/, (m, ctx) => { const to = readRef(m[1], ctx); const kws = kwSplit(m[5]); return to && kws.length ? [{ op: 'animatePerm', to, p: +m[2], t: +m[3], artifact: false, subs: [m[4]], kws }] : null; }],
+    // Praetor's Grasp: you search another player's library; the card is exiled face down (CR 701.19)
+    [/^search (@t\d+)'s library for (?:a|an) (.+?) and-exile-face-down$/, (m, ctx) => { const who = readRef(m[1], ctx); const f = searchFilter(m[2]); if (!who || !f) return null; ctx.last = 'exiled'; ctx.graspWho = who; return [Object.assign({ op: 'graspSearch', who }, f)]; }],
+    [/^(?:then )?that player shuffles$/, (m, ctx) => ctx.graspWho ? [{ op: 'shuffle', who: ctx.graspWho }] : null],
+    // Hoarding Broodlord, Praetor's Grasp: "for as long as that card remains exiled, you may (look at it and you may) play it" (CR 611.2)
+    [/^for as long as (?:that card|it|the exiled card) remains exiled, you may (?:look at it and you may )?play it$/, (m, ctx) => ctx.last === 'exiled' ? [{ op: 'playExiled', forever: true }] : null],
+    // The Scarab God: "create a token that's a copy of it, except it's a 4/4 black zombie" (CR 707.9b)
+    [/^create a token that's a copy of (@t\d+|it|~), except it's an? (\d+)\/(\d+) (white|blue|black|red|green) ([a-z]+)$/, (m, ctx) => { const to = readRef(m[1], ctx); if (!to) return null; ctx.last = 'created'; return [{ op: 'copyToken', to, amt: { n: 1 }, setPT: { p: +m[2], t: +m[3] }, colors: COLORS[m[4]], subs: [m[5]] }]; }],
+    // Vaultborn Tyrant: "except it's an artifact" (in addition to its other types, CR 707.9b)
+    [/^create a token that's a copy of (@t\d+|it|~), except it's an artifact$/, (m, ctx) => { const to = readRef(m[1], ctx); if (!to) return null; ctx.last = 'created'; return [{ op: 'copyToken', to, amt: { n: 1 }, addTypes: ['artifact'] }]; }],
     [/^(?:@t\d+'s owner|its owner) puts it on (?:the )?(top|bottom) of (?:their|its) library$/, (m, ctx) => ctx.last ? [{ op: 'tuck', to: { t: +ctx.last.slice(1) }, bottom: m[1] !== 'top' }] : null],
     [/^counter (@t\d+)(?: unless its controller pays \{(\d+|x)\})?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'counter', to: r, unless: m[2] ? (m[2] === 'x' ? 'X' : +m[2]) : null }] : null; }],
     // pump and keywords until end of turn
@@ -1188,7 +1213,7 @@
       return [o];
     }],
     // Ugin, Eye of the Storms: "search your library for any number of colorless nonland cards, exile them, then shuffle"
-    [/^search your library for (?:(any number of) |up to (one|two|three|four|five) |a |an )?(.+?), exile (?:it|them|that card|those cards)(?:,? then shuffle)?$/, (m, ctx) => { const f = searchFilter(m[3]); if (!f) return null; ctx.last = 'exiled'; return [Object.assign({ op: 'search', amt: { n: m[1] ? 99 : m[2] ? num(m[2]) : 1 }, dest: 'exile', tapped: false }, f, m[1] ? { anyNumber: true } : {})]; }],
+    [/^search your library for (?:(any number of) |up to (one|two|three|four|five) |a |an )?(.+?), exile (?:it|them|that card|those cards)( face down)?(?:,? then shuffle)?$/, (m, ctx) => { const f = searchFilter(m[3]); if (!f) return null; ctx.last = 'exiled'; return [Object.assign({ op: 'search', amt: { n: m[1] ? 99 : m[2] ? num(m[2]) : 1 }, dest: 'exile', tapped: false }, f, m[1] ? { anyNumber: true } : {}, m[4] ? { faceDown: true } : {})]; }],
     [/^search your library for (?:a|an) (.+?)(?:, reveal it)? and-top$/, (m) => { const f = searchFilter(m[1]); return f ? [Object.assign({ op: 'search', amt: { n: 1 }, dest: 'top', shuffleFirst: true }, f)] : null; }],
     [/^(?:then )?if you control (\w+) or more lands, untap (?:that land|those lands|it)$/, (m) => [{ op: 'untapFound', cond: { count: [{ each: 'land', ctrl: 'you', adj: [] }], min: num(m[1]) } }]],
     [/^(?:then )?shuffle(?: your library)?$/, () => [{ op: 'shuffle' }]],
@@ -1627,6 +1652,8 @@
     s = s.replace(/^(each player|each opponent|target player|target opponent|@t\d+) reveals cards from the top of their library until they reveal a land card, then puts? (?:those|all cards revealed this way|the revealed) cards into their graveyard$/, '$1 millsuntilland');
     s = s.replace(/^search your library for a card, put that card into your hand, discard a card at random, then shuffle$/, 'search your library for a card, put it into your hand, then shuffle; discard a card at random');
     s = s.replace(/,? then shuffle and put (?:that card|it|the card) on top(?: of your library)?$/, ' and-top');
+    // Praetor's Grasp: one search-and-exile, kept as one clause
+    s = s.replace(/^(search @t\d+'s library for .+?) and exile (?:it|that card) face down$/, '$1 and-exile-face-down');
     s = s.replace(/ loses (\w+) life and you gain that much life$/, ' loses $1 life and you gain life equal to the life lost this way');
     // Suture Priest: "have that player lose 1 life" is that player losing it
     // Kardur: "until your next turn, creatures your opponents control attack each combat if able and attack a player other than you if able" is goad (CR 701.15)
@@ -1671,6 +1698,8 @@
     if (/ with a basic land type$/.test(s)) { o.basicType = true; s = s.replace(/ with a basic land type$/, ''); }
     // Waterlogged Teachings: "an instant card or a card with flash"
     if ((m = /^(?:an? )?([a-z]+) card or a card with flash$/.exec(s))) s = m[1] + ' or withflash';
+    // Moonsilver Key: "an artifact card with a mana ability or a basic land card"
+    if (/^(?:an? )?artifact card with a mana ability or a basic land(?: card)?$/.test(s)) s = 'artifact withmanaab or basic land';
     s = s.replace(/ cards?$/, '').replace(/^(?:a|an) /, '').trim();
     if (/\b(with|named|that|from|of|without|different|which|total)\b/.test(s)) return null;
     o.filter = s || 'card';
@@ -2334,6 +2363,12 @@
     [/^~ enters(?: the battlefield)? and whenever an opponent draws a card except the first one they draw in each of their draw steps$/, () => ({ event: ['etb', 'oppDraw'], filter: { notFirstDraw: true } })],
     [/^~ enters(?: the battlefield)?(?: or attacks)?$/, (m) => ({ event: /attacks/.test(m[0]) ? ['etb', 'attack'] : ['etb'] })],
     [/^~ enters(?: the battlefield)? or dies$/, () => ({ event: ['etb', 'dies'] })],
+    // Daxos, Blessed by the Sun: "whenever another creature you control enters or dies"
+    [/^another (nontoken )?creature you control enters(?: the battlefield)? or dies$/, (m) => ({ event: ['etbOther', 'diesOther'], filter: { kind: 'creature', other: true, nontoken: !!m[1], ctrl: 'you' } })],
+    // Vaultborn Tyrant: "whenever ~ or another creature with power 4 or greater you control enters"
+    [/^~ or another creature with power (\d+) or greater you control enters(?: the battlefield)?$/, (m) => ({ event: ['etb', 'etbOther'], filter: { kind: 'creature', ctrl: 'you', powMin: +m[1], other: true } })],
+    // Kaldra Compleat: "whenever this creature deals combat damage to a creature" ("that creature" is the one it damaged)
+    [/^~ deals combat damage to a creature$/, () => ({ event: ['combatDmgCreature'] })],
     // Ichor Wellspring, Mind Stone-likes
     [/^~ enters(?: the battlefield)? or is put into a graveyard from the battlefield$/, () => ({ event: ['etb', 'dies'] })],
     // Eidolon of Blossoms, Hammer of Nazahn, Omnath: "~ or another <type> you control enters/dies"
@@ -2646,9 +2681,12 @@
     // Ingenious Artillerist: "whenever one or more artifacts you control enter, ~ deals that much damage" (that many objects, CR 603.2c)
     if (trig.batch && trig.event.includes('etbOther')) effHint = Object.assign({}, effHint || {}, { evAmt: true });
     if (trig.filter && trig.filter.toYou) effHint = Object.assign({}, effHint || {}, { last: 'ev' });
+    if (trig.event.includes('combatDmgCreature')) effHint = Object.assign({}, effHint || {}, { last: 'ev' });
     if (trig.event.includes('counterAdded') || trig.event.includes('counterPut')) effHint = Object.assign({}, effHint || {}, { evAmt: true });
     if (trig.event.includes('toGraveSelf')) effHint = Object.assign({}, effHint || {}, { selfGy: true });   // Vigor: "it" is the card in the graveyard   // "them": the batch of cards that triggered it
     const eff = parseEffect(body, null, effHint);
+    // Kaldra Compleat: "exile that creature" only while it's still on the battlefield (a creature that died is a new object, CR 400.7)
+    if (trig.event.includes('combatDmgCreature')) eff.ops.forEach(o => { if (o.to && o.to.ev) o.onBf = true; });
     // a triggered "add {G}{G}": the table keeps no mana pool, so the trigger tells its controller what to add (CR 605.5b)
     if (eff.status === 'none' && eff.manaOnly && /^add (?:\{[^}]+\})+$/.test(body)) { eff.ops = [{ op: 'manaNote', text: body }]; eff.status = 'auto'; }
     if (doOnce) { eff.doOnce = true; if (eff.ops.length && eff.ops.every(o => o.optional)) { eff.ops.forEach(o => { delete o.optional; delete o.og; }); eff.optional = true; eff.text = body.replace(/^you may /, ''); } }
@@ -3098,6 +3136,18 @@
     if ((m = /^~ gets \+(\d+)\/\+(\d+) for each (?:(creature|land|artifact|enchantment|instant|sorcery|instant and sorcery|instant and\/or sorcery|instant or sorcery) )?card in your graveyard$/.exec(line))) return { kind: 'static', text: line, self: { perGy: { p: +m[1], t: +m[2], kinds: m[3] ? m[3].split(/ and\/or | and | or /) : null } }, status: 'auto' };
     if ((m = /^~ gets \+(\d+)\/\+(\d+) for each (other )?(artifact|creature|land|enchantment|equipment|aura)s? you control$/.exec(line))) return { kind: 'static', text: line, self: { per: { p: +m[1], t: +m[2], kind: m[4], other: !!m[3] } }, status: 'auto' };
     // Psychosis Crawler, Maro (CR 604.3): a characteristic-defining ability
+    // Mirror Box: "each legendary creature you control gets +1/+1" reads like "legendary creatures you control get +1/+1"
+    if ((m = /^each ((?:[a-z]+ )?)creature you control gets ([+-]\d+\/[+-]\d+)$/.exec(line))) { const r = parseStatic0(`${m[1]}creatures you control get ${m[2]}`); if (r && r.status === 'auto') return Object.assign({}, r, { text: line }); }
+    // Mirror Box: "+1/+1 for each other creature you control with the same name as that creature"
+    if ((m = /^each nontoken creature you control gets \+(\d+)\/\+(\d+) for each other creature you control with the same name as that creature$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', nontoken: true, p: +m[1], t: +m[2], kws: [], sameName: true }, status: 'auto' };
+    // Intruder Alarm: no creature untaps during its controller's untap step (CR 502.3)
+    if (/^creatures don't untap during their controllers' untap steps$/.test(line)) return { kind: 'static', text: line, restrict: { who: 'allCreatures', noUntap: true }, status: 'auto' };
+    // Leyline of the Guildpact: "each nonland permanent you control is all colors" (CR 105.2)
+    if (/^each nonland permanent you control is all colors$/.test(line)) return { kind: 'static', text: line, allColorsMine: true, status: 'auto' };
+    // Daxos, Blessed by the Sun: "~'s toughness is equal to your devotion to white" (CR 604.3)
+    if ((m = /^~'s toughness is equal to (.+)$/.exec(line))) { const cnt = readCount(m[1], {}); if (cnt && (cnt.devotion || cnt.count)) return { kind: 'static', text: line, self: { cda: { toughOnly: true, cnt } }, status: 'auto' }; }
+    // Hoarding Broodlord: "spells you cast from exile have convoke" (CR 702.51)
+    if (/^spells you cast from exile have convoke$/.test(line)) return { kind: 'static', text: line, convokeFromExile: true, status: 'auto' };
     if (/^~'s power and toughness are each equal to the number of cards in your hand$/.test(line)) return { kind: 'static', text: line, self: { ptHand: true }, status: 'auto' };
     // Theros gods (CR 700.5): not a creature while devotion is short
     if ((m = /^as long as your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))? is less than (\w+), ~ isn't a creature$/.exec(line)) && num(m[3]) != null) return { kind: 'static', text: line, self: { godDevotion: { colors: COLORS[m[1]] + (m[2] ? COLORS[m[2]] : ''), n: num(m[3]) } }, status: 'auto' };
