@@ -360,6 +360,7 @@
     s = s.replace(/\ba second target\b/g, 'another target');
     // Drakuseth: "each of up to two other targets" are other any-targets
     s = s.replace(/\b(up to (?:one|two|three)) other targets\b/g, '$1 other any target');
+    s = s.replace(/\bany other target\b/g, 'other any target');   // Pain for All
     // Crackle with Power: "each of up to x targets" are any-targets too
     s = s.replace(/\b(each of up to (?:one|two|three|four|five|x)) targets\b/g, '$1 any target');
     // earthbend N (CR 701.66): its target is a land you control
@@ -603,6 +604,8 @@
     if ((m = /^(?:(\d+) plus )?the sacrificed (?:creature|permanent|artifact)'s mana value(?: plus (\d+))?$/.exec(t))) { const r = { sacrificedMv: true }; const k = +(m[1] || m[2] || 0); if (k) r.plus = k; return r; }
     // Summon: Bahamut: "the total mana value of other permanents you control"
     if ((m = /^the total mana value of (.+)$/.exec(t))) { const gs = readGroups(m[1]); return gs ? { sumMv: gs } : null; }
+    // Lifestream's Blessing: counted as the spell is cast, not as it resolves
+    if (/^the greatest power among creatures you controlled as you cast ~$/.test(t)) return { castMaxPow: true };
     if ((m = /^the greatest power among (.+)$/.exec(t))) { let g = readGroup(m[1]); if (!g) { const gs = readGroups(m[1]); if (gs && gs.length === 1) g = gs[0]; } return g && g !== 'you' && g.each !== 'player' ? { maxPower: g } : null; }
     if ((m = /^the greatest toughness among (.+)$/.exec(t))) { const g = readGroup(m[1]); return g && g !== 'you' && g.each !== 'player' ? { maxTough: g } : null; }
     // Pact of the Serpent: "the number of creatures they control of the chosen type" (they: the targeted player)
@@ -691,6 +694,8 @@
     // Scavenging Ooze: "exile target card from a graveyard. if it was a creature card, ..."
     if ((m = /^it was an? (creature|artifact|enchantment|instant|sorcery|land|planeswalker|permanent) card$/.exec(t))) return { itSub: m[1] };
     if ((m = /^it's an? ([a-z]+)(?: card)?$/.exec(t)) && !/^(?:land|permanent|nonland|token)$/.test(m[1])) return { itSub: m[1] };
+    // Blade of the Bloodchief: "if equipped creature is a vampire"
+    if ((m = /^(?:equipped|enchanted) creature is an? ([a-z]+)$/.exec(t)) && !/^(?:creature|token|land)$/.test(m[1])) return { refSub: { ref: { attached: true }, sub: m[1] } };
     // Thieving Skydiver: "if that artifact is an equipment"
     if ((m = /^that (?:artifact|permanent|creature) is an? (equipment|aura|vehicle|creature|artifact)$/.exec(t))) return { itSub: m[1] };
     // Arclight Phoenix: "if you've cast three or more instant and sorcery spells this turn"
@@ -756,6 +761,7 @@
     if ((m = new RegExp(`^you have at least ${NUM} life more than your starting life total$`).exec(t))) return { lifeAboveStart: num(m[1]) };
     if ((m = /^you have (\d+) or (more|less|fewer) life$/.exec(t))) return m[2] === 'more' ? { lifeMin: +m[1] } : { lifeMax: +m[1] };
     if (/^you have no cards in hand$/.test(t)) return { handMax: 0 };
+    if (/^that player has no cards in hand$/.test(t)) return { activeHandMax: 0 };   // Ghirapur Orrery: the player whose upkeep it is
     // Unstoppable Slasher: "if it had no counters on it" (last known information, CR 603.10a)
     if (/^it had no counters on it$/.test(t)) return { lkiNoCounters: true };
     if ((m = new RegExp(`^you have ${NUM} or more cards in (?:your )?hand$`).exec(t))) return { handMin: num(m[1]) };
@@ -770,6 +776,7 @@
     if (/^(?:~|it) was evoked$/.test(t)) return { evoked: true };
     if (/^(?:~|it|this spell) was cast from (?:a|your) graveyard$/.test(t)) return { castFrom: 'graveyard' };
     if (/^(?:~|it|this spell) was cast from exile$/.test(t)) return { castFrom: 'exile' };
+    if (/^(?:~|it|this spell) was cast from your hand$/.test(t)) return { castFrom: 'hand' };   // Transpose
     if (/^you haven't added mana with this ability this turn$/.test(t)) return { srcManaNotTurn: true };
     if (/^you cast it$|^(?:it|~) was cast$/.test(t)) return { castIt: true };   // Wedding Ring: "if it was cast" (CR 603.4)
     // Chainer, Nightmare Adept: "if you didn't cast it from your hand" (the entering creature; an intervening if, CR 603.4)
@@ -870,6 +877,8 @@
     // "if it was cast from a graveyard, you may copy it": the choice is made as it resolves
     // Primal Amulet: "you may remove those counters and transform it" is one choice, made as it resolves
     { const pa = /^you may remove (?:those|all ([a-z+\-/0-9]+)) counters(?: from (?:it|~))? and transform (?:it|~)$/.exec(t); if (pa && cond && cond.selfCounterMin) t = `you may remove all ${pa[1] || cond.selfCounterMin.kind} counters from ~, then transform ~`; }
+    // Blade of the Bloodchief: "if equipped creature is a vampire, put two +1/+1 counters on it instead" (it: the equipped creature)
+    if (cond && cond.refSub && cond.refSub.ref && cond.refSub.ref.attached) t = t.replace(/\bon it\b/, 'on equipped creature');
     const may = /^you may /.test(t) && (!/^you may (?:pay|sacrifice|discard|exile|return|tap|remove|put)\b/.test(t) || /^you may remove all [a-z+\-/0-9]+ counters from ~, then transform ~$/.test(t));
     if (may) t = t.replace(/^you may /, '');
     const t2 = extractTargets(t, eff.targets);
@@ -1047,6 +1056,8 @@
     [/^wheel may (\d+)$/, (m) => [{ op: 'wheel', n: +m[1], may: true }]],   // Will of the Jeskai: each player may
     [/^wheel same(?: (minus|plus))?$/, (m) => [{ op: 'wheel', n: 'same', delta: m[1] === 'minus' ? -1 : m[1] === 'plus' ? 1 : 0 }]],
     [/^wheel shuffle$/, () => [{ op: 'wheel', n: 'same', delta: 0, shuffle: true }]],   // Winds of Change
+    // Thornbite Staff: "you may attach ~ to it" (it: the creature that entered)
+    [/^attach ~ to (?:it|that creature)$/, (m, ctx) => ctx.last === 'ev' || ctx.evOrSelf ? [{ op: 'attach', src: { self: true }, to: { ev: true } }] : null],
     // Thieving Skydiver: "attach it to ~" (it: the artifact it targeted)
     [/^attach (?:it|that equipment) to ~$/, (m, ctx) => /^T\d+$/.test(ctx.last || '') ? [{ op: 'attach', src: { t: +ctx.last.slice(1) }, to: { self: true } }] : null],
     [/^attach (~|it|that equipment|that aura|@t\d+) to (@t\d+)$/, (m, ctx) => { const a = /^that /.test(m[1]) ? { ev: true } : m[1] === 'it' ? (ctx.last === 'ev' ? { ev: true } : { self: true }) : readRef(m[1], ctx); const b = readRef(m[2], ctx); return a && b ? [{ op: 'attach', src: a, to: b }] : null; }],
@@ -1188,7 +1199,7 @@
     // poison counters on players (CR 122.1f): "each opponent gets two poison counters", Etali: "they get that many poison counters"
     [new RegExp(`^(you|@t\\d+|each player|each opponent|that player|defending player|they|its controller) gets? (${NUM}|that many) poison counters?$`), (m, ctx) => { const w = readRef(m[1] === 'they' ? 'that player' : m[1], ctx); const a = m[2] === 'that many' ? (ctx.evAmt ? { evAmt: true } : null) : amount(m[2], ctx); return w && a ? [{ op: 'poison', who: w, amt: a }] : null; }],
     // Painful Quandary, Torment-style punishers: "loses N life unless they discard a card / sacrifice a ..."
-    [/^(each opponent|each player|@t\d+|that player) loses (\w+) life unless (?:they|that player) (?:(sacrifices? an? (nonland permanent|creature|permanent|artifact|enchantment|land)(?: of their choice)?)(?: or )?)?(discards? a card)?$/, (m, ctx) => { if (!m[3] && !m[5]) return null; const w = readRef(m[1], ctx); const a = amount(m[2], ctx); return w && a && typeof a.n === 'number' ? [{ op: 'punish', who: w, life: a.n, sacKind: m[4] || null, discard: !!m[5] }] : null; }],
+    [/^(each opponent|each player|@t\d+|that player) loses (\w+) life unless (?:they|that player) (?:(sacrifices? an? (nonland permanent|creature|permanent|artifact|enchantment|land)(?: of their choice)?)(?: or )?)?(discards? (a card|two cards|three cards))?$/, (m, ctx) => { if (!m[3] && !m[5]) return null; const w = readRef(m[1], ctx); const a = amount(m[2], ctx); return w && a && typeof a.n === 'number' ? [Object.assign({ op: 'punish', who: w, life: a.n, sacKind: m[4] || null, discard: !!m[5] }, m[6] && m[6] !== 'a card' ? { discardN: num(m[6].split(' ')[0]) } : {})] : null; }],
     [/^(each opponent|@t\d+|that player) loses (\w+) life and you gain (\w+) life$/, (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx), b = amount(m[3], ctx); return w && a && b ? [{ op: 'loseLife', who: w, amt: a }, { op: 'gainLife', who: { you: true }, amt: b }] : null; }],
     [/^(?:~ )?deals damage equal to the sacrificed creature's power to (.+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'damage', amt: { sacrificedPower: true }, to, src: { self: true } }] : null; }],
     [/^(you|its controller|@t\d+|that player) (gains?|loses?) life equal to (?:its|that permanent's|that card's|that creature's|the exiled card's|the exiled permanent's|the destroyed creature's|that spell's|the sacrificed creature's) mana value$/, (m, ctx) => { const w = readRef(m[1], ctx); const of = ctx.last && ctx.last !== 'self' && ctx.last[0] === 'T' ? { t: +ctx.last.slice(1) } : null; return w && of ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: { mvOf: of } }] : null; }],
@@ -1238,6 +1249,8 @@
       return [{ op: 'overlay', to, ov, eot: !!(m[1] || m[6]) }];
     }],
     [/^(double|triple) (@t\d+|~)'s power( and toughness)?(?: until end of turn)?$/, (m, ctx) => { const to = readRef(m[2], ctx); return to ? [Object.assign({ op: 'pump', to, double: m[3] ? 'pt' : 'p', p: 0, t: 0, kws: [] }, m[1] === 'triple' ? { triple: true } : {})] : null; }],
+    // Two-Handed Axe: "whenever equipped creature attacks, double its power until end of turn" (its: the equipped creature)
+    [/^double its power( and toughness)? until end of turn$/, (m, ctx) => ctx.attachedAtk ? [{ op: 'pump', to: { attached: true }, double: m[1] ? 'pt' : 'p', p: 0, t: 0, kws: [] }] : null],
     [/^double the power of (each creature you control|@t\d+|~)(?: until end of turn)?$/, (m, ctx) => { const to = readRef(m[1] === 'each creature you control' ? 'creatures you control' : m[1], ctx); return to ? [{ op: 'pump', to, double: 'p', p: 0, t: 0, kws: [] }] : null; }],
     // Season of Gathering: "choose artifact or enchantment. destroy all permanents of the chosen type."
     [/^destroychosen (artifact|creature|enchantment|land|planeswalker) (artifact|creature|enchantment|land|planeswalker)$/, (m) => [{ op: 'destroyChosenType', options: [m[1], m[2]] }]],
@@ -1454,6 +1467,15 @@
     // Druid of Purification: "starting with you, each player may choose an artifact or enchantment you don't control. destroy each permanent chosen this way"
     [/^druid choose destroy$/, () => [{ op: 'eachChooseDestroy', kinds: ['artifact', 'enchantment'] }]],
     [/^vat imprint$/, () => [{ op: 'vatImprint' }]],
+    [/^search may bf ([a-z]+)$/, (m) => [{ op: 'searchMayBf', filter: m[1], cond: { oppMoreLands: true }, tapped: true }]],
+    // Worldsoul's Rage: "put up to x land cards from your hand and/or graveyard onto the battlefield tapped"
+    [new RegExp(`^put up to ${NUM} land cards from your hand and\\/or graveyard onto the battlefield( tapped)?$`), (m, ctx) => { const a = amount(m[1], ctx); return a ? [{ op: 'landsHandGy', amt: a, tapped: !!m[2] }] : null; }],
+    // Pain for All: "it deals that much damage to each opponent" (it: the enchanted creature)
+    [/^it deals that much damage to each opponent$/, (m, ctx) => ctx.attachedDmg ? [{ op: 'damage', amt: { evAmt: true }, to: { group: { each: 'opponent' } }, src: { attached: true } }] : null],
+    // Skyclave Relic: "create two tapped tokens that are copies of ~"
+    [new RegExp(`^create ${NUM} tapped tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (~|@t\\d+|it)$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; ctx.last = 'created'; return [{ op: 'copyToken', to, amt: amount(m[1], ctx), tapped: true }]; }],
+    // Armored Skyhunter: "if an equipment is put onto the battlefield this way, you may attach it to a creature you control"
+    [/^found equipment attach$/, (m, ctx) => ctx.dig ? [{ op: 'attachFoundEquip' }] : null],
     // Zack Fair: "put ~'s counters on that creature and attach an equipment that was attached to ~ to that creature"
     [/^put ~'s counters on that creature and attach an equipment that was attached to ~ to that creature$/, (m, ctx) => /^T\d+$/.test(ctx.last || '') ? [{ op: 'passOn', to: { t: +ctx.last.slice(1) } }] : null],
     [/^punish discard (\d+) x(\d+)$/, (m) => [{ op: 'punish', who: { group: { each: 'opponent' } }, life: +m[1], sacKind: null, discard: true, times: { n: +m[2] } }]],
@@ -1898,7 +1920,7 @@
     [/^put (?:it|them|that card|those cards) (into your hand|onto the battlefield( tapped)?)$/, (m, ctx) => { if (!ctx.dig || !ctx.dig.take) return null; ctx.dig.take.dest = /hand/.test(m[1]) ? 'hand' : 'battlefield'; ctx.dig.take.tapped = !!m[2]; return []; }],
     // Genesis Wave: "then put all cards revealed this way that weren't put onto the battlefield into your graveyard"
     [/^(?:then )?put all cards revealed this way that weren't put (?:onto the battlefield|into your hand) into your graveyard$/, (m, ctx) => { if (!ctx.dig || !ctx.dig.take) return null; ctx.dig.rest = 'graveyard'; return []; }],
-    [/^(?:and )?(?:put )?the (?:rest|other|others) (on the bottom of your library|into your graveyard|on top of your library|back on top of your library)(?: in (any|a random) order)?$/, (m, ctx) => { if (!ctx.dig) return null; ctx.dig.rest = /graveyard/.test(m[1]) ? 'graveyard' : /bottom/.test(m[1]) ? 'bottom' : 'top'; if (m[2] === 'a random') ctx.dig.random = true; return []; }],
+    [/^(?:and )?(?:put )?the (?:rest|other|others)(?: of those cards| of the cards)? (on the bottom of your library|into your graveyard|on top of your library|back on top of your library)(?: in (any|a random) order)?$/, (m, ctx) => { if (!ctx.dig) return null; ctx.dig.rest = /graveyard/.test(m[1]) ? 'graveyard' : /bottom/.test(m[1]) ? 'bottom' : 'top'; if (m[2] === 'a random') ctx.dig.random = true; return []; }],
     // Malakir Rebirth: "choose target creature" only names the target; the delayed trigger watches it (CR 603.7)
     [/^choose (@t\d+)$/, (m, ctx) => { ctx.last = 'T' + m[1].slice(2); return []; }],
     [/^when (?:that creature|it|(@t\d+)) dies this turn, return (?:it|that card) to the battlefield under (your|its owner's) control$/, (m, ctx) => {
@@ -1943,10 +1965,12 @@
       if (quoted) { const qa = analyze({ name: 'Token', typeLine: 'Token Creature', oracle: quoted }); if (!qa || qa.coverage !== 'full') return null; }
       if (!pw && /creature/.test(typeWord)) return null;
       // an X/X token: X is counted as the effect resolves
-      const ptX = pw === 'x' && tg === 'x';
+      // Urabrask's Forge: an X/1 token (only the power is X)
+      const ptX = (pw === 'x' || tg === 'x') && (pw === 'x' || /^\d+$/.test(pw || '')) && (tg === 'x' || /^\d+$/.test(tg || ''));
       if ((pw === 'x' || tg === 'x') && !ptX) return null;
+      const ptXSide = ptX && pw !== tg ? (pw === 'x' ? 'p' : 't') : null;
       const cap = (w) => w.replace(/\b\w/g, c => c.toUpperCase());
-      return { amt, tapped: !!tappedW, ptX: ptX ? { x: true } : undefined, def: { name: cap(subtypes || typeWord), power: ptX ? 0 : pw != null ? +pw : undefined, toughness: ptX ? 0 : tg != null ? +tg : undefined, colors: colors.join('') || 'C', typeLine: `Token ${legendW ? 'Legendary ' : ''}${snowW ? 'Snow ' : ''}${cap(typeWord)}${subtypes ? ' — ' + cap(subtypes) : ''}`, oracle: kws.map(cap).join(', ') + (quoted ? (kws.length ? '\n' : '') + quoted : '') } };
+      return { amt, tapped: !!tappedW, ptX: ptX ? { x: true } : undefined, ptXSide: ptXSide || undefined, def: { name: cap(subtypes || typeWord), power: ptX && pw === 'x' ? 0 : pw != null ? +pw : undefined, toughness: ptX && tg === 'x' ? 0 : tg != null ? +tg : undefined, colors: colors.join('') || 'C', typeLine: `Token ${legendW ? 'Legendary ' : ''}${snowW ? 'Snow ' : ''}${cap(typeWord)}${subtypes ? ' — ' + cap(subtypes) : ''}`, oracle: kws.map(cap).join(', ') + (quoted ? (kws.length ? '\n' : '') + quoted : '') } };
     }
     m = new RegExp(`^${NUM} (tapped )?(${TOKEN_NAMED.join('|')})$`).exec(s.replace(/ tokens?$/, ''));
     if (m) return { amt: num(m[1]), tapped: !!m[2], named: m[3].replace(/\b\w/, c => c.toUpperCase()) };
@@ -2053,7 +2077,9 @@
   }
   // "where x is ..." : every {x} amount in the ops becomes that count
   function replaceX(ops, cnt) {
-    const fix = (v) => (v && typeof v === 'object' && v.x != null && Object.keys(v).length === 1) ? (v.x === -1 ? Object.assign({}, cnt, { mul: -1 * (cnt.mul != null ? cnt.mul : 1) }) : Object.assign({}, cnt)) : v;
+    const fix = (v) => (v && typeof v === 'object' && v.x != null && Object.keys(v).length === 1) ? (v.x === -1 ? Object.assign({}, cnt, { mul: -1 * (cnt.mul != null ? cnt.mul : 1) }) : Object.assign({}, cnt))
+      // Lifestream's Blessing: "you gain twice x life" in a later sentence
+      : (v && typeof v === 'object' && v.x === true && Object.keys(v).length === 2 && typeof v.mul === 'number' && cnt.mul == null) ? Object.assign({}, cnt, { mul: v.mul }) : v;
     for (const o of ops) {
       if (o.amt) o.amt = fix(o.amt);
       if (o.p != null) o.p = fix(o.p);
@@ -2077,6 +2103,22 @@
     const sents = sentences(text);
     if (/^you may draw two additional cards\. if you do, choose two cards in your hand drawn this turn\. for each of those cards, pay 4 life or put the card on top of your library$/.test(String(text || '').trim().replace(/\.$/, ''))) sents.splice(0, sents.length, 'sylvan library');
     const whole = String(text || '').trim().replace(/\.$/, '');
+    // Settle the Wreckage: "exile all attacking creatures target player controls. that player may search their library for that many basic land cards, put those cards onto the battlefield tapped, then shuffle"
+    if (/^exile all attacking creatures target player controls\. that player may search their library for that many basic land cards, put those cards onto the battlefield tapped, then shuffle$/.test(whole)) {
+      eff.targets.push({ kinds: ['player'], ctrl: null, adj: [] });
+      eff.ops.push({ op: 'exile', to: { group: { each: 'creature', adj: ['attacking'], ofT: 0 } }, countN: true }, { op: 'search', who: { t: 0 }, amt: { exiledN: true }, dest: 'battlefield', tapped: true, filter: 'basic land', optional: true });
+      eff.status = 'auto'; return eff;
+    }
+    // Final Parting: "search your library for two cards. put one into your hand and the other into your graveyard. then shuffle"
+    if (/^search your library for two cards\. put one into your hand and the other into your graveyard\. then shuffle$/.test(whole)) { eff.ops.push({ op: 'search', amt: { n: 2 }, dest: 'handGy', filter: 'card' }); eff.status = 'auto'; return eff; }
+    // Momentous Fall: "you draw cards equal to the sacrificed creature's power, then you gain life equal to its toughness"
+    for (let si = 0; si < sents.length; si++) { const mf = /^(you draw cards equal to the sacrificed creature's power), then (you gain life equal to) its toughness$/.exec(sents[si]); if (mf) sents.splice(si, 1, mf[1], `${mf[2]} the sacrificed creature's toughness`); }
+    // Thrasios: "scry 1, then reveal the top card of your library"
+    for (let si = 0; si < sents.length; si++) { const tr = /^(scry \d+), then (reveal the top card of your library)$/.exec(sents[si]); if (tr) sents.splice(si, 1, tr[1], tr[2]); }
+    // Urabrask's Forge: "put an oil counter on ~, then create an x/1 ... token ..., where x is the number of oil counters on ~" (in order, so the new counter is counted)
+    for (let si = 0; si < sents.length; si++) { const uf = /^(put an? [a-z]+ counter on ~), then (create .+)$/.exec(sents[si]); if (uf) sents.splice(si, 1, uf[1], uf[2]); }
+    // Icon of Ancestry: "you may reveal a creature card of the chosen type from among them and put it into your hand"
+    for (let si = 0; si < sents.length; si++) { const r = sents[si].replace(/^(you may reveal an? creature card) of the chosen type (from among them and put it into your hand)$/, '$1 $2'); if (r !== sents[si]) { sents[si] = r; ctx._digChosen = true; } }
     // Replicating Ring: "then if it has eight or more night counters on it, remove all of them and ..." checks ~ after the counter goes on (CR 603.4 doesn't apply: it's part of the effect)
     // Brass's Tunnel-Grinder: "then if there are three or more bore counters on it, remove those counters and transform it"
     for (let si = 1; si < sents.length; si++) sents[si] = sents[si].replace(/^then if there are (\w+) or more ([+-]1\/[+-]1|[a-z]+) counters on it, remove those counters and transform it$/, (q, n, k) => `if ~ has ${n} or more ${k} counters on it, remove all ${k} counters from ~ and transform ~`);
@@ -2160,6 +2202,12 @@
         eff.status = 'auto'; return eff;
       }
     }
+    // Tinybones, the Pickpocket: "you may cast target nonland permanent card from that player's graveyard, and mana of any type can be spent to cast that spell" (that player: the one it dealt combat damage to)
+    if (hint && hint.thatPlayer === 'damagedPlayer' && /^you may cast target nonland permanent card from that player's graveyard, and mana of any type can be spent to cast that spell$/.test(whole)) {
+      eff.targets.push({ kinds: ['card'], ctrl: null, adj: [], cardTypes: ['artifact', 'creature', 'enchantment', 'planeswalker', 'battle'], zone: 'graveyard', ofDamaged: true });
+      eff.ops.push({ op: 'castTargetNow', to: { t: 0 }, free: false, anyMana: true });
+      eff.status = 'auto'; return eff;
+    }
     // Agatha's Soul Cauldron: "exile target card from a graveyard. when a creature card is exiled this way, X" (a reflexive trigger, CR 603.12)
     {
       const ag = /^exile target card from a graveyard\. when an? (creature|land|artifact|instant|sorcery) card is exiled this way, (.+)$/.exec(whole);
@@ -2220,6 +2268,11 @@
       const tn = tm && /^put (?:them|those cards) onto the battlefield( tapped)?(?:, then shuffle)?\.?$/.exec(String(sents[i + 1]).trim());
       if (tm && tn) sents.splice(i, 2, `${tm[1]}, put them onto the battlefield${tn[1] || ''}, then shuffle, ${tm[2]}`);
     }
+    // Harvest Season: the same thing in one sentence, with "where x is" in the middle
+    for (let i = 0; i < sents.length; i++) {
+      const hs = /^(search your library for up to x [a-z ]+? cards), (where x is .+?), put (?:them|those cards) onto the battlefield( tapped)?, then shuffle\.?$/.exec(String(sents[i]).trim());
+      if (hs) sents[i] = `${hs[1]}, put them onto the battlefield${hs[3] || ''}, then shuffle, ${hs[2]}`;
+    }
     // Eldritch Evolution, Birthing Pod, Neoform: the found card goes onto the battlefield in the next sentence, and its
     // mana value is counted from the sacrificed creature ("where x is 2 plus ...", "equal to 1 plus ...")
     for (let i = 0; i < sents.length; i++) {
@@ -2257,6 +2310,8 @@
     for (let si = 0; si + 1 < sents.length; si++) { const mz = /^exile (target|each) card that's an instant or sorcery from your graveyard\.?$/.exec(String(sents[si]).trim()); if (mz && /^for each card exiled this way, copy it, and you may cast the copy without paying its mana cost\.?$/.test(String(sents[si + 1]).trim())) sents.splice(si, 2, `mizzix ${mz[1]} instant or sorcery card from your graveyard`); }
     // Beseech the Mirror: search, exile face down, cast it free if bargained and small enough, otherwise into your hand
     { const bm = /^search your library for a card, exile it face down, then shuffle\. if (?:~|this spell) was bargained, you may cast the exiled card without paying its mana cost if that spell's mana value is (\d+) or less\. put the exiled card into your hand if it wasn't cast this way$/.exec(whole); if (bm) sents.splice(0, sents.length, 'beseech ' + bm[1]); }
+    // Tempt with Vengeance: X hasty 1/1 Elementals for you; each opponent may make X too; for each who does, you make X more
+    if (/^(?:tempting offer [—-] )?create x 1\/1 red elemental creature tokens with haste\. each opponent may create x 1\/1 red elemental creature tokens with haste\. for each opponent who does, create x 1\/1 red elemental creature tokens with haste$/.test(whole)) { ctx.x = true; eff.ops.push({ op: 'temptTokens', amt: { x: true }, def: { name: 'Elemental', power: 1, toughness: 1, colors: 'R', typeLine: 'Token Creature — Elemental', oracle: 'Haste' } }); eff.x = true; eff.status = 'auto'; return eff; }
     // Tempt with Bunnies: you draw and make a Rabbit; each opponent may too; for each who does, you do it again
     if (/^(?:tempting offer [—-] )?draw a card and create a 1\/1 white rabbit creature token\. then each opponent may draw a card and create a 1\/1 white rabbit creature token\. for each opponent who does, you draw a card and you create a 1\/1 white rabbit creature token$/.test(whole)) sents.splice(0, sents.length, 'tempt-bunnies');
     // Tempt with Discovery (tempting offer, CR 702 none: just its text)
@@ -2333,9 +2388,14 @@
     // Professor Onyx: "each opponent may discard a card. if they don't, they lose 3 life. repeat this process six more times" (one punisher, seven rounds)
     { const oi = sents.findIndex(x => /^each opponent may discard a card\.?$/.test(String(x).trim())); const lm = oi >= 0 && /^if they don't, they lose (\w+) life\.?$/.exec(String(sents[oi + 1] || '').trim()); const rm = lm && /^repeat this process (\w+) more times?\.?$/.exec(String(sents[oi + 2] || '').trim());
       if (lm && rm && typeof num(lm[1]) === 'number' && typeof num(rm[1]) === 'number') sents.splice(oi, 3, `punish discard ${num(lm[1])} x${num(rm[1]) + 1}`); }
+    // Armored Skyhunter: the optional attach after the dig
+    for (let si = 1; si < sents.length; si++) if (/^if an equipment is put onto the battlefield this way, you may attach it to a creature you control\.?$/.test(String(sents[si]).trim())) sents[si] = 'found equipment attach';
     // Mimic Vat: the imprint and its "if you do" are one choice; the copy, its haste and its exile at the end step are one ability
     { const vi = sents.findIndex(x => /^you may exile that card\.?$/.test(String(x).trim())); if (vi >= 0 && /^if you do, return each other card exiled with ~ to its owner's graveyard\.?$/.test(String(sents[vi + 1] || '').trim())) sents.splice(vi, 2, 'vat imprint'); }
     { const vc = sents.findIndex(x => /^create a token that's a copy of a card exiled with ~\.?$/.test(String(x).trim())); if (vc >= 0 && /^it gains haste\.?$/.test(String(sents[vc + 1] || '').trim()) && /^exile it at the beginning of the next end step\.?$/.test(String(sents[vc + 2] || '').trim())) sents.splice(vc, 3, 'vat copy'); }
+    // Scholar of New Horizons: the search, the choice of where the card goes, and the shuffle are one act
+    { const si0 = sents.findIndex(x => /^search your library for an? ([a-z]+) card and reveal it\.?$/.test(String(x).trim())); const sm = si0 >= 0 && /^search your library for an? ([a-z]+) card and reveal it\.?$/.exec(String(sents[si0]).trim());
+      if (sm && /^if an opponent controls more lands than you, you may put that card onto the battlefield tapped\.?$/.test(String(sents[si0 + 1] || '').trim()) && /^if you don't put the card onto the battlefield, put it into your hand\.?$/.test(String(sents[si0 + 2] || '').trim()) && /^then shuffle\.?$/.test(String(sents[si0 + 3] || '').trim())) sents.splice(si0, 4, `search may bf ${sm[1]}`); }
     // Druid of Purification: the choices and the destruction are one act (CR 101.4)
     { const di = sents.findIndex(x => /^starting with you, each player may choose an artifact or enchantment you don't control\.?$/.test(String(x).trim())); if (di >= 0 && /^destroy each permanent chosen this way\.?$/.test(String(sents[di + 1] || '').trim())) sents.splice(di, 2, 'druid choose destroy'); }
     // Gonti, Lord of Luxury: one look-and-exile from another player's library (its ", then" isn't two separate acts)
@@ -2415,6 +2475,8 @@
           // "otherwise, put it into your graveyard"
           if ((tm = /^(?:otherwise|if you don't|if (?:you|they) don't|if you don't put (?:the|that) card onto the battlefield), (you may )?put (?:that card|it) (.+)$/.exec(s)) && DEST(tm[2]) && ctx._tc.steps.length) { ctx._tc.steps.push(Object.assign({ otherwise: true, may: !!tm[1] }, DEST(tm[2]))); continue; }
           if (/^(?:otherwise, )?(?:you may )?leave (?:that card|it) on top of (?:your|their) library$/.test(s)) continue;
+          // Thrasios: "otherwise, draw a card" after revealing your own top card
+          if (/^otherwise, draw a card$/.test(s) && ctx._tc.steps.length && ctx._tc.who && ctx._tc.who.you && !ctx._tc.look) { ctx._tc.steps.push({ otherwise: true, may: false, dest: 'draw' }); continue; }
         }
       }
       if (/^(?:it|~) can't be countered$/.test(s) || /^this spell can't be countered$/.test(s)) { eff.uncounterable = true; continue; }
@@ -2626,6 +2688,8 @@
         if (own && ti != null) xIs = { [own[1] === 'power' ? 'powerOf' : 'toughnessOf']: { t: ti } };
         // Disciple of Bolas: "sacrifice another creature. you gain x life and draw x cards, where x is that creature's power" (last known information, CR 608.2h)
         else if (/^that creature's power$/.test(m0[1]) && !ts && !tw && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'sacrifice' && eff.ops[eff.ops.length - 1].who && eff.ops[eff.ops.length - 1].who.you) xIs = { sacrificedPower: true };
+        // Artifact Mutation: "where x is that artifact's mana value" (the target of an earlier sentence, as last known, CR 608.2h)
+        else if (/^that (?:artifact|creature|permanent|enchantment)'s mana value$/.test(m0[1]) && !ts && !tw && /^T\d+$/.test(String(ctx.last || ''))) xIs = { mvOf: { t: +String(ctx.last).slice(1) } };
         else xIs = readCount(m0[1], ctx);
         // Pact of the Serpent: "target player draws x cards ..., where x is the number of creatures they control": "they" is that target player
         const pIdx = ts && new Set(ts).size === 1 && !tw ? +ts[0].slice(2) : !ts && tw && tw.length === 1 && /\btarget (?:player|opponent)\b/.test(head) ? eff.targets.length : null;
@@ -2764,12 +2828,15 @@
       // a fixed amount of mana after other effects (Priest of Forgotten Gods) is told to the player; mana alone stays a mana ability
       if (all.length && all.every(o => o.op === 'mana') && eff.ops.length && all.every(o => o.text)) all = all.map(o => ({ op: 'manaNote', text: o.text }));
       else if (all.length && all.every(o => o.op === 'mana')) { eff.manaOnly = true; continue; }
-      if (xIs) { replaceX(all, xIs); ctx.x = ctx._xBefore || false; ctx.xIsLast = xIs; }
+      if (xIs) { replaceX(all, xIs); ctx.x = ctx._xBefore || false; ctx.xIsLast = xIs; ctx._xIsAt = eff.ops.length; }
       if (optional) { all.forEach(o => { o.optional = true; o._sent = si; }); eff._lastText = s; (eff._optT = eff._optT || {})[si] = s; }
       eff._lastStart = eff.ops.length;
       eff.ops = eff.ops.concat(all);
     }
     airMark();
+    if (ctx._digChosen) eff.ops.forEach(o => { if (o.op === 'dig' && o.take) o.take.chosenSub = true; });
+    // Lifestream's Blessing: once "where x is ..." has defined x, a later sentence's x is that same number (a spell with {x} in its cost never redefines it)
+    if (ctx.xIsLast && ctx._xIsAt != null && !ctx._xBefore) { replaceX(eff.ops.slice(ctx._xIsAt), ctx.xIsLast); delete ctx._xIsAt; if (!JSON.stringify(eff.ops).includes('"x":')) ctx.x = false; }
     delete eff._sents; delete eff._lastText; delete eff._payer; delete eff._lastStart;
     // Threaten, Act of Treason: "untap it" and "it gains haste" travel with the control change
     const ci = eff.ops.findIndex(o => o.op === 'control');
@@ -2865,6 +2932,8 @@
     [/^~ becomes blocked$/, () => ({ event: ['blocked'] })],
     // Brash Taunter, Spitemare, Boros Reckoner: "whenever ~ is dealt damage" (the amount is "that much")
     [/^~ is dealt damage$/, () => ({ event: ['dealtDmg'] })],
+    // Pain for All: "whenever enchanted creature is dealt damage"
+    [/^(?:enchanted|equipped) creature is dealt damage$/, () => ({ event: ['dealtDmgOther'], filter: { attached: true } })],
     // Wrathful Red Dragon: "whenever a dragon you control is dealt damage, it deals that much damage ..." ("it" is that creature)
     [/^an? ([a-z]+) you control is dealt damage$/, (m) => ({ event: ['dealtDmgOther'], filter: { kind: m[1] === 'creature' ? 'creature' : m[1], ctrl: 'you' } })],
     // Phyrexian Obliterator: "whenever a source deals damage to ~" (the source's controller is the one who answers)
@@ -2900,6 +2969,8 @@
     // Curiosity Crafter: "whenever a creature token you control deals combat damage to a player"
     [/^a creature token you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { token: true } })],
     [/^a modified creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { modified: true } })],
+    // Bred for the Hunt: "a creature you control with a +1/+1 counter on it deals combat damage to a player"
+    [/^a creature you control with a \+1\/\+1 counter on it deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { plusCounter: true } })],
     [/^one or more artifact creatures you control deal combat damage to a player$/, () => ({ event: ['youArtCombatDamage'] })],
     // Quartzwood Crasher: the event carries the total combat damage those trample creatures dealt that player
     [/^one or more creatures you control with trample deal combat damage to a player$/, () => ({ event: ['youTrampleCombatDamage'] })],
@@ -2977,6 +3048,8 @@
     // Mesmeric Orb: any permanent untapping, by any means (CR 701.26)
     [/^a permanent becomes untapped$/, () => ({ event: ['untapped'], filter: {} })],
     [/^~ becomes untapped$/, () => ({ event: ['untapped'], filter: { self: true } })],
+    // Thornbite Staff: "whenever a shaman creature enters" (any player's)
+    [/^an? ([a-z]+) creature enters(?: the battlefield)?$/, (m) => /^(?:nontoken|token|legendary|white|blue|black|red|green|colorless|multicolored|artifact|enchantment|land|tapped|untapped|attacking|nonland|other|another|snow)$/.test(m[1]) ? null : ({ event: ['etbOther'], filter: { kind: 'creature', sub: m[1], ctrl: null } })],
     // Brainstealer Dragon: "a nonland permanent an opponent owns enters the battlefield under your control"
     [/^a nonland permanent an opponent owns enters(?: the battlefield)? under your control$/, () => ({ event: ['etbOther'], filter: { kind: '(?:creature|artifact|enchantment|planeswalker|battle)', ctrl: 'you', ownedOpp: true } })],
     [/^a land you control enters$|^a land enters(?: the battlefield)? under your control$/, () => ({ event: ['etbOther'], filter: { kind: 'land', ctrl: 'you' } })],
@@ -3067,6 +3140,8 @@
     [/^one or more (other )?creatures (?:you control )?with mana value (\d+) or (less|greater) (?:you control )?enter(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: Object.assign({ kind: 'creature', ctrl: 'you', other: !!m[1] }, m[3] === 'less' ? { mvMax: +m[2] } : { mvMin: +m[2] }), batch: true })],
     [/^one or more (other )?creatures (?:you control )?with power (\d+) or less (?:you control )?enter(?: the battlefield)?(?: under your control)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', other: !!m[1], powMax: +m[2] }, batch: true })],
     [/^you gain life$/, () => ({ event: ['lifeGain'] })],
+    // Selfless Squire: "whenever damage that would be dealt to you is prevented" (evAmt: how much)
+    [/^damage that would be dealt to you is prevented$/, () => ({ event: ['youPrevented'] })],
     [/^an opponent loses life$/, () => ({ event: ['lifeLoss'], filter: { opp: true } })],
     [/^an opponent loses life for the first time during each of their turns$/, () => ({ event: ['lifeLoss'], filter: { opp: true, firstOwnTurn: true } })],
     [/^you lose life$/, () => ({ event: ['lifeLoss'] })],
@@ -3238,10 +3313,15 @@
     if (trig.event.includes('counterAdded') || trig.event.includes('counterPut')) effHint = Object.assign({}, effHint || {}, { evAmt: true });
     if (trig.event.includes('toGraveSelf')) effHint = Object.assign({}, effHint || {}, { selfGy: true });   // Vigor: "it" is the card in the graveyard   // "them": the batch of cards that triggered it
     if (trig.event.includes('tappedOther') && !trig.batch && !(effHint && effHint.last)) effHint = Object.assign({}, effHint || {}, { last: 'ev' });   // Dionus: "untap it" is the creature that became tapped
+    if (trig.filter && trig.filter.attached && trig.event.includes('dealtDmgOther')) effHint = Object.assign({}, effHint || {}, { attachedDmg: true, evAmt: true });   // Pain for All: "it deals that much damage"
+    if (/^(?:equipped|enchanted) creature attacks$/.test(cond)) effHint = Object.assign({}, effHint || {}, { attachedAtk: true });   // Two-Handed Axe: "its power"
+    if (trig.event.includes('youPrevented')) effHint = Object.assign({}, effHint || {}, { evAmt: true });   // Selfless Squire: "that many"
     if (trig.filter && trig.filter.ownedOpp) effHint = Object.assign({}, effHint || {}, { evOwner: true });   // Brainstealer Dragon: "they" is the permanent's owner
     if (trig.event.includes('etb') && trig.event.includes('etbOther') && !trig.batch) effHint = Object.assign({}, effHint || {}, { evOrSelf: true });   // Pantlaza: "that creature" is whichever one entered
     lastTrigHint = effHint;
     const eff = parseEffect(body, null, effHint);
+    // Pain for All: "enchanted creature deals damage ... to any other target": other than that creature
+    eff.ops.forEach(o => { if (o.op === 'damage' && o.src && o.src.attached && o.to && o.to.t != null && eff.targets[o.to.t] && eff.targets[o.to.t].other) eff.targets[o.to.t].notAttached = true; });
     // Kaldra Compleat: "exile that creature" only while it's still on the battlefield (a creature that died is a new object, CR 400.7)
     if (trig.event.includes('combatDmgCreature')) eff.ops.forEach(o => { if (o.to && o.to.ev) o.onBf = true; });
     // a triggered "add {G}{G}": the table keeps no mana pool, so the trigger tells its controller what to add (CR 605.5b)
@@ -3326,6 +3406,8 @@
       else if (/^tap (an|a|one|two|three|four|five|six|seven|eight|nine|ten|x) untapped (other )?([a-z]+?)s? you control$/.test(part) && !/^tap \w+ untapped (?:other )?(?:~|it)$/.test(part)) { const r = /^tap (\w+) untapped (other )?([a-z]+?)s? you control$/.exec(part); c.tapOwn = { n: r[1] === 'x' ? 'X' : num(r[1]), kind: /(?:el|dwar|wol)ve$/.test(r[3]) ? r[3].replace(/ve$/, 'f') : r[3], other: !!r[2] }; }
       else if (/^put (a|one|two|three) ([+-]1\/[+-]1|\w+) counters? on ~$/.test(part)) { const r = /^put (\w+) (\S+)/.exec(part); c.putCounters = { n: num(r[1]), kind: r[2] }; }
       // Tekuthal, Inquiry Dominus: "remove three counters from among other artifacts, creatures, and planeswalkers you control"
+      // Scholar of New Horizons: "remove a counter from a permanent you control" (any kind of counter)
+      else if (/^remove (a|one) counters? from an? (permanent|creature|artifact|land) you control$/.test(part)) { const r = /^remove \w+ counters? from an? (\w+) you control$/.exec(part); c.rmAmong = { n: 1, other: false, kinds: [r[1]] }; }
       else if (/^remove (a|one|two|three|four|five) counters? from among (other )?([a-z, ]+?) you control$/.test(part)) { const r = /^remove (\w+) counters? from among (other )?([a-z, ]+?) you control$/.exec(part); c.rmAmong = { n: num(r[1]), other: !!r[2], kinds: r[3].split(/,? and |,? or |, /).map(w => w.trim().replace(/s$/, '')).filter(Boolean) }; }
       else if (new RegExp(`^remove ${NUM} ([+-]1\\/[+-]1|\\w+) counters? from ~$`).test(part)) { const r = /^remove (\w+) (\S+)/.exec(part); c.removeCounters = { n: num(r[1]), kind: r[2] }; }
       else c.other.push(part);
@@ -3464,6 +3546,12 @@
     const p = m[1] ? +m[1] : 0, t = m[2] ? +m[2] : 0;
     const has = m[3] || m[4] || '';
     if (!has) return { who, p, t, kws: [] };
+    // Thornbite Staff: 'has "{2}, {t}: ..." and "whenever a creature dies, untap ~."' grants two abilities
+    { const q2 = /^"([^"]+?)\.?" and "([^"]+?)\.?"$/.exec(has);
+      if (q2) { const trigs = [], acts = [];
+        for (const txt of [q2[1], q2[2]]) { const qa = analyze({ name: 'Granted', typeLine: 'Creature', oracle: txt + '.' }); if (!qa || qa.statics.length || qa.keywords.length) return null;
+          if (qa.triggers.length === 1 && !qa.activated.length && qa.triggers[0].status === 'auto') trigs.push(qa.triggers[0]); else if (qa.activated.length === 1 && !qa.triggers.length && qa.activated[0].status === 'auto') acts.push(qa.activated[0]); else return null; }
+        return Object.assign({ who, p, t, kws: [] }, trigs.length ? { trigs } : {}, acts.length ? { acts } : {}); } }
     const q = /^(?:(.+?),? and )?"([^"]+?)\.?"$/.exec(has);
     if (q) {
       const kws = q[1] ? kwSplit(q[1]) : [];
@@ -3488,6 +3576,13 @@
       const g = grantedBuff('has ' + m[3], 'mine');
       if (g && g.acts && !g.kws.length && g.acts.every(ab => ab.kind !== 'mana' && ab.kind !== 'loyalty')) return { kind: 'static', text: line, grantActs: { kind: m[2].replace(/s$/, ''), other: !!m[1], acts: g.acts }, status: 'auto' };
     }
+    // Zombie Master: 'other zombies have "{b}: regenerate ~."' (every Zombie on the battlefield, whoever controls it; CR 613.1f)
+    if ((m = /^other ([a-z]+?)s have ("\{.+")$/.exec(line)) && !/^(?:creature|land|artifact|enchantment|permanent)$/.test(m[1])) {
+      const g = grantedBuff('has ' + m[2], 'mine');
+      if (g && g.acts && !g.kws.length && g.acts.every(ab => ab.kind !== 'mana' && ab.kind !== 'loyalty')) return { kind: 'static', text: line, grantActs: { kind: m[1], other: true, any: true, acts: g.acts }, status: 'auto' };
+    }
+    // Zombie Master: "other zombie creatures have swampwalk" (all of them, not only yours)
+    if ((m = /^other ([a-z]+) creatures have ([a-z ,]+)$/.exec(line)) && !/^(?:attacking|blocking|tapped|untapped|nontoken|token|legendary|white|blue|black|red|green|colorless|multicolored)$/.test(m[1])) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'all', other: true, subtype: m[1], p: 0, t: 0, kws }, status: 'auto' }; }
     // Passionate Archaeologist, Fervent Champion's kin: 'creatures you control have "whenever ..."' grants a triggered ability to each (CR 613.1f)
     if ((m = /^(other )?(creatures you control|commander creatures you own) (gets? [+-]\d+\/[+-]\d+ and ha(?:s|ve) |ha(?:s|ve) )(".+")$/.exec(line))) {
       const g = grantedBuff(m[3].replace(/^get /, 'gets ').replace(/have $/, 'has ') + m[4], 'mine');
@@ -3615,6 +3710,8 @@
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control (two|three) or more other lands$/.exec(line))) return { kind: 'static', text: line, entersTapped: { otherLandsMin: num(m[1]) }, status: 'auto' };
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control (two|three) or fewer other lands$/.exec(line))) return { kind: 'static', text: line, entersTapped: { otherLandsMax: num(m[1]) }, status: 'auto' };
     if (/^~ enters(?: the battlefield)? tapped unless you control a legendary creature$/.test(line)) return { kind: 'static', text: line, entersTapped: { legendaryCreature: true }, status: 'auto' };
+    // Turbulent Springs: "unless your opponents control eight or more lands" (all opponents' lands together)
+    if ((m = /^~ enters(?: the battlefield)? tapped unless your opponents control (\w+) or more lands$/.exec(line)) && num(m[1])) return { kind: 'static', text: line, entersTapped: { oppLandsMin: num(m[1]) }, status: 'auto' };
     if (/^~ enters(?: the battlefield)? tapped unless you have two or more opponents$/.test(line)) return { kind: 'static', text: line, entersTapped: { oppsMin: 2 }, status: 'auto' };
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control (two|three|four) or more other (plains|islands|swamps|mountains|forests|lands)$/.exec(line))) return { kind: 'static', text: line, entersTapped: { typeMin: num(m[1]), type: m[2].replace(/s$/, '').replace(/^island$/, 'island') }, status: 'auto' };
     if (/^~ enters(?: the battlefield)? tapped unless it's your first, second, or third turn of the game$/.test(line)) return { kind: 'static', text: line, entersTapped: { firstTurns: 3 }, status: 'auto' };
@@ -3790,7 +3887,7 @@
     // Theros gods (CR 700.5): not a creature while devotion is short
     if ((m = /^as long as your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))? is less than (\w+), ~ isn't a creature$/.exec(line)) && num(m[3]) != null) return { kind: 'static', text: line, self: { godDevotion: { colors: COLORS[m[1]] + (m[2] ? COLORS[m[2]] : ''), n: num(m[3]) } }, status: 'auto' };
     // Other characteristic-defining P/T: Adeline, Crusader of Odric, Nighthowler (CR 604.3)
-    if ((m = /^~'s power (and toughness are each|is) equal to (the number of .+)$/.exec(line))) { const cnt = readCount(m[2], {}); if (cnt && (cnt.count || cnt.oppGyCards)) return { kind: 'static', text: line, self: { cda: { both: m[1] !== 'is', cnt } }, status: 'auto' }; }
+    if ((m = /^~'s power (and toughness are each|is) equal to (the number of .+)$/.exec(line))) { const cnt = readCount(m[2], {}); if (cnt && (cnt.count || cnt.oppGyCards || cnt.gyCards)) return { kind: 'static', text: line, self: { cda: { both: m[1] !== 'is', cnt } }, status: 'auto' }; }   // Haughty Djinn: instant and sorcery cards in your graveyard
     // Silence-likes on a permanent: Kutzil, Grand Abolisher (CR 101.2)
     if (/^your opponents can't cast spells from anywhere other than their hands$/.test(line)) return { kind: 'static', text: line, oppCastHandOnly: true, status: 'auto' };
     // Teferi, Time Raveler (CR 307.1)
@@ -3927,6 +4024,8 @@
     // soulbond (CR 702.95c): "as long as ~ is paired with another creature, each of those creatures (both creatures) get(s) ..., has ..."
     { const pm = /^as long as ~ is paired with another creature, (?:each of those creatures|both creatures) (.+)$/.exec(line);
       if (pm) { const g = grantedBuff(pm[1].replace(/^get /, 'gets ').replace(/^have /, 'has '), 'paired'); if (g) return { kind: 'static', text: line, buff: g, status: 'auto' }; } }
+    // Angelic Destiny: "enchanted creature gets +4/+4, has flying and first strike, and is an angel in addition to its other types"
+    if ((m = /^(enchanted|equipped) creature gets ([+-]\d+)\/([+-]\d+), has ([a-z ,]+?),? and is an? ([a-z]+) in addition to its other types$/.exec(line))) { const kws = kwSplit(m[4]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'attached', p: +m[2], t: +m[3], kws, addSub: m[5][0].toUpperCase() + m[5].slice(1) }, status: 'auto' }; }
     // Black Mage's Rod: 'equipped creature gets +1/+0, has "whenever you cast ...," and is a wizard in addition to its other types'
     if ((m = /^(enchanted|equipped) creature gets ([+-]\d+\/[+-]\d+), has "([^"]+?),?" and is an? ([a-z]+) in addition to its other types$/.exec(line))) {
       const g = grantedBuff(`gets ${m[2]} and has "${m[3]}."`, 'attached');
@@ -3943,6 +4042,8 @@
     if (/^enchanted creature can't attack or block(?:, and its activated abilities can't be activated)?$/.test(line)) return { kind: 'static', text: line, restrict: Object.assign({ who: 'attached', cantAttack: true, cantBlock: true }, /activated/.test(line) ? { noAct: true } : {}), status: 'auto' };
     // Bloodthirsty Blade, Shiny Impetus: "enchanted/equipped creature gets +2/+0 and is goaded" (CR 701.15)
     if ((m = /^(?:enchanted|equipped) creature (?:gets ([+-]\d+)\/([+-]\d+) and )?is goaded$/.exec(line))) return { kind: 'static', text: line, buff: m[1] ? { who: 'attached', p: +m[1], t: +m[2], kws: [] } : undefined, restrict: { who: 'attached', goaded: true }, status: 'auto' };
+    // Ghoulish Impetus: "enchanted creature gets +1/+1, has deathtouch, and is goaded"
+    if ((m = /^(?:enchanted|equipped) creature gets ([+-]\d+)\/([+-]\d+), has ([a-z ,]+?),? and is goaded$/.exec(line))) { const kws = kwSplit(m[3]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'attached', p: +m[1], t: +m[2], kws }, restrict: { who: 'attached', goaded: true }, status: 'auto' }; }
     if (/^enchanted creature can't attack$/.test(line)) return { kind: 'static', text: line, restrict: { who: 'attached', cantAttack: true }, status: 'auto' };
     // Glacial Chasm: "creatures you control can't attack" (CR 508.1c) and "prevent all damage that would be dealt to you" (CR 615)
     if ((m = /^creatures you control can't (attack|block|attack or block)$/.exec(line))) return { kind: 'static', text: line, restrict: { who: 'mine', cantAttack: /attack/.test(m[1]), cantBlock: /block/.test(m[1]) }, status: 'auto' };
@@ -4065,6 +4166,8 @@
       ex = ex.replace(/it's an? (artifact|enchantment|creature) in addition to its other types/, (_, t) => { clone.addType = t[0].toUpperCase() + t.slice(1); return ''; });
       ex = ex.replace(/it enters with an additional \+1\/\+1 counter on it if it's a creature, it enters with an additional loyalty counter on it if it's a planeswalker/, () => { clone.plus = true; return ''; });
       ex = ex.replace(/(?:,? and )?it isn't legendary/, () => { clone.notLegendary = true; return ''; });
+      // Flesh Duplicate: "except it has vanishing 3 if that creature doesn't have vanishing" (CR 707.9b)
+      ex = ex.replace(/(?:,? and )?it has vanishing (\d+) if that creature doesn't have vanishing/, (_, n) => { clone.vanishingIfNone = +n; return ''; });
       // Chameleon, Master of Disguise: "except his name is Chameleon, Master of Disguise" (CR 707.9b)
       ex = ex.replace(/(?:,? and )?(?:its|his|her|their) name is ~/, () => { clone.keepName = true; return ''; });
       // Sakashima of a Thousand Faces: "except it has ~'s other abilities" (CR 707.9b)
