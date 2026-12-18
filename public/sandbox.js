@@ -4824,6 +4824,17 @@ const Arena = (() => {
         }
       });
     });
+    // Ashaya: "nontoken creatures you control are Forest lands in addition to their other types"
+    all.forEach(({ c: src, seat }) => {
+      if (src.faceDown || !isLocalSeat(seat)) return;
+      ((fxOf(src) || {}).statics || []).forEach(st => {
+        const gt = st.groupType; if (!gt) return;
+        P(seat).zones.battlefield.forEach(c => {
+          if (!isCreature(c) || (gt.adj.includes('nontoken') && c.isToken) || (gt.other && c.uid === src.uid)) return;
+          const g = get(c.uid); (g.addTypes || (g.addTypes = new Set())).add(gt.type); if (gt.sub) (g.addSubs || (g.addSubs = new Set())).add(gt.sub);
+        });
+      });
+    });
     // Anger: from the graveyard, with a Mountain on your side, your creatures have haste
     Object.keys(state.players).forEach(seat => {
       if (!isLocalSeat(seat)) return; const p = P(seat); if (!p) return;
@@ -4838,7 +4849,7 @@ const Arena = (() => {
   function fxControlsLandType(seat, type) {
     const p = P(seat); if (!p) return false;
     const every = p.zones.battlefield.some(o => { const f = fxOf(o); return f && f.statics.some(st => st.allBasicTypes); });
-    return p.zones.battlefield.some(o => /\bland\b/i.test(faceOf(o).typeLine || o.typeLine || '') && (every || new RegExp(`\\b${type}\\b`, 'i').test(faceOf(o).typeLine || o.typeLine || '')));
+    return p.zones.battlefield.some(o => typesOf(o).isLand && (every || new RegExp(`\\b${type}\\b`, 'i').test(fxTypeLine(o))));
   }
   function fxStaticPT(c) {
     if (!c || !c.uid) return { p: 0, t: 0 };
@@ -4924,6 +4935,7 @@ const Arena = (() => {
   function fxAddedSubs(c) {
     if (!c || !c.uid || !fxOn()) return '';
     let add = '';
+    { const g = !isRemoteUid(c.uid) && fxGrants().get(c.uid); if (g && (g.addTypes || g.addSubs)) { const tl = String(faceOf(c).typeLine || c.typeLine || ''); (g.addTypes || []).forEach(ty => { if (!new RegExp(`\\b${ty}\\b`, 'i').test(tl)) add += ' ' + ty; }); (g.addSubs || []).forEach(sb => { if (!new RegExp(`\\b${sb}\\b`, 'i').test(tl)) add += ' ' + sb; }); } }
     Object.values(state.players).forEach(p => p.zones.battlefield.forEach(o => { if (o.attachedTo !== c.uid || o.faceDown) return; ((fxOf(o) || {}).statics || []).forEach(st => { if (st.buff && st.buff.addSub && !new RegExp(`\\b${st.buff.addSub}\\b`).test(add)) add += ' ' + st.buff.addSub; }); }));
     return add;
   }
@@ -5780,6 +5792,57 @@ const Arena = (() => {
           fxDiscardHandLocal(o.seat);
         }
         return;
+      case 'mizzix': {
+        // Mizzix's Mastery: exile the instant/sorcery card(s), then copy each and you may cast the copy for free (CR 707.12)
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const isIS = (c) => { const t = typesOf(c); return t.isInstant || t.isSorcery; };
+        const cards = (op.each ? P(seat).zones.graveyard.filter(isIS) : fxCardsOf(fxRef(op.to, ctx)).map(o => cardByUid(o.uid)).filter(c => c && (findCard(c.uid) || {}).zone === 'graveyard'));
+        if (!cards.length) return;
+        cards.forEach(c => moveCard(c.uid, c.owner || seat, 'exile', { silent: true }));
+        log(`${escapeHtml(ctx.srcName)}: ${pname(seat)} exiled ${cards.map(c => nm(c)).join(', ')} from ${seat === 'me' ? 'your' : 'their'} graveyard.`);
+        for (const orig of cards) {
+          const yes = fxHuman(seat) ? await confirmDialog(`${escapeHtml(ctx.srcName)}: cast a copy of ${escapeHtml(orig.name)}`, `Cast a copy of ${escapeHtml(orig.name)} without paying its mana cost?`, 'Cast the copy') : fxCanCast(orig, seat);
+          if (!yes) continue;
+          const copy = Object.assign(JSON.parse(JSON.stringify(orig)), { uid: 'cp' + (state.nextUid++), owner: seat, isToken: true, isCopy: true, faceDown: false, counters: {}, ptMod: { p: 0, t: 0 } });
+          P(seat).zones.hand.push(copy);
+          const ok = await fxCast(copy, seat, { fromZone: 'hand', free: true });
+          if (!ok) { const h = P(seat).zones.hand, i = h.findIndex(x => x.uid === copy.uid); if (i >= 0) h.splice(i, 1); requestRender(); }
+        }
+        return;
+      }
+      case 'beseech': {
+        // Beseech the Mirror: tutor face down; if bargained, cast it free when its mana value is small enough; otherwise it goes to hand
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const lib = P(seat).zones.library; if (!lib.length) { shuffleLibrary(seat, true); return; }
+        fxEvent('oppSearch', { seat });
+        const barg = !!(ctx.kicked || (cardByUid(ctx.srcUid) || {}).kicked);
+        const smallOk = (c) => barg && !typesOf(c).isLand && (c.cmc || 0) <= op.mvMax;
+        let uid;
+        if (fxHuman(seat)) { const got = await fxPick({ title: `${ctx.srcName}: search your library for a card`, sub: barg ? `It was bargained: you may cast the card for free if its mana value is ${op.mvMax} or less.` : 'It goes into your hand.', cards: lib.map(card => ({ card })), min: 1, max: 1, ok: 'Choose' }); uid = got && got[0]; }
+        else { const pool = lib.slice().sort((a, b) => (smallOk(b) - smallOk(a)) || ((b.cmc || 0) - (a.cmc || 0))); uid = pool[0] && pool[0].uid; }
+        const c = uid && cardByUid(uid);
+        if (c) { moveCard(uid, seat, 'exile', { silent: true }); c.faceDown = true; log(`${escapeHtml(ctx.srcName)}: ${pname(seat)} exiled a card face down.`); }
+        shuffleLibrary(seat, true);
+        if (!c) return;
+        let cast = false;
+        if (smallOk(c)) {
+          const yes = fxHuman(seat) ? await confirmDialog(`${escapeHtml(ctx.srcName)}: cast ${escapeHtml(c.name)}`, `Cast ${escapeHtml(c.name)} without paying its mana cost? If you don't, it goes into your hand.`, 'Cast it') : fxCanCast(c, seat);
+          if (yes) { c.faceDown = false; cast = true; await fxCast(c, seat, { fromZone: 'exile', free: true }); }
+        }
+        if (!cast) { const f = findCard(uid); if (f && f.zone === 'exile') { c.faceDown = false; moveCard(uid, seat, 'hand', { silent: true }); log(`${escapeHtml(ctx.srcName)}: ${pname(seat)} put the exiled card into ${seat === 'me' ? 'your' : 'their'} hand.`); } }
+        return;
+      }
+      case 'exileUntilEach': {
+        // Etali, Primal Conqueror: each player exiles from the top until a nonland card
+        ctx.exiled = [];
+        for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
+          if (!isLocalSeat(o.seat)) { advise(`${escapeHtml(ctx.srcName)}: ${pname(o.seat)} exiles cards from the top of their library until they exile a nonland card. Ask them to do it, and to hand that card to you if you cast it.`, 'info'); continue; }
+          const lib = P(o.seat).zones.library; const got = [];
+          while (lib.length) { const c = lib[0]; got.push(c); ctx.exiled.push(c.uid); moveCard(c.uid, o.seat, 'exile', { silent: true }); if (!typesOf(c).isLand) break; }
+          if (got.length) log(`${escapeHtml(ctx.srcName)}: ${pname(o.seat)} exiled ${got.map(c => nm(c)).join(', ')} from the top of ${o.seat === 'me' ? 'your' : 'their'} library.`);
+        }
+        return;
+      }
       case 'castExiledFree': {
         // Etali, Primal Storm: any number of the exiled cards, cast for free as this resolves (CR 608.2g)
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
@@ -6768,6 +6831,15 @@ const Arena = (() => {
         return;
       }
       case 'proliferate': await fxProliferate(ctx); return;
+      case 'chooseProlif': {
+        // Ripples of Potential: any number of your permanents that got a counter this way
+        const seat = ctx.controller; ctx.found = [];
+        const pool = (ctx.prolif || []).map(u => findCard(u)).filter(f => f && f.zone === 'battlefield' && f.seat === seat).map(f => f.card);
+        if (!pool.length || !fxHuman(seat)) return;
+        const got = await fxPick({ title: `${ctx.srcName}: choose permanents to phase out`, sub: 'They phase out until your next untap step.', cards: pool.map(card => ({ card })), min: 0, max: pool.length, ok: 'Phase out' });
+        ctx.found = got || [];
+        return;
+      }
       case 'payOrLose': {
         // Pact of Negation: pay at your next upkeep, or lose the game (CR 104.3, delayed trigger 603.7)
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
@@ -8182,6 +8254,7 @@ const Arena = (() => {
       if (s !== seat && cs.poison > 0) { if (isLocalSeat(s)) cs.poison++; else fxRemote({ kind: 'player', seat: s }, 'poison', { n: 1 }); }
       if (s === seat) ['energy', 'experience'].forEach(k => { if (cs[k] > 0) cs[k]++; });
     });
+    ctx.prolif = chosen.filter(x => x.s === seat).map(x => x.c.uid);
     log(`${pname(seat)} proliferated${chosen.length ? ': ' + chosen.map(x => nm(x.c)).join(', ') : ''}.`);
     runSBA();
     requestRender();
@@ -8471,7 +8544,7 @@ const Arena = (() => {
     if (dest === 'split') n = 2;
     if (!fxHuman(seat)) uids = (spec && spec.alsoGrave ? pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0)) : pool).slice(0, n).map(c => c.uid);
     else if (pool.length) {
-      const got = await fxPick({ title: `Search your library${spec && spec.alsoGrave ? ' and graveyard' : ''} for ${n === 1 ? 'a' : 'up to ' + n} ${label || 'card'}${n === 1 ? '' : 's'}`, sub: `${pool.length} match${pool.length === 1 ? 'es' : ''}.`, cards: pool.map(card => ({ card })), min: optional ? 0 : 1, max: n, ok: 'Take', allowCancel: false });
+      const got = await fxPick({ title: `Search your library${spec && spec.alsoGrave ? ' and graveyard' : ''} for ${n === 1 ? 'a' : n >= 99 ? 'any number of' : 'up to ' + n} ${label || 'card'}${n === 1 ? '' : 's'}`, sub: `${pool.length} match${pool.length === 1 ? 'es' : ''}.`, cards: pool.map(card => ({ card })), min: optional ? 0 : 1, max: n, ok: 'Take', allowCancel: false });
       uids = got || [];
     } else toast(`No ${escapeHtml(label || 'card')} in your library.`, 'info');
     let toBf = null;
@@ -11057,6 +11130,7 @@ const Arena = (() => {
         if (g.unblockable) t.isUnblockable = true;
         if (g.mustAttack) t.mustAttack = true;
         if (g.lose) g.lose.forEach(k => { if (KW_FLAG[k]) t[KW_FLAG[k]] = false; });   // Colossus Hammer: "loses flying"
+        if (g.addTypes) g.addTypes.forEach(ty => { t['is' + ty] = true; });
       }
     }
     if (state.fxMustAttack && state.fxMustAttack.turn === state.turn && t.isCreature) {

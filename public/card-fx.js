@@ -212,6 +212,8 @@
     [/^ with mana value (\d+) or less/, (s, m) => { s.mvMax = +m[1]; }],
     [/^ with mana value (\d+) or greater/, (s, m) => { s.mvMin = +m[1]; }],
     [/^ with mana value x or less/, (s) => { s.mvMax = 'X'; }],
+    // The Mycosynth Gardens: "target nontoken artifact you control with mana value X"
+    [/^ with mana value x(?! or)/, (s) => { s.mvMin = 'X'; s.mvMax = 'X'; }],
     [/^ with lesser mana value( than (that|the) (artifact|creature|card|permanent|land|enchantment))?/, (s) => { s.mvLessEv = true; }],
     // Mental Misstep: "target spell with mana value 1"
     [/^ with mana value (\d+)(?! or)/, (s, m) => { s.mvMin = +m[1]; s.mvMax = +m[1]; }],
@@ -771,6 +773,9 @@
     [/^nantuko-copy ((?:\{[^}]+\})+)\|(create .+)$/, (m) => { const e = parseEffect(m[2]); return e && e.status === 'auto' && e.ops.length === 1 ? [{ op: 'attachedCopyOr', cost: m[1], orElse: e.ops }] : null; }],
     [/^chain-copy land$/, () => [{ op: 'chainCopy', sac: 'land' }]],
     [/^tempt-search ([a-z]+)$/, (m) => [{ op: 'temptSearch', filter: m[1] }]],
+    [/^beseech (\d+)$/, (m) => [{ op: 'beseech', mvMax: +m[1] }]],
+    [/^mizzix (@t\d+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'mizzix', to }] : null; }],
+    [/^mizzix each instant or sorcery card from your graveyard$/, () => [{ op: 'mizzix', each: true }]],
     [/^reanimate-one-per-graveyard (creature or planeswalker|creature|artifact or creature|permanent)$/, (m) => [{ op: 'eachGyReanimate', kind: m[1] }]],
     [/^(?:then )?each creature you control becomes an? ([a-z]+) in addition to its other types$/, (m) => /^(?:artifact|creature|enchantment|land|planeswalker)$/.test(m[1]) ? null : [{ op: 'addSubtype', to: { group: { each: 'creature', ctrl: 'you', adj: [] } }, sub: m[1][0].toUpperCase() + m[1].slice(1) }]],
     [/^(it|that creature|@t\d+)(?:'s| is) an? ([a-z]+) in addition to its other types$/, (m, ctx) => { const to = readRef(m[1], ctx); return to && !/^(?:artifact|creature|enchantment|land|planeswalker)$/.test(m[2]) ? [{ op: 'addSubtype', to, sub: m[2][0].toUpperCase() + m[2].slice(1) }] : null; }],
@@ -894,7 +899,9 @@
     [/^put all creature cards from all graveyards onto the battlefield under your control$/, () => [{ op: 'massReanimate', kind: 'creature' }]],
     [/^exile the top card of each (player|opponent)'s library$/, (m) => [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }]],
     [/^exile the top card of each (player|opponent)'s library, then you may cast any number of spells from among (?:(?:the )?cards exiled this way|those cards|them) without paying their mana costs$/, (m) => [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }, { op: 'castExiledFree' }]],
-    [/^(?:you may )?cast any number of spells from among (?:(?:the )?cards exiled this way|those cards|them) without paying their mana costs$/, () => [{ op: 'castExiledFree' }]],
+    // Etali, Primal Conqueror: "each player exiles cards from the top of their library until they exile a nonland card"
+    [/^(each player|each opponent) exiles cards from the top of their library until they exile a nonland card$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileUntilEach', who: { group: { each: m[1] === 'each player' ? 'player' : 'opponent' } } }]; }],
+    [/^(?:you may )?cast any number of spells from among (?:(?:the )?(?:nonland )?cards exiled this way|those cards|them) without paying their mana costs$/, () => [{ op: 'castExiledFree' }]],
     // "exile the top card of your library. [if it's a nonland card,] you may cast that card without paying its mana cost": now, as this resolves (CR 608.2g); a land stays in exile
     [/^(?:if it's a nonland card, )?(?:you may )?cast (?:that card|it|the exiled card) without paying its mana cost$/, (m, ctx) => ctx.last === 'exiled' ? [{ op: 'castExiledFree', one: true }] : null],
     [/^draw cards equal to the number of cards in your hand plus (one|two|\d+)$/, (m) => [{ op: 'drawHandPlus', plus: num(m[1]) }]],
@@ -915,14 +922,15 @@
     }],
     [/^search your library for (.+?) landbf$/, (m) => { const f = searchFilter(m[1]); return f ? [Object.assign({ op: 'search', amt: { n: 1 }, dest: 'landBf', tapped: true }, f)] : null; }],
     // library search: the table opens a picker with the matching cards
-    [/^search your library for (?:up to (one|two|three|four|five|x|\d+) |a |an )?(.+?)(?:,? reveal (?:it|them|those cards|that card))?, (?:and )?put (?:it|that card|them|those cards|(one)) (into your hand|into your graveyard|onto the battlefield(?: tapped)?|on top of your library)( and the other into your hand)?(?:,? then shuffle)?$/, (m, ctx) => {
-      const n = m[1] ? num(m[1]) : 1;
+    [/^search your library for (?:up to (one|two|three|four|five|x|\d+) |(any number of) |a |an )?(.+?)(?:,? reveal (?:it|them|those cards|that card))?, (?:and )?put (?:it|that card|them|those cards|(one)) (into your hand|into your graveyard|onto the battlefield(?: tapped)?|on top of your library)( and the other into your hand)?(?:,? then shuffle)?$/, (m, ctx) => {
+      const any = !!m[2]; m = [m[0], m[1], m[3], m[4], m[5], m[6]];   // m[2] is "any number of"
+      const n = any ? 99 : m[1] ? num(m[1]) : 1;
       const f = searchFilter(m[2]); if (!f) return null;
       if (n === 'X' || f.mvMax === 'X') ctx.x = true;
       ctx.last = 'found';
       const split = !!m[3] || !!m[5];
       if (split && n !== 2) return null;
-      const o = Object.assign({ op: 'search', amt: n === 'X' ? { x: true } : { n }, dest: split ? 'split' : /battlefield/.test(m[4]) ? 'battlefield' : /hand/.test(m[4]) ? 'hand' : /graveyard/.test(m[4]) ? 'graveyard' : 'top', tapped: /tapped/.test(m[4]) }, f);
+      const o = Object.assign({ op: 'search', amt: n === 'X' ? { x: true } : { n }, dest: split ? 'split' : /battlefield/.test(m[4]) ? 'battlefield' : /hand/.test(m[4]) ? 'hand' : /graveyard/.test(m[4]) ? 'graveyard' : 'top', tapped: /tapped/.test(m[4]) }, f, any ? { anyNumber: true } : {});
       if (ctx._grave) { o.alsoGrave = true; ctx._grave = false; }
       return [o];
     }],
@@ -1003,6 +1011,9 @@
     [/^(?:until (?:the )?end of (your next )?turn, )?you may (?:play|cast) (?:that card|those cards|them|it|the exiled cards?)( without paying (?:its|their) mana costs?)?(?: this turn| until (?:the )?end of (your next )?turn)?( without paying (?:its|their) mana costs?)?$/, (m, ctx) => ctx.last === 'exiled' ? [Object.assign({ op: 'playExiled', next: !!(m[1] || m[3]) }, /\bcast\b/.test(m[0]) ? { castOnly: true } : {}, m[2] || m[4] ? { free: true } : {})] : null],
     [/^(?:until your next end step, you may (?:play|cast) (?:that card|those cards|them|it|the exiled cards?)|you may (?:play|cast) (?:that card|those cards|them|it|the exiled cards?) until your next end step)$/, (m, ctx) => ctx.last === 'exiled' ? [Object.assign({ op: 'playExiled', endStep: true }, /\bcast\b/.test(m[0]) ? { castOnly: true } : {})] : null],
     [/^proliferate$/, () => [{ op: 'proliferate' }]],
+    // Ripples of Potential: "proliferate, then choose any number of permanents you control that had a counter put on them this way. those permanents phase out."
+    [/^(?:then )?choose any number of permanents you control that had a counter put on them this way$/, (m, ctx) => { ctx.last = 'found'; return [{ op: 'chooseProlif' }]; }],
+    [/^(?:those permanents|those creatures|they) phase out$/, (m, ctx) => ctx.last === 'found' ? [{ op: 'phaseOut', to: { found: true } }] : null],
     [/^gain (\d+|x) life$/, (m, ctx) => [{ op: 'gainLife', who: { you: true }, amt: amount(m[1], ctx) }]],
     // "you may pay 2 life. if you do / when you do, ..."
     [/^pay (\d+|x) life$/, (m, ctx) => [{ op: 'payLife', amt: amount(m[1], ctx) }]],
@@ -1389,6 +1400,10 @@
     for (let si = 1; si + 1 < sents.length; si++) { if (/^then that permanent's controller may sacrifice a land(?: of their choice)?\.?$/.test(String(sents[si]).trim()) && /^if the player does, they may copy (?:this spell|~) and may choose a new target for that copy\.?$/.test(String(sents[si + 1]).trim())) sents.splice(si, 2, 'chain-copy land'); }
     // Springheart Nantuko: pay to copy the creature it's attached to, otherwise an Insect
     { const sn = /^you may pay ((?:\{[^}]+\})+) if ~ is attached to a creature you control\. if you do, create a token that's a copy of that creature\. if you didn't create a token this way, (create .+)$/.exec(whole); if (sn) sents.splice(0, sents.length, `nantuko-copy ${sn[1]}|${sn[2]}`); }
+    // Mizzix's Mastery: exile instants and sorceries from your graveyard, then cast a copy of each for free (overload: each one)
+    for (let si = 0; si + 1 < sents.length; si++) { const mz = /^exile (target|each) card that's an instant or sorcery from your graveyard\.?$/.exec(String(sents[si]).trim()); if (mz && /^for each card exiled this way, copy it, and you may cast the copy without paying its mana cost\.?$/.test(String(sents[si + 1]).trim())) sents.splice(si, 2, `mizzix ${mz[1]} instant or sorcery card from your graveyard`); }
+    // Beseech the Mirror: search, exile face down, cast it free if bargained and small enough, otherwise into your hand
+    { const bm = /^search your library for a card, exile it face down, then shuffle\. if (?:~|this spell) was bargained, you may cast the exiled card without paying its mana cost if that spell's mana value is (\d+) or less\. put the exiled card into your hand if it wasn't cast this way$/.exec(whole); if (bm) sents.splice(0, sents.length, 'beseech ' + bm[1]); }
     // Tempt with Discovery (tempting offer, CR 702 none: just its text)
     if (/^(?:tempting offer [—-] )?search your library for an? (land|creature|artifact|enchantment) card and put it onto the battlefield\. each opponent may search their library for an? \1 card and put it onto the battlefield\. for each opponent who searches a library this way, search your library for an? \1 card and put it onto the battlefield\. then each player who searched a library this way shuffles$/.test(whole)) sents.splice(0, sents.length, 'tempt-search ' + /for an? ([a-z]+) card/.exec(whole)[1]);
     if (/^you may sacrifice an artifact, creature, enchantment, land, or planeswalker\. if you do, each opponent may sacrifice a permanent (?:of their choice |they control )?that shares a card type with it\. for each opponent who doesn't, that player loses 2 life and you draw a card$/.test(whole)) sents.splice(0, sents.length, 'braids');
@@ -1669,7 +1684,7 @@
       s = s.replace(/^for each (nonland card|card) discarded this way, (create .+)$/, (q, w, rest) => `${rest} for each ${w} discarded this way`);
       if (/^you may /.test(s)) { optional = true; s = s.replace(/^you may /, ''); }
       ctx.mayNow = optional;
-      if (/^(if|as long as|unless|for each(?! (?:token|creature token|artifact token) you control, create a token that's a copy)|where|this ability|activate|spend|cast(?! (?:a|an) (?:[a-z]+(?:,? (?:or|and\/or) [a-z]+)? )?spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
+      if (/^(if|as long as|unless|for each(?! (?:token|creature token|artifact token) you control, create a token that's a copy)|where|this ability|activate|spend|cast(?! (?:a|an) (?:[a-z]+(?:,? (?:or|and\/or) [a-z]+)? )?spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b| any number of spells from among\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
       let t = extractTargets(s, eff.targets);
       t = carrySubject(t);
       let all = [];
@@ -1707,7 +1722,7 @@
     const walk = (ops) => ops.forEach(o => { if (o._sent != null) { o.og = o._sent; delete o._sent; } ['ops', 'then', 'orElse'].forEach(k => o[k] && walk(o[k])); });
     walk(eff.ops);
     if (eff._optT) { eff.optTexts = eff._optT; delete eff._optT; }
-    if (ctx.x) eff.x = true;
+    if (ctx.x || (eff.targets || []).some(t => t && (t.mvMax === 'X' || t.mvMin === 'X'))) eff.x = true;
     if (extra) Object.assign(eff, extra);
     // an unfinished "reveal until" (no destination for the card found, or for the rest) is still done by hand
     { const walk = (ops) => (ops || []).forEach(o => { if (o && o.op === 'revealUntil' && (!o.dest || !o.rest)) { if (!eff.unparsed.includes('(reveal until)')) eff.unparsed.push('(reveal until)'); } if (o) { walk(o.ops); walk(o.then); walk(o.orElse); } }); walk(eff.ops); }
@@ -2083,6 +2098,8 @@
       const cond = parseCond(condText);
       const inner = cond && rest && !/ as long as /.test(rest) ? parseStatic(rest) : null;
       if (inner && inner.status === 'auto' && !inner.cond) return Object.assign({}, inner, { text: line, cond });
+      // a mana ability granted only some of the time is still tapped by hand at this table: nothing to run
+      if (inner && inner.status === 'none' && !inner.cond && /\{t\}: add /.test(rest)) return Object.assign({}, inner, { text: line });
     }
     return parseStatic0(line);
   }
@@ -2411,6 +2428,11 @@
     if ((m = /^(?:equipped|enchanted) creature gets \+(\d+)\/\+(\d+) for each (land|artifact|creature|enchantment|artifact and\/or enchantment|artifact and enchantment) you control$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws: [], per: { kind: / and/.test(m[3]) ? 'artifact|enchantment' : m[3], p: +m[1], t: +m[2] } }, status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, choose artifact, creature, enchantment, instant, or sorcery$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: 'card type', status: 'auto' };
     if ((m = /^as long as ~ is in your graveyard and you control an? (mountain|forest|plains|island|swamp), creatures you control have ([a-z ]+)$/.exec(line)) && kwSplit(m[2]).length) return { kind: 'static', text: line, graveHaste: m[1], graveKws: kwSplit(m[2]), status: 'auto' };
+    // Ashaya: "nontoken creatures you control are Forest lands in addition to their other types" (CR 205.1b, 305.6)
+    if ((m = /^(nontoken creatures|creatures|other creatures) you control are (?:an? )?(?:(plains|island|swamp|mountain|forest|[a-z]+) )?(lands?|artifacts?|enchantments?) in addition to their other types$/.exec(line))) {
+      const ty = m[3].replace(/s$/, ''); const cap = (w) => w[0].toUpperCase() + w.slice(1);
+      return { kind: 'static', text: line, groupType: { adj: m[1] === 'nontoken creatures' ? ['nontoken'] : [], other: m[1] === 'other creatures', type: cap(ty), sub: m[2] ? cap(m[2]) : null }, status: 'auto' };
+    }
     if (/^lands you control are every basic land type in addition to their other types$/.test(line)) return { kind: 'static', text: line, allBasicTypes: true, status: 'none' };
     if (/^treasures you control have "/.test(line)) return { kind: 'static', text: line, status: 'none' };
     if (/^~ can't be blocked except by two or more creatures$/.test(line)) return { kind: 'static', text: line, self: { menace: true }, status: 'auto' };
@@ -2973,7 +2995,8 @@
     if (spec.touMin != null && !(tg != null && tg >= spec.touMin)) return false;
     const mvMax = spec.mvMax === 'X' ? ctxX : spec.mvMax;
     if (mvMax != null && !(mv != null && mv <= mvMax)) return false;
-    if (spec.mvMin != null && !(mv != null && mv >= spec.mvMin)) return false;
+    const mvMin = spec.mvMin === 'X' ? ctxX : spec.mvMin;
+    if (mvMin != null && !(mv != null && mv >= mvMin)) return false;
     const kws = obj.kws || [];
     if (spec.withKw && !kws.includes(spec.withKw)) return false;
     if (spec.withoutKw && kws.includes(spec.withoutKw)) return false;
@@ -3001,7 +3024,8 @@
     if (spec.powLtSrc) words.push('with lesser power');
     if (spec.powMax != null) words.push(`with power ${spec.powMax} or less`);
     if (spec.noCounters) words.push('with no counters on it');
-    if (spec.mvMax != null) words.push(`with mana value ${spec.mvMax} or less`);
+    if (spec.mvMax != null && spec.mvMin === spec.mvMax) words.push(`with mana value ${spec.mvMax}`);
+    else if (spec.mvMax != null) words.push(`with mana value ${spec.mvMax} or less`);
     if (spec.withKw) words.push('with ' + spec.withKw);
     if (spec.withoutKw) words.push('without ' + spec.withoutKw);
     return words.join(' ');
