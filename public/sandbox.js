@@ -5191,6 +5191,8 @@ const Arena = (() => {
         }
         let pick;
         if (!fxHuman(seat)) pick = fxAutoPick(spec, cands, seat, eff, i, x);
+        // "target opponent" with only one opponent to choose: no click needed (the choice is still a target, CR 115.1)
+        else if (!spec.upTo && cands.length === 1 && cands[0].kind === 'player' && spec.kinds.every(k => k === 'opponent' || k === 'player') && (spec.kinds.includes('opponent') || spec.ctrl === 'opp')) { pick = cands[0]; log(`${src ? nm(src) + ' targets' : 'Target:'} ${fxDescribe(pick)}.`); }
         else if (spec.zone === 'graveyard' || (spec.kinds.includes('card') && !spec.kinds.includes('spell'))) {
           const got = await fxPick({ title: `${src ? src.name + ': ' : ''}choose ${FX.describeTarget(spec)}`, cards: cands.map(o => ({ card: cardByUid(o.uid) })), min: spec.upTo ? 0 : 1, max: 1 });
           if (got === null) return null;
