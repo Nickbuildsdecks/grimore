@@ -44,7 +44,7 @@
     jumpstart: 'manual', aftermath: 'manual', entwine: 'manual', replicate: 'manual', splice: 'manual',
     spectacle: 'none', surge: 'none', prowl: 'none', emerge: 'assist', foretell: 'auto',
     plot: 'auto', warp: 'auto', disturb: 'manual', blitz: 'manual', casualty: 'manual', squad: 'manual', encore: 'manual',
-    miracle: 'manual', 'more than meets the eye': 'manual', prototype: 'manual', 'for mirrodin!': 'auto', 'living metal': 'manual',
+    miracle: 'auto', 'more than meets the eye': 'manual', prototype: 'manual', 'for mirrodin!': 'auto', 'living metal': 'manual',
     myriad: 'manual', melee: 'manual', provoke: 'manual', rebound: 'manual', haunt: 'manual', soulbond: 'auto',
     extort: 'manual', dethrone: 'manual', renown: 'manual', outlast: 'assist', scavenge: 'manual',
     transmute: 'manual', forecast: 'manual', transfigure: 'manual', echo: 'assist', cumulative: 'manual',
@@ -520,6 +520,8 @@
     if (/^that spell's mana value$/.test(t)) return { evMv: true };
     if ((m = /^the number of ([+-]1\/[+-]1|\w+) counters on ~$/.exec(t))) return { countersOn: m[1] };
     if (/^the number of opponents you have$/.test(t)) return { opponents: true };
+    // Call the Coppercoats: "the number of creatures those opponents control" (the targeted players)
+    if ((m = /^the number of (creatures|artifacts|lands|enchantments|permanents) those (?:opponents|players) control$/.exec(t))) return { tgtPlayersPerms: m[1].replace(/s$/, '') };
     // Spymaster's Vault: creatures that died this turn, on any side (CR 700.4)
     if (/^the number of creatures that died this turn$/.test(t)) return { diedN: true };
     if (/^the number of creatures attacking you$/.test(t)) return { attackingYou: true };   // Arachnogenesis
@@ -713,6 +715,10 @@
     if (/^you have the initiative$/.test(t)) return { initiative: true };
     if ((m = /^an opponent has (\d+) or less life$/.exec(t))) return { oppLifeMax: +m[1] };
     if ((m = new RegExp(`^~ has ${NUM} or more ([a-z+\\-/0-9]+) counters on it$`).exec(t)) && num(m[1]) != null) return { selfCounterMin: { kind: m[2], n: num(m[1]) } };
+    // Runaway Steam-Kin: "if ~ has fewer than three +1/+1 counters on it" (intervening if, CR 603.4)
+    if ((m = new RegExp(`^~ has fewer than ${NUM} ([a-z+\\-/0-9]+) counters on it$`).exec(t)) && num(m[1]) != null) return { selfCounterMax: { kind: m[2], n: num(m[1]) - 1 } };
+    // descend (CR 700.11): a permanent card was put into your graveyard from anywhere this turn
+    if (/^you descended this turn$/.test(t)) return { descended: true };
     if ((m = new RegExp(`^there are ${NUM} or more ([a-z+\\-/0-9]+) counters on ~$`).exec(t)) && num(m[1]) != null) return { selfCounterMin: { kind: m[2], n: num(m[1]) } };
     if ((m = new RegExp(`^(?:there are ${NUM} or more cards in your graveyard|${NUM} or more cards are in your graveyard)$`).exec(t))) return { gyMin: num(m[1] || m[2]) };
     // Oversold Cemetery: "you have four or more creature cards in your graveyard"
@@ -1217,6 +1223,10 @@
     [/^exile (it|that card|@t\d+) from (?:your|its owner's|their|that player's) graveyard$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'exile', to: r }] : null; }],
     // Thassa's Oracle (CR 104.2a)
     [/^you win the game$/, () => [{ op: 'winGame' }]],
+    // Twenty-Toed Toad: "you win the game if there are twenty or more counters on it or you have twenty or more cards in hand"
+    [/^you win the game if there are (\w+) or more counters on (?:it|~) or you have (\w+) or more cards in hand$/, (m) => num(m[1]) != null && num(m[2]) != null ? [{ op: 'winGame', ifAny: { ctrTotalMin: num(m[1]), handMin: num(m[2]) } }] : null],
+    // The Skullspore Nexus: a token whose base power and toughness are the total power of the creatures that died
+    [/^create an? (.+?) creature token with base power and toughness each equal to the total power of those creatures$/, (m, ctx) => { const r = readTokens('a x/x ' + m[1] + ' creature token'); if (!r || !r.ptX) return null; ctx.last = 'created'; return [Object.assign({ op: 'tokens' }, r, { amt: { n: 1 }, ptX: { batchLkiPow: true } })]; }],
     [new RegExp(`^put (up to ${NUM}|${NUM}) of them on top of your library and the rest on the bottom of your library(?: in (any|a random) order)?$`), (m, ctx) => { if (!ctx.dig) return null; ctx.dig.take = { n: num(m[2] || m[3]), upTo: !!m[2], dest: 'top', filter: 'card' }; ctx.dig.rest = 'bottom'; if (m[4] === 'a random') ctx.dig.random = true; return []; }],
     [new RegExp(`^put (up to ${NUM}|${NUM}) of them on top of your library$`), (m, ctx) => { if (!ctx.dig) return null; ctx.dig.take = { n: num(m[2] || m[3]), upTo: !!m[2], dest: 'top', filter: 'card' }; return []; }],
     [/^ad nauseam$/, () => [{ op: 'adNauseam' }]],
@@ -1695,6 +1705,8 @@
     if (/^you may draw two additional cards\. if you do, choose two cards in your hand drawn this turn\. for each of those cards, pay 4 life or put the card on top of your library$/.test(String(text || '').trim().replace(/\.$/, ''))) sents.splice(0, sents.length, 'sylvan library');
     const whole = String(text || '').trim().replace(/\.$/, '');
     // Replicating Ring: "then if it has eight or more night counters on it, remove all of them and ..." checks ~ after the counter goes on (CR 603.4 doesn't apply: it's part of the effect)
+    // Brass's Tunnel-Grinder: "then if there are three or more bore counters on it, remove those counters and transform it"
+    for (let si = 1; si < sents.length; si++) sents[si] = sents[si].replace(/^then if there are (\w+) or more ([+-]1\/[+-]1|[a-z]+) counters on it, remove those counters and transform it$/, (q, n, k) => `if ~ has ${n} or more ${k} counters on it, remove all ${k} counters from ~ and transform ~`);
     for (let si = 1; si < sents.length; si++) sents[si] = sents[si].replace(/^then if it has (\w+) or more ([+-]1\/[+-]1|[a-z]+) counters on it, remove all of them and /, (q, n, k) => `if ~ has ${n} or more ${k} counters on it, remove all ${k} counters from ~ and `);
     // Sevinne's Reclamation: a copy of a mass return resolves first and returns the same cards, so the original finds nothing more (CR 707.10)
     if (/^return all permanent cards with mana value \d+ or less from your graveyard to the battlefield\. if (?:~|this spell) was cast from a graveyard, you may copy (?:~|this spell)(?: and may choose a new target for the copy)?$/.test(whole)) sents.splice(1);
@@ -1806,8 +1818,8 @@
     }
     // Fable of the Mirror-Breaker chapter II: discard up to N, then draw that many (one act: the draw counts the discard)
     {
-      const rm = /^(?:you may )?discard (up to (one|two|three|four)|any number of) cards?(?:, then|\. if you do,) draw that many cards$/.exec(whole);
-      if (rm) { eff.ops.push({ op: 'rummage', max: rm[2] ? num(rm[2]) : 99 }); eff.status = 'auto'; return eff; }
+      const rm = /^(?:you may )?discard (up to (one|two|three|four)|any number of) cards?(?:, then|\. if you do,) draw that many cards( plus one)?$/.exec(whole);
+      if (rm) { eff.ops.push(Object.assign({ op: 'rummage', max: rm[2] ? num(rm[2]) : 99 }, rm[3] ? { plus: 1 } : {})); eff.status = 'auto'; return eff; }
     }
     // Brass's Bounty: "for each land you control, create a treasure token"; Crime Novelist: "put a +1/+1 counter on ~ and add {r}"
     for (let i = 0; i < sents.length; i++) {
@@ -2370,9 +2382,13 @@
     [/^a creature you control deals combat damage to (?:a player(?: or planeswalker)?|an opponent)$/, () => ({ event: ['combatDamagePlayer'], anyMine: true })],
     // Yuriko, Ingenious Infiltrator: "whenever a ninja you control deals combat damage to a player"
     [/^an? (?!creature\b|modified\b)([a-z]+) you control deals combat damage to a player(?: or planeswalker)?$/, (m) => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { sub: m[1] } })],
+    // Curiosity Crafter: "whenever a creature token you control deals combat damage to a player"
+    [/^a creature token you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { token: true } })],
     [/^a modified creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { modified: true } })],
     [/^one or more artifact creatures you control deal combat damage to a player$/, () => ({ event: ['youArtCombatDamage'] })],
     [/^one or more creatures you control (?:each )?with power greater than (?:their|its) base power deals? combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { pumped: true }, batch: true })],
+    // Defiler of Vigor: "whenever you cast a green permanent spell"
+    [/^you cast an? (white|blue|black|red|green) permanent spell$/, (m) => ({ event: ['cast'], filter: { color: { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' }[m[1]], permSpell: true } })],
     [/^(you|an opponent) casts? an? (white|blue|black|red|green) spell$/, (m) => ({ event: [m[1] === 'you' ? 'cast' : 'oppCast'], filter: { color: { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' }[m[2]] } })],
     [/^you cast an? (artifact|enchantment|instant|sorcery|legendary|multicolored|colorless|historic|kicked|aura|equipment|vehicle) spell$/, (m) => ({ event: ['cast'], filter: { is: [m[1]] } })],
     // Syr Konrad (CR 603.10a, 700.4): a creature dies, reaches a graveyard from elsewhere, or leaves your graveyard
@@ -2381,6 +2397,8 @@
     // Murktide Regent: "whenever an instant or sorcery card leaves your graveyard"
     [/^a spell or ability you control counters a spell$/, () => ({ event: ['countered'] })],
     [/^one or more cards are put into exile from your library and\/or your graveyard$/, () => ({ event: ['exiledLibGy'], batch: true })],
+    // Teval's Judgment: "whenever one or more cards leave your graveyard" (once per batch)
+    [/^(?:one or more cards leave|a card leaves) your graveyard$/, (m) => ({ event: ['leftGy'], filter: { gyMine: true }, batch: /one or more/.test(m[0]) })],
     [/^an instant or sorcery card leaves your graveyard$/, () => ({ event: ['leftGy'], filter: { kind: '(?:instant|sorcery)', gyMine: true } })],
     [/^(?:one or more creature cards leave|a creature card leaves) your graveyard$/, (m) => ({ event: ['leftGy'], filter: { kind: 'creature', gyMine: true }, batch: /one or more/.test(m[0]) })],
     [/^you cast a spell$/, () => ({ event: ['cast'], filter: {} })],
@@ -2493,6 +2511,8 @@
     [/^you cycle (?:a|another) card$/, () => ({ event: ['cycle'] })],
     [/^you choose a creature as your ring-bearer$/, () => ({ event: ['ringBearer'] })],
     // Rings of Brighthearth: mana abilities never use the stack here, so every activation that does counts (CR 605.3)
+    // Illusionist's Bracers: "whenever an ability of equipped creature is activated"
+    [/^an ability of equipped creature is activated$/, () => ({ event: ['activate'], filter: { attachedSrc: true } })],
     [/^you activate an ability(?:, if it isn't a mana ability| that isn't a mana ability)?$/, () => ({ event: ['activate'], filter: { mine: true } })],
     [/^you cycle ~$/, () => ({ event: ['cycleSelf'] })],
     [/^an opponent draws a card$/, () => ({ event: ['oppDraw'] })],
@@ -2527,6 +2547,8 @@
     [/^you draw your (second|third) card each turn$/, (m) => ({ event: ['draw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
     [/^a player draws a card$/, () => ({ event: ['draw', 'oppDraw'] })],
     [/^you attack$/, () => ({ event: ['youAttack'] })],
+    // Twenty-Toed Toad: "whenever you attack with two or more creatures"
+    [/^you attack with (two|three|four) or more creatures$/, (m) => ({ event: ['youAttack'], filter: { withMin: { two: 2, three: 3, four: 4 }[m[1]] } })],
     // Horizon Explorer: "whenever you attack a player" (one or more creatures attack a player, not a planeswalker or battle)
     [/^you attack a player$/, () => ({ event: ['youAttack'], filter: { player: true } })],
     // Anim Pakal: "whenever you attack with one or more non-gnome creatures"
@@ -3069,6 +3091,14 @@
     if (/^~ enters(?: the battlefield)? with a number of \+1\/\+1 counters on it equal to the greatest mana value among cards in exile$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'maxMvExile', kind: '+1/+1' }, status: 'auto' };
     if (/^~ has annihilator x, where x is the number of \+1\/\+1 counters on it$/.test(line)) return { kind: 'static', text: line, status: 'auto', addTrig: { kind: 'trigger', text: 'annihilator x', event: ['attack'], effect: { targets: [], ops: [{ op: 'sacrifice', who: { defending: true }, amt: { countersOn: '+1/+1' }, kind: 'permanent' }], unparsed: [], status: 'auto' }, status: 'auto' } };
     if (/^~ enters(?: the battlefield)? with a charge counter on it for each time it was kicked$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'kicked', kind: 'charge' }, status: 'auto' };
+    // Twenty-Toed Toad: "your maximum hand size is twenty" (CR 402.2)
+    if ((m = /^your maximum hand size is (\w+)$/.exec(line)) && num(m[1]) != null) return { kind: 'static', text: line, maxHand: num(m[1]), status: 'auto' };
+    // Tetsuko Umezawa: "creatures you control with power or toughness 1 or less can't be blocked"
+    if ((m = /^creatures you control with power or toughness (\d+) or less can't be blocked$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', p: 0, t: 0, kws: [], unblockPtLe: +m[1] }, status: 'auto' };
+    // Wild-Magic Sorcerer: "the first spell you cast from exile each turn has cascade" (CR 702.85)
+    if (/^the first spell you cast from exile each turn has cascade$/.test(line)) return { kind: 'static', text: line, exileCascade: true, status: 'auto' };
+    // the Defiler cycle: pay 2 life as you cast a permanent spell of its color, and it costs one mana of that color less
+    if ((m = /^as an additional cost to cast (white|blue|black|red|green) permanent spells, you may pay 2 life\. those spells cost \{([wubrg])\} less to cast if you paid life this way\. this effect reduces only the amount of (?:white|blue|black|red|green) mana you pay$/.exec(line))) return { kind: 'static', text: line, defiler: { color: m[2].toUpperCase() }, status: 'auto' };
     if (/^you have no maximum hand size$/.test(line)) return { kind: 'static', text: line, noMaxHand: true, status: 'auto' };
     // Laboratory Maniac, Jace, Wielder of Mysteries (CR 614.1a)
     if (/^if you would draw a card while your library has no cards in it, you win the game instead$/.test(line)) return { kind: 'static', text: line, labMan: true, status: 'auto' };
@@ -3823,7 +3853,7 @@
     out.nodes.forEach(n => {
       if (n.kind === 'activated' && n.status !== 'auto' && n.status !== 'none' && n.effect && !(n.effect.ops || []).length && (n.effect.unparsed || []).length && n.effect.unparsed.every(manaLine)) { n.status = 'none'; n.effect.status = 'none'; }
       if (n.kind === 'static' && n.status === 'manual' && /^creature spells you control can't be countered$|^(?:this spell|~) can't be countered$/.test(n.text)) n.status = 'none';
-      if (n.kind === 'trigger' && n.status === 'manual' && /^(?:enchanted|a) land (?:you control )?is tapped for mana$|^you tap a (?:land|permanent) for mana$|^you tap a (?:land|permanent) for \{[wubrgc]\}$/.test(n.cond || '')) n.status = 'none';
+      if (n.kind === 'trigger' && n.status === 'manual' && /^(?:enchanted|a) land (?:you control )?is tapped for mana$|^a land with the same name as the exiled card is tapped for mana$|^you tap a (?:land|permanent) for mana$|^you tap a (?:land|permanent) for \{[wubrgc]\}$/.test(n.cond || '')) n.status = 'none';
     });
     // backup: the abilities below the keyword go to the target too, if it's another creature (CR 702.165a)
     if (backup) {
