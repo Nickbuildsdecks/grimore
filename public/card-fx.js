@@ -1454,6 +1454,9 @@
     // Druid of Purification: "starting with you, each player may choose an artifact or enchantment you don't control. destroy each permanent chosen this way"
     [/^druid choose destroy$/, () => [{ op: 'eachChooseDestroy', kinds: ['artifact', 'enchantment'] }]],
     [/^vat imprint$/, () => [{ op: 'vatImprint' }]],
+    // Zack Fair: "put ~'s counters on that creature and attach an equipment that was attached to ~ to that creature"
+    [/^put ~'s counters on that creature and attach an equipment that was attached to ~ to that creature$/, (m, ctx) => /^T\d+$/.test(ctx.last || '') ? [{ op: 'passOn', to: { t: +ctx.last.slice(1) } }] : null],
+    [/^punish discard (\d+) x(\d+)$/, (m) => [{ op: 'punish', who: { group: { each: 'opponent' } }, life: +m[1], sacKind: null, discard: true, times: { n: +m[2] } }]],
     [/^vat copy$/, () => [{ op: 'vatCopy' }]],
     // Brainstealer Dragon: "they lose life equal to its mana value" (they: the owner of the permanent that entered)
     [/^(?:they|its owner|that player) loses? life equal to its mana value$/, (m, ctx) => ctx.evOwner ? [{ op: 'loseLife', who: { evOwner: true }, amt: { mvOf: { ev: true } } }] : null],
@@ -1765,6 +1768,8 @@
     [/^copyself legendary (it|that creature)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'becomeCopy', to, eot: true, may: true, keepName: true, legendary: true }] : null; }],
     // Likeness Looter: "~ becomes a copy of target creature card ..., except it has flying and this ability" (CR 707.9b)
     [/^~ keepab(flying|haste|vigilance|trample|lifelink|deathtouch|reach) becomes a copy of (@t\d+)$/, (m, ctx) => { const to = readRef(m[2], ctx); return to ? [{ op: 'becomeCopy', to, keepAbility: true, addKw: m[1] }] : null; }],
+    // Saheeli, Sublime Artificer: "target artifact you control becomes a copy of another target artifact or creature you control until end of turn, except it's an artifact in addition to its other types"
+    [/^(@t\d+) becomes a copy of (@t\d+) until end of turn, except it's an (artifact|enchantment) in addition to its other types$/, (m, ctx) => { const w = readRef(m[1], ctx), to = readRef(m[2], ctx); return w && to ? [{ op: 'becomeCopy', who: w, to, eot: true, addType: m[3] }] : null; }],
     [/^~ becomes a copy of (@t\d+)(, except it has this ability)?( until end of turn)?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [Object.assign({ op: 'becomeCopy', to, keepAbility: !!m[2] }, m[3] ? { eot: true } : {})] : null; }],
     [/^move an? (?:([+-]\d+\/[+-]\d+) )?counter from (@t\d+) onto (@t\d+)$/, (m, ctx) => { const from = readRef(m[2], ctx), to = readRef(m[3], ctx); return from && to && !m[1] ? [{ op: 'moveCounter', from, to }] : null; }],
     [/^distribute (\w+) ([+-]\d+\/[+-]\d+) counters among (@t\d+)$/, (m, ctx) => { const to = readRef(m[3], ctx); const n = num(m[1]); return to && to.t != null && n ? [{ op: 'counters', kind: m[2], amt: { n }, to, divided: true }] : null; }],
@@ -1874,6 +1879,10 @@
       if (typeof n !== 'number' || !ok(g(m[2])) || !ok(g(m[3]))) return null;
       const o = { op: 'digEach', n, andOr: [g(m[2]), g(m[3])] }; ctx.digEach = o; return [o];
     }],
+    // Animist's Awakening: "put all land cards from among them onto the battlefield tapped and the rest on the bottom of your library in a random order"
+    [/^put all (land|creature|artifact|enchantment|permanent) cards from among them onto the battlefield( tapped)?(?: and the rest on the bottom of your library in a random order)?$/, (m, ctx) => { if (!ctx.dig) return null; const f = searchFilter(m[1] + ' card'); if (!f) return null; ctx.dig.take = Object.assign({ n: 99, all: true, dest: 'battlefield', tapped: !!m[2] }, f); if (/the rest/.test(m[0])) { ctx.dig.rest = 'bottom'; ctx.dig.random = true; } ctx.last = 'found'; return []; }],
+    // Animist's Awakening: "untap those lands" (the lands it just put onto the battlefield)
+    [/^untap those (lands|creatures|permanents)$/, (m, ctx) => ctx.last === 'found' ? [{ op: 'untap', to: { found: true } }] : null],
     [/^each player puts the cards they revealed this way into their hand(?: and the rest on the bottom of their library in a random order)?$/, (m, ctx) => ctx.digEach ? [] : null],
     [/^(?:and )?(?:put )?the rest on the bottom of their library in a random order$/, (m, ctx) => ctx.digEach ? [] : null],
     [new RegExp(`^(?:you may )?(?:reveal|choose|put|exile) (up to ${NUM}|any number of|${NUM}) (?:(.+?) )?cards?((?: with .+?)?) from among (?:them|those cards|the revealed cards|the cards revealed this way)( into your hand| onto the battlefield(?: tapped)?| and put (?:it|them) (?:into your hand|onto the battlefield(?: tapped)?))?$`), (m, ctx) => {
@@ -2321,6 +2330,9 @@
     for (let si = 1; si < sents.length; si++) sents[si] = String(sents[si]).trim().replace(/^then if (there are \w+ or more [a-z ]+ cards in your graveyard), /, 'if $1, ');
     // Primal Amulet: "put a charge counter on ~. then if there are four or more charge counters on it, ..." (it: ~)
     for (let si = 1; si < sents.length; si++) if (/counters? on ~\.?$/.test(String(sents[si - 1]).trim())) sents[si] = String(sents[si]).trim().replace(/^then if there are (\w+) or more ([a-z+\-/0-9]+) counters on it, /, 'if there are $1 or more $2 counters on ~, ');
+    // Professor Onyx: "each opponent may discard a card. if they don't, they lose 3 life. repeat this process six more times" (one punisher, seven rounds)
+    { const oi = sents.findIndex(x => /^each opponent may discard a card\.?$/.test(String(x).trim())); const lm = oi >= 0 && /^if they don't, they lose (\w+) life\.?$/.exec(String(sents[oi + 1] || '').trim()); const rm = lm && /^repeat this process (\w+) more times?\.?$/.exec(String(sents[oi + 2] || '').trim());
+      if (lm && rm && typeof num(lm[1]) === 'number' && typeof num(rm[1]) === 'number') sents.splice(oi, 3, `punish discard ${num(lm[1])} x${num(rm[1]) + 1}`); }
     // Mimic Vat: the imprint and its "if you do" are one choice; the copy, its haste and its exile at the end step are one ability
     { const vi = sents.findIndex(x => /^you may exile that card\.?$/.test(String(x).trim())); if (vi >= 0 && /^if you do, return each other card exiled with ~ to its owner's graveyard\.?$/.test(String(sents[vi + 1] || '').trim())) sents.splice(vi, 2, 'vat imprint'); }
     { const vc = sents.findIndex(x => /^create a token that's a copy of a card exiled with ~\.?$/.test(String(x).trim())); if (vc >= 0 && /^it gains haste\.?$/.test(String(sents[vc + 1] || '').trim()) && /^exile it at the beginning of the next end step\.?$/.test(String(sents[vc + 2] || '').trim())) sents.splice(vc, 3, 'vat copy'); }
@@ -3512,6 +3524,8 @@
     if (/^once during each of your turns, you may cast a permanent spell from your graveyard by sacrificing a land in addition to paying its other costs$/.test(line)) return { kind: 'static', text: line, gyPermSacLand: true, status: 'auto' };
     // Agatha's Soul Cauldron: creatures with +1/+1 counters share the exiled creature cards' activated abilities; mana of any color is paid by hand
     if (/^creatures you control with \+1\/\+1 counters on them have all activated abilities of all creature cards exiled with ~$/.test(line)) return { kind: 'static', text: line, grantActsExiled: { counter: '+1/+1' }, status: 'auto' };
+    // Hazel's Brewmaster: "foods you control have all activated abilities of all creature cards exiled with ~"
+    if (/^foods you control have all activated abilities of all creature cards exiled with ~$/.test(line)) return { kind: 'static', text: line, grantActsExiled: { sub: 'food' }, status: 'auto' };
     if (/^you may spend mana as though it were mana of any color to activate abilities of creatures you control$/.test(line)) return { kind: 'static', text: line, anyColorActs: true, status: 'none' };
     // Valgavoth, Terror Eater: an opponent's card that you didn't control is exiled instead, and you may play it during your turn for life (CR 614.1a, 607.2a, 118.9)
     if (/^if a card you didn't control would be put into an opponent's graveyard from anywhere, exile it instead$/.test(line)) return { kind: 'static', text: line, valgaExile: true, status: 'auto' };
@@ -3913,6 +3927,11 @@
     // soulbond (CR 702.95c): "as long as ~ is paired with another creature, each of those creatures (both creatures) get(s) ..., has ..."
     { const pm = /^as long as ~ is paired with another creature, (?:each of those creatures|both creatures) (.+)$/.exec(line);
       if (pm) { const g = grantedBuff(pm[1].replace(/^get /, 'gets ').replace(/^have /, 'has '), 'paired'); if (g) return { kind: 'static', text: line, buff: g, status: 'auto' }; } }
+    // Black Mage's Rod: 'equipped creature gets +1/+0, has "whenever you cast ...," and is a wizard in addition to its other types'
+    if ((m = /^(enchanted|equipped) creature gets ([+-]\d+\/[+-]\d+), has "([^"]+?),?" and is an? ([a-z]+) in addition to its other types$/.exec(line))) {
+      const g = grantedBuff(`gets ${m[2]} and has "${m[3]}."`, 'attached');
+      if (g && g.trigs) return { kind: 'static', text: line, buff: Object.assign(g, { addSub: m[4][0].toUpperCase() + m[4].slice(1) }), status: 'auto' };
+    }
     if ((m = /^(enchanted|equipped) creature ((?:gets [+-]\d+\/[+-]\d+ and )?has .+)$/.exec(line))) {
       const g = grantedBuff(m[2], 'attached');
       if (g && (g.trigs || g.acts)) return { kind: 'static', text: line, buff: g, status: 'auto' };

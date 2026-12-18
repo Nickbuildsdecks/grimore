@@ -967,6 +967,7 @@ const Arena = (() => {
       try { const t0 = typesOf(c); c._lkiKw = Object.keys(KW_FLAG).filter(k => t0[KW_FLAG[k]]); } catch (e) { c._lkiKw = null; }
       // last-known power (The Skullspore Nexus: "the total power of those creatures")
       try { const pt0 = effectivePT(c); c._lkiPow = pt0 ? Math.max(0, pt0.power) : 0; c._lkiTough = pt0 ? pt0.toughness : null; } catch (e) { c._lkiPow = 0; c._lkiTough = null; }
+      c._lkiCounters = Object.assign({}, c.counters || {});   // Zack Fair: "put ~'s counters on that creature" (as it last existed, CR 608.2h)
       state.attackers.delete(c.uid);
       state.blocks.delete(c.uid);
       // an Aura left attached to nothing goes to its owner's graveyard (CR 704.5m)
@@ -5105,16 +5106,19 @@ const Arena = (() => {
       }
     }
     // Agatha's Soul Cauldron: a creature you control with a +1/+1 counter has the activated abilities of the creature cards exiled with it (CR 607.2a)
-    if (a && fxMimicDepth < 1 && c.counters && c.counters['+1/+1'] > 0) {
+    // Hazel's Brewmaster: a Food you control has them too
+    if (a && fxMimicDepth < 1 && ((c.counters && c.counters['+1/+1'] > 0) || /\bfood\b/i.test(faceOf(c).typeLine || c.typeLine || ''))) {
       const where = findCard(c.uid);
-      if (where && where.zone === 'battlefield' && /creature/i.test(faceOf(c).typeLine || c.typeLine || '')) {
+      const isCr = /creature/i.test(faceOf(c).typeLine || c.typeLine || ''), isFood = /\bfood\b/i.test(faceOf(c).typeLine || c.typeLine || ''), hasCtr = !!(c.counters && c.counters['+1/+1'] > 0);
+      if (where && where.zone === 'battlefield') {
         const srcs = P(where.seat).zones.battlefield.filter(v => !v.faceDown && v.exiledWith && v.exiledWith.length && /activated abilities of all creature cards exiled with/i.test(faceOf(v).oracle || v.oracle || ''));
         const extra = [];
         if (srcs.length) {
           fxMimicDepth++;
           try {
             srcs.forEach(v => {
-              if (!((fxOf(v) || {}).statics || []).some(st => st.grantActsExiled && st.status === 'auto')) return;
+              const gst = ((fxOf(v) || {}).statics || []).find(st => st.grantActsExiled && st.status === 'auto'); if (!gst) return;
+              const g = gst.grantActsExiled; if (g.counter ? !(isCr && hasCtr) : g.sub === 'food' ? !isFood : true) return;
               v.exiledWith.forEach(u => {
                 const ef = findCard(u); if (!ef || ef.zone !== 'exile' || !/creature/i.test(faceOf(ef.card).typeLine || ef.card.typeLine || '')) return;
                 const xa = fxOf(ef.card); if (!xa) return;
@@ -7742,7 +7746,10 @@ const Arena = (() => {
       }
       case 'becomeCopy': {
         // Thespian's Stage: it becomes a copy of the target, except it keeps this ability (CR 707.9b)
-        const src = cardByUid(ctx.srcUid); const o = fxCardsOf(fxRef(op.to, ctx))[0]; const pick = o && cardByUid(o.uid);
+        // Saheeli, Sublime Artificer: another permanent (the first target) becomes the copy
+        const wo = op.who ? fxCardsOf(fxRef(op.who, ctx))[0] : null; const wf = wo && findCard(wo.uid);
+        if (op.who && (!wf || wf.zone !== 'battlefield' || !isLocalSeat(wf.seat))) return;
+        const src = op.who ? wf.card : cardByUid(ctx.srcUid); const o = fxCardsOf(fxRef(op.to, ctx))[0]; const pick = o && cardByUid(o.uid);
         if (!src || !pick || !isLocalSeat(ctx.controller)) return;
         if (src.uid === pick.uid) return;
         if (op.may) { if (fxHuman(ctx.controller)) { if (!(await confirmDialog(ctx.srcName, `Have ${src.name} become a copy of ${pick.name} until end of turn?`, 'Copy'))) return; } else if ((+pick.power || 0) <= (+src.power || 0)) return; }
@@ -7762,6 +7769,8 @@ const Arena = (() => {
         // Likeness Looter: "except it has flying and this ability"
         if (op.addKw && !new RegExp(`(^|\\n)${op.addKw}\\b`, 'i').test(orc)) orc = op.addKw.charAt(0).toUpperCase() + op.addKw.slice(1) + (orc ? '\n' + orc : '');
         if (op.legendary && !/\bLegendary\b/.test(src.typeLine)) src.typeLine = 'Legendary ' + src.typeLine;
+        // "except it's an artifact in addition to its other types" (CR 707.9b)
+        if (op.addType && !new RegExp(`\\b${op.addType}\\b`, 'i').test(src.typeLine.split(/\s+—\s+/)[0])) src.typeLine = src.typeLine.replace(/^((?:(?:Legendary|Basic|Snow|World)\s+)*)/i, `$1${op.addType[0].toUpperCase()}${op.addType.slice(1)} `);
         src.oracle = orc; src.oracleText = orc; src.oracle_text = orc;
         if (op.eot) src._cloneEOT = true;   // Shifting Woodland: it's itself again in the cleanup step (CR 514.2)
         fxDirty(); requestRender();
@@ -9628,6 +9637,19 @@ const Arena = (() => {
         if (made.length) await fxRunOp({ op: 'delayed', when: 'nextEnd', ops: [{ op: 'exile', to: { created: true } }] }, Object.assign({}, ctx, { created: made }));
         return;
       }
+      case 'passOn': {
+        // Zack Fair: its counters and an Equipment that was attached to it go to the target creature (as it last existed, CR 608.2h)
+        const src = cardByUid(ctx.srcUid); const o = fxCardsOf(fxRef(op.to, ctx))[0]; const tf = o && findCard(o.uid);
+        if (!src || !tf || tf.zone !== 'battlefield') return;
+        const ctr = src._lkiCounters || {};
+        const kinds = Object.keys(ctr).filter(k => ctr[k] > 0);
+        for (const k of kinds) await fxRunOp({ op: 'counters', to: { uids: [o.uid] }, kind: k, amt: { n: ctr[k] } }, ctx);
+        const eqs = (src._hadAttached || src._lkiAttached || []).map(u => findCard(u)).filter(f => f && f.zone === 'battlefield' && isLocalSeat(f.seat) && /\bequipment\b/i.test(fxTypeLine(f.card)) && !f.card.attachedTo);
+        let eq = eqs[0];
+        if (eqs.length > 1 && fxHuman(ctx.controller)) { const got = await fxPick({ title: `${ctx.srcName}: attach which Equipment?`, cards: eqs.map(f => ({ card: f.card })), min: 1, max: 1, ok: 'Attach it', allowCancel: false }); eq = eqs.find(f => f.card.uid === (got && got[0])) || eqs[0]; }
+        if (eq) { eq.card.attachedTo = o.uid; fxDirty(); log(`${nm(eq.card)} was attached to ${nm(tf.card)}.`); }
+        return;
+      }
       case 'eachChooseDestroy': {
         // Druid of Purification: starting with you, each player may choose an artifact or enchantment you don't control (CR 101.4); then all of them are destroyed
         const me0 = ctx.controller; const order = state.seats.filter(s => P(s) && !P(s).eliminated && !P(s).isDummy);
@@ -11179,7 +11201,8 @@ const Arena = (() => {
       const pool = op.take.andOr ? top.filter(c => grpOf(c).length) : top.filter(c => fxSpecOk(c, spec));
       const want = Math.min(op.take.n, pool.length);
       const andOrFit = (uids) => { const cs = uids.map(u => top.find(c => c.uid === u)).filter(Boolean); const used = new Set(); const fit = (i) => { if (i >= cs.length) return true; for (const k of grpOf(cs[i])) { if (!used.has(k)) { used.add(k); if (fit(i + 1)) return true; used.delete(k); } } return false; }; return fit(0); };
-      if (!fxHuman(seat)) taken = pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0)).slice(0, op.take.andOr ? pool.length : want).map(c => c.uid);
+      if (op.take.all) taken = pool.map(c => c.uid);   // Animist's Awakening: all of them, no choice
+      else if (!fxHuman(seat)) taken = pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0)).slice(0, op.take.andOr ? pool.length : want).map(c => c.uid);
       else if (pool.length) taken = (await fxPick({ title: op.take.dest === 'hand' ? `Put ${op.take.n === 99 ? 'any number' : (op.take.upTo ? 'up to ' : '') + op.take.n} into your hand` : op.take.dest === 'top' ? `Keep ${(op.take.upTo ? 'up to ' : '') + op.take.n} on top of your library` : op.take.dest === 'exile' ? 'Choose cards to exile' : 'Put onto the battlefield', sub: op.take.andOr ? `From the top ${n} of your library: up to one ${op.take.andOr[0].join(' or ')} card and up to one ${op.take.andOr[1].join(' or ')} card.` : `From the top ${n} of your library.`, cards: pool.map(card => ({ card })), min: op.take.upTo ? 0 : want, max: op.take.n, ok: 'Take', allowCancel: false })) || [];
       if (op.take.andOr) { const keep = []; taken.forEach(u => { if (andOrFit(keep.concat(u))) keep.push(u); }); if (keep.length < taken.length && fxHuman(seat)) advise('Only one card of each kind can be taken, so the extra one stayed.', 'info'); taken = keep; }
       taken.forEach(u => {
@@ -11189,6 +11212,7 @@ const Arena = (() => {
         else moveCard(u, seat, d === 'exile' ? 'exile' : 'hand', { silent: true });
       });
       if (op.take.dest === 'exile') ctx.exiled = taken.filter(u => (findCard(u) || {}).zone === 'exile');   // The Key to the Vault: "cast the exiled card"
+      if (op.take.all && op.take.dest === 'battlefield') ctx.found = taken.filter(u => (findCard(u) || {}).zone === 'battlefield');   // Animist's Awakening: "those lands"
       // Planar Genesis: "if you don't, put a card from among them into your hand"
       if (!taken.length && op.take.orElse) {
         const oe = op.take.orElse, pool2 = top.filter(c => fxSpecOk(c, oe));
@@ -14116,6 +14140,7 @@ const Arena = (() => {
     if (dies && typesOf(c).isCreature) { fxNoteDeath(seat); fxEvent('dies', ev); fxEvent('diesOther', ev); (c._hadAttached || []).forEach(a => { const af = findCard(a); fxEvent('attachedDies', { uid: a, seat: af ? af.seat : seat, dead: c.uid, card: af ? af.card : null }); }); }
     else if (dies) { fxEvent('dies', ev); if (/planeswalker/i.test(String(ev.typeLine || ''))) fxEvent('diesOther', ev); (c._hadAttached || []).forEach(a => { const af = findCard(a); fxEvent('attachedDies', { uid: a, seat: af ? af.seat : seat, dead: c.uid, card: af ? af.card : null }); }); }
     if (toZone === 'exile' && typesOf(c).isCreature) (c._hadAttached || []).forEach(a => { const af = findCard(a); fxEvent('attachedExiled', { uid: a, seat: af ? af.seat : seat, dead: c.uid, card: af ? af.card : null }); });
+    c._lkiAttached = (c._hadAttached || []).slice();   // Zack Fair: "an Equipment that was attached to ~" (as it last existed)
     delete c._hadAttached;
     ev.died = dies && !!ev.wasCreature;
     ev.exiled = toZone === 'exile';
