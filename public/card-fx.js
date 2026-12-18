@@ -1261,9 +1261,12 @@
     // Hunter's Insight: "whenever that creature deals combat damage to a player or planeswalker this turn, draw that many cards" (a delayed trigger, CR 603.7)
     [/^whenever (that creature|it|@t\d+) deals combat damage to a player(?: or planeswalker)? this turn, (.+)$/, (m, ctx) => { const w = readRef(m[1], ctx); const sub = w && parseEffect(m[2], null, { evAmt: true }); return sub && sub.status === 'auto' && sub.ops.length && !(sub.targets || []).length ? [{ op: 'delayed', when: 'combatDamage', watch: w, ops: sub.ops }] : null; }],
     [/^counter (?:that spell|it)$/, (m, ctx) => ctx.castEv ? [{ op: 'counter', to: { ev: true } }] : null],   // Chalice of the Void
+    // Thousand-Year Storm: one copy for each other instant and sorcery cast before it this turn
+    [/^copy it for each other instant and sorcery spell you've cast before it this turn$/, (m, ctx) => ctx.castEv ? [{ op: 'stormEv', amt: { isBefore: true } }] : null],
     [/^copy (?:it|that spell)( and (?:you )?may choose new targets for the copy)?$/, (m, ctx) => ctx.castEv ? [{ op: 'copySpell', to: { ev: true }, newTargets: !!m[1] }] : null],
     [/^copy (@t\d+)(?: (?:once|twice))?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'copySpell', to }] : null; }],
     [/^(?:you may )?choose new targets for (?:the|that) cop(?:y|ies)$/, () => [{ op: 'copyRetarget' }]],
+    [/^copy that ability$/, (m, ctx) => ctx.actEv ? [{ op: 'copySpell', to: { ev: true } }] : null],
     // Kiki-Jiki, Spark Double style token copies (CR 707.2)
     // Ocelot Pride: "for each token you control that entered this turn, create a token that's a copy of it"
     [/^for each (token|creature token|artifact token) you control that entered(?: the battlefield)? this turn, create a token that's a copy of (?:it|that token)$/, (m, ctx) => { ctx.last = 'created'; return [{ op: 'copyToken', to: { group: { each: m[1] === 'creature token' ? 'creature' : m[1] === 'artifact token' ? 'artifact' : 'permanent', adj: ['token'], ctrl: 'you', enteredTurn: true } }, amt: { n: 1 } }]; }],
@@ -1526,6 +1529,12 @@
       eff.targets.push({ kinds: ['card'], ctrl: 'you', adj: ['nonland'], cardTypes: ['permanent'], zone: 'graveyard' });
       eff.ops.push({ op: 'conduitCast', to: { t: 0 } });
       eff.status = 'auto'; return eff;
+    }
+    // Comet Storm: one target, plus another for each time it was kicked; each takes X (CR 702.33c, 601.2c)
+    if (/^choose any target, then choose another target for each time (?:~|this spell) was kicked\. (?:~|this spell) deals x damage to each of them$/.test(whole)) {
+      eff.targets = [{ kinds: ['creature', 'player', 'planeswalker', 'battle'], ctrl: null, adj: [], any: true, count: 'kick1', each: true }];
+      eff.ops.push({ op: 'damage', amt: { x: true }, to: { t: 0 }, src: { self: true } });
+      eff.x = true; eff.status = 'auto'; return eff;
     }
     // Tibalt's Trickery: counter it, then its controller mills 1-3 at random and casts the next nonland card with another name for free (CR 608.2g)
     if (/^counter target spell\. choose 1, 2, or 3 at random\. its controller mills that many cards, then exiles cards from the top of their library until they exile a nonland card with a different name than that spell\. they may cast that card without paying its mana cost\. then they put the exiled cards on the bottom of their library in a random order$/.test(whole)) {
@@ -2182,6 +2191,9 @@
     [/^you cast an aura-equipment-or-vehicle spell$/, () => ({ event: ['cast'], filter: { is: ['aura', 'equipment', 'vehicle'] } })],
     [/^you (?:cycle or )?discard (?:a|one or more|another) cards?$/, () => ({ event: ['discard'] })],
     [/^you cycle (?:a|another) card$/, () => ({ event: ['cycle'] })],
+    [/^you choose a creature as your ring-bearer$/, () => ({ event: ['ringBearer'] })],
+    // Rings of Brighthearth: mana abilities never use the stack here, so every activation that does counts (CR 605.3)
+    [/^you activate an ability(?:, if it isn't a mana ability| that isn't a mana ability)?$/, () => ({ event: ['activate'], filter: { mine: true } })],
     [/^you cycle ~$/, () => ({ event: ['cycleSelf'] })],
     [/^an opponent draws a card$/, () => ({ event: ['oppDraw'] })],
     // Waste Not, Megrim-style: what kind of card an opponent discarded
@@ -2267,7 +2279,8 @@
     const evHint = (!/^~ /.test(cond) && !trig.attached && trig.event.some(e => e === 'etbOther' || e === 'diesOther' || e === 'attackOther' || e === 'discard') && !trig.batch) || (trig.attached && trig.event.includes('attack')) ? { last: 'ev' } : null;   // Genji Glove: "untap it" is the equipped creature that attacked
     let effHint = /^~ /.test(cond) ? Object.assign({ last: 'self' }, hint || {}) : evHint ? Object.assign(evHint, hint || {}) : hint;
     if (trig.event.includes('attachedDies')) effHint = Object.assign({}, effHint || {}, { attachedEv: true });
-    if (trig.event.includes('cast') || trig.event.includes('oppCast')) effHint = Object.assign({}, effHint || {}, { castEv: true });   // "copy that spell": the spell that was cast
+    if (trig.event.includes('cast') || trig.event.includes('oppCast')) effHint = Object.assign({}, effHint || {}, { castEv: true });
+    if (trig.event.includes('activate')) effHint = Object.assign({}, effHint || {}, { actEv: true });   // "copy that spell": the spell that was cast
     if (trig.batch) effHint = Object.assign({}, effHint || {}, { batchEv: true });
     if (trig.filter && trig.filter.toYou) effHint = Object.assign({}, effHint || {}, { last: 'ev' });
     if (trig.event.includes('counterAdded')) effHint = Object.assign({}, effHint || {}, { evAmt: true });
@@ -2288,6 +2301,10 @@
     const out = Object.assign({ kind: 'trigger', text: line, cond, effect: eff, once }, trig);
     // Arclight Phoenix, Bloodghast: a trigger that returns the card from your graveyard works only while it's there (CR 113.6k)
     if (/^(?:you may )?return ~ from your graveyard to the battlefield\b/.test(body) && eff.ops.some(o => o.op === 'reanimate' && o.to && o.to.self)) out.zone = 'graveyard';
+    // Thousand-Year Storm: the storm copies already offer new targets
+    if (eff.ops.some(o => o.op === 'stormEv')) eff.ops = eff.ops.filter(o => o.op !== 'copyRetarget');
+    // Rings of Brighthearth: mana abilities never trigger here, since the table doesn't put them on the stack (CR 605.3)
+    if (ifClause === "it isn't a mana ability" && trig.event && trig.event.includes('activate')) ifClause = null;
     const ifCond = ifClause ? parseCond(ifClause) : null;
     if (ifCond) { out.ifCond = ifCond; out.status = eff.status; }
     else if (ifClause) { out.ifClause = ifClause; out.status = eff.status === 'auto' ? 'assist' : eff.status; }

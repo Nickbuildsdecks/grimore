@@ -5236,6 +5236,11 @@ const Arena = (() => {
   }
   // Choose every target an effect needs. Returns an array (one list per "target" word) or null when cancelled.
   // "if kicked (or the gift was promised), instead ... target X": a target named only in the branch that won't happen isn't chosen (CR 601.2c)
+  // Comet Storm: "another target for each time this spell was kicked" (CR 702.33c)
+  function fxKickCount(eff, kicked) {
+    if (!eff || !(eff.targets || []).some(t => t.count === 'kick1')) return eff;
+    return Object.assign({}, eff, { targets: eff.targets.map(t => t.count === 'kick1' ? Object.assign({}, t, { count: 1 + (+kicked || 0) }) : t) });
+  }
   function fxKickTargets(eff, kicked) {
     if (!eff || !(eff.targets || []).length) return eff;
     const use = eff.targets.map(() => ({ always: 0, kick: 0, unkick: 0 }));
@@ -5265,7 +5270,7 @@ const Arena = (() => {
       const div = (eff.ops || []).find(o => (o.op === 'damage' || o.op === 'counters') && o.divided && o.to && o.to.t === i);
       const divN = div ? Math.max(0, div.amt && div.amt.x ? (x || 0) : (div.amt && div.amt.n) || 0) : 0;
       // "X target creatures" / "up to X target ...": X was chosen before targets (CR 601.2b, 601.2c)
-      let need = spec.count === 'X' ? Math.max(0, x || 0) : spec.count === 'any' ? 99 : spec.count || 1;
+      let need = spec.count === 'X' ? Math.max(0, x || 0) : spec.count === 'any' ? 99 : spec.count === 'kick1' ? 1 : spec.count || 1;
       // Grasp of Fate: up to one target for each opponent, each controlled by a different opponent
       if (spec.perOpp) need = state.seats.filter(k => k !== seat && P(k) && !P(k).eliminated).length;
       if (div) need = Math.min(need, Math.max(1, divN));
@@ -5386,6 +5391,7 @@ const Arena = (() => {
     if (a.destroyedTough) return ctx.destroyedTough || 0;
     if (a.lastDamage) return ctx.lastDamage || 0;
     if (a.spellsBefore) return Math.max(0, (ctx.castN || 1) - 1);
+    if (a.isBefore) return Math.max(0, (ctx.castIS || 1) - 1);   // Thousand-Year Storm: other instants and sorceries cast before it this turn
     if (a.castThisTurn) { const e = (state.fxCastLog || {})[ctx.controller]; return e && e.turn === state.turn ? e.all : 0; }
     if (a.oppsAttacked) return state.fxOppsAttacked && state.fxOppsAttacked.turn === state.turn ? state.fxOppsAttacked.seats.length : 0;
     if (a.otherSpellsCast) { const e = state.fxCastLog && state.fxCastLog[ctx.controller]; return e && e.turn === state.turn ? Math.max(0, e.all - 1) : 0; }
@@ -7098,6 +7104,12 @@ const Arena = (() => {
         }
         requestRender();
         return;
+      case 'stormEv': {
+        // Thousand-Year Storm: copy the spell that triggered it, once for each instant and sorcery cast before it this turn (CR 707.10)
+        const n = fxAmount(op.amt, ctx); if (!n || !ctx.evUid) return;
+        log(`${escapeHtml(ctx.srcName)}: copy it ${n} time${n === 1 ? '' : 's'}.`);
+        return fxRunOp0({ op: 'storm', uid: ctx.evUid, n }, ctx);
+      }
       case 'copyRetarget': {
         const it = ctx.copied;
         if (!it || !it.fx || !it.fx.eff || !(it.fx.eff.targets || []).length || !fxHuman(ctx.controller)) return;
@@ -7868,6 +7880,7 @@ const Arena = (() => {
         const lv = ['', 'it is legendary and creatures with greater power can\'t block it', 'whenever it attacks, you draw a card, then discard a card', 'a creature blocking it is sacrificed at end of combat', 'when it deals combat damage to a player, each opponent loses 3 life'];
         log(`The Ring tempts ${pname(seat)} (${p.ring} of 4)${pickU ? `: ${nm(cardByUid(pickU))} is the Ring-bearer` : ''}. New: ${lv[p.ring]}.`);
         fxEvent('ringTempts', { seat });
+        if (pickU) fxEvent('ringBearer', { seat, uid: pickU });   // Call of the Ring: choosing a Ring-bearer (CR 701.54a)
         requestRender(); return;
       }
       case 'speedUp': { const p = P(ctx.controller); if (p && p.speed != null && p.speed < 4) { p.speed += 1; log(`${pposs(ctx.controller, true)} speed increased to ${p.speed}.`); if (p.speed === 4) advise(`${ctx.controller === 'me' ? 'Your' : escapeHtml(p.name) + "'s"} speed is 4: max speed abilities are on.`, 'info', '702.178'); requestRender(); } return; }
@@ -9486,7 +9499,7 @@ const Arena = (() => {
     const c = item.card;
     const fx = item.fx;
     const seat = item.controller;
-    const ctx = { srcUid: fx ? fx.srcUid : c.uid, itemUid: c.uid, srcName: fx ? fx.srcName : c.name, controller: seat, targets: fx ? fx.targets || [] : [], x: fx ? fx.x || 0 : 0, sacPower: fx ? fx.sacPower || 0 : 0, sacMv: fx ? fx.sacMv || 0 : 0, caster: fx ? fx.caster : null, damagedPlayer: fx ? fx.damagedPlayer : null, kicked: fx ? fx.kicked || 0 : 0, altPaid: fx ? !!fx.altPaid : false, giftTo: fx ? fx.giftTo || null : null, defending: fx ? fx.defending : null, attacker: fx ? fx.attacker || null : null, created: fx && fx.created ? fx.created.slice() : undefined, found: fx && fx.found ? fx.found.slice() : undefined, exiled: fx && fx.exiled ? fx.exiled.slice() : undefined, evUid: fx ? fx.evUid || null : null, castN: fx ? fx.castN || 0 : 0, evMv: fx ? fx.evMv || 0 : 0, evSpent: fx ? fx.evSpent : null, evCounters: fx ? fx.evCounters || null : null, evNoMana: fx ? !!fx.evNoMana : false, evWasCreature: fx ? !!fx.evWasCreature : false, evAmt: fx ? fx.evAmt || 0 : 0, evBatch: fx ? fx.evBatch || null : null, fromZone: fx ? fx.fromZone || null : null, lki: {}, illegal: new Set() };
+    const ctx = { srcUid: fx ? fx.srcUid : c.uid, itemUid: c.uid, srcName: fx ? fx.srcName : c.name, controller: seat, targets: fx ? fx.targets || [] : [], x: fx ? fx.x || 0 : 0, sacPower: fx ? fx.sacPower || 0 : 0, sacMv: fx ? fx.sacMv || 0 : 0, caster: fx ? fx.caster : null, damagedPlayer: fx ? fx.damagedPlayer : null, kicked: fx ? fx.kicked || 0 : 0, altPaid: fx ? !!fx.altPaid : false, giftTo: fx ? fx.giftTo || null : null, defending: fx ? fx.defending : null, attacker: fx ? fx.attacker || null : null, created: fx && fx.created ? fx.created.slice() : undefined, found: fx && fx.found ? fx.found.slice() : undefined, exiled: fx && fx.exiled ? fx.exiled.slice() : undefined, evUid: fx ? fx.evUid || null : null, castN: fx ? fx.castN || 0 : 0, castIS: fx ? fx.castIS || 0 : 0, evMv: fx ? fx.evMv || 0 : 0, evSpent: fx ? fx.evSpent : null, evCounters: fx ? fx.evCounters || null : null, evNoMana: fx ? !!fx.evNoMana : false, evWasCreature: fx ? !!fx.evWasCreature : false, evAmt: fx ? fx.evAmt || 0 : 0, evBatch: fx ? fx.evBatch || null : null, fromZone: fx ? fx.fromZone || null : null, lki: {}, illegal: new Set() };
     // last known information for every target (CR 608.2h)
     ctx.targets.flat().forEach(o => { if (o.kind === 'card') { const f = findCard(o.uid); if (f) { const pt = effectivePT(f.card); ctx.lki[o.uid] = { seat: f.seat, power: pt ? Math.max(0, pt.power) : 0, toughness: pt ? pt.toughness : 0, card: f.card }; } } });
     const srcNow = findCard(ctx.srcUid);
@@ -9959,7 +9972,7 @@ const Arena = (() => {
         if (!fxHuman(seat)) extra.x = Math.max(0, P(seat).zones.battlefield.filter(l => typesOf(l).isLand && !l.tapped).length - Math.max(0, (c.cmc || 0)));
         else { const n = await askNumber(`${extra.srcName}: choose X`, 1, 'X', 0, 99); if (n === null) return false; extra.x = n; }
       }
-      const tg = await fxChooseTargets(fxKickTargets(eff, !!extra.kicked), c, seat, extra.x);
+      const tg = await fxChooseTargets(fxKickCount(fxKickTargets(eff, !!extra.kicked), extra.kicked || 0), c, seat, extra.x);
       if (tg === null) return false;
       extra.eff = eff; extra.targets = tg;
     }
@@ -10313,7 +10326,7 @@ const Arena = (() => {
       }
       case 'youAttack': if (f.anyone) return true; if (f.cursed) return !!perm.enchantedPlayer && ((ev.atSeat || {})[perm.enchantedPlayer] || 0) > 0; if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; if (f.nonSub && !(ev.uids || []).some(u => { const x = cardByUid(u); return x && !new RegExp(`\\b${f.nonSub}s?\\b`, 'i').test(fxTypeLine(x)); })) return false; return ev.seat === seat;
       case 'draw': if (f.nth != null && ev.nth !== f.nth) return false; return ev.seat === seat;
-      case 'lifeGain': case 'discard': case 'cycle': case 'ringTempts': case 'dungeonDone': case 'initiativeTaken': case 'manifestDread': return ev.seat === seat;
+      case 'lifeGain': case 'discard': case 'cycle': case 'activate': case 'ringBearer': case 'ringTempts': case 'dungeonDone': case 'initiativeTaken': case 'manifestDread': return ev.seat === seat;
       case 'lifeLoss': return f.opp ? ev.seat !== seat : ev.seat === seat;
       case 'landPlayed': return f.opp ? ev.seat !== seat : (ev.seat === seat && !(f.other && ev.uid === perm.uid));
       case 'sacrifice': if (f.token && !ev.isToken) return false; if (f.sacKind && f.sacKind !== 'permanent' && !new RegExp('\\b' + f.sacKind + '\\b').test(ev.sk || '')) return false; return f.mine ? ev.seat === seat : true;
@@ -10487,7 +10500,7 @@ const Arena = (() => {
       log(`${nm(perm)} is exerted. It won't untap during its controller's next untap step.`);
       if (!(trig.effect.ops || []).length) return;
     }
-    const extra = { evBatch: ev.batchUids || null, evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evNoMana: !!ev.noMana, x: ev.name === 'etb' && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, evMv: ev.mv || 0, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), evAmt: ev.amt || ev.n || 0, evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: ev.name === 'oppUnblockedYou' ? ev.attSeat || null : trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
+    const extra = { evBatch: ev.batchUids || null, evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evNoMana: !!ev.noMana, x: ev.name === 'etb' && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, castIS: ev.nIS || 0, evMv: ev.mv || 0, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), evAmt: ev.amt || ev.n || 0, evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: ev.name === 'oppUnblockedYou' ? ev.attSeat || null : trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
     // a modal trigger chooses its modes as it goes on the stack (CR 700.2b)
     if (trig.effect.modal) {
       const picks = await fxChooseModes(trig.effect.modal, perm, seat, name);
@@ -10559,7 +10572,7 @@ const Arena = (() => {
     // every player's spells by turn, for "if no spells were cast last turn" (Innistrad werewolves)
     { const hh = state.fxCastByTurn || (state.fxCastByTurn = {}); const ht = hh[state.turn] || (hh[state.turn] = { all: 0, by: {} }); ht.all++; ht.by[seat] = (ht.by[seat] || 0) + 1; Object.keys(hh).forEach(k => { if (+k < state.turn - 2) delete hh[k]; }); }
     String(colors || '').replace(/[^WUBRG]/g, '').split('').forEach(k => { if (k && !(e.cols || '').includes(k)) e.cols = (e.cols || '') + k; });
-    return { nAll: e.all, nNon: types.includes('creature') ? 0 : e.non };
+    return { nAll: e.all, nNon: types.includes('creature') ? 0 : e.non, nIS: (types.includes('instant') || types.includes('sorcery')) ? (e.is || 0) : 0 };
   }
   function fxCastTriggers(c, seat, x, noMana, fromHand = true) {
     // on the stack, X counts toward mana value (CR 202.3e)
@@ -10815,6 +10828,7 @@ const Arena = (() => {
     if (equipFree) log(`${nm(c)}: paid {0} instead of ${escapeHtml(String(cost.mana || '').toUpperCase())} for the first equip ability this turn.`);
     else if (cost.mana) log(`${nm(c)}: pay ${escapeHtml(cost.mana.toUpperCase())} (tap your mana).`);
     const item = fxPushAbility(c, seat, abEff, tg, { x, sacPower, sacMv, kindLabel: ab.kind === 'loyalty' ? 'loyalty ability' : 'ability' });
+    if (item) fxEvent('activate', { seat, uid: item.card.uid, srcUid: c.uid, loyalty: ab.kind === 'loyalty' });   // Rings of Brighthearth (CR 602.2)
     if (ab.status === 'assist' || ab.status === 'manual' || (ab.effect.unparsed || []).length) advise(`${escapeHtml(name)}: part of this ability is done by hand.`, 'info');
     runSBA();
     fxAfterStackChange();
