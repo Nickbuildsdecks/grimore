@@ -6987,7 +6987,20 @@ const Arena = (() => {
           if (o.seat === ctx.controller) ctx.milled = (ctx.milled || []).concat(got);
         }
         return;
-      case 'scry': case 'surveil': await fxScry(ctx.controller, fxAmount(op.amt, ctx), op.op); return;
+      case 'scry': case 'surveil':
+        if (op.who) {
+          // "target player scries X and then draws a card": each player looks at their own library
+          for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
+            const n = fxAmount(op.amt, ctx);
+            if (!isLocalSeat(o.seat)) { fxRemote(o, 'scry', { n, dr: op.thenDraw || 0, by: str(ctx.srcName, 60) }); continue; }
+            if (n > 0) await fxScry(o.seat, n, op.op);
+            if (op.thenDraw) drawCard(o.seat, op.thenDraw, { noCheckpoint: true });
+          }
+          return;
+        }
+        await fxScry(ctx.controller, fxAmount(op.amt, ctx), op.op);
+        if (op.thenDraw) drawCard(ctx.controller, op.thenDraw, { noCheckpoint: true });
+        return;
       case 'gainLife': case 'loseLife':
         for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
           let n = op.amt && op.amt.halfLife ? Math.ceil(Math.max(0, P(o.seat).life) / 2) : op.amt && op.amt.lostTurn ? (P(o.seat).lossAmtTurn === state.turn ? P(o.seat).lossAmt || 0 : 0) : fxAmount(op.amt, ctx);
@@ -8746,6 +8759,15 @@ const Arena = (() => {
         p.noGainTurn = state.turn; p.noGainScope = op.scope === 'all' ? 'all' : 'opp';
         log(op.scope === 'all' ? 'Players can\'t gain life this turn.' : `${pposs(ctx.controller, true)} opponents can't gain life this turn.`);
         fxDirty();
+        return;
+      }
+      case 'nextSpellCopy': {
+        // Twinferno: when you cast your next instant or sorcery spell this turn, copy that spell (a delayed trigger, CR 603.7)
+        const p = P(ctx.controller); if (!p || !isLocalSeat(ctx.controller)) return;
+        if (!p.fxNextCopy || p.fxNextCopy.turn !== state.turn) p.fxNextCopy = { turn: state.turn, list: [] };
+        const sc = cardByUid(ctx.srcUid) || {};
+        p.fxNextCopy.list.push({ is: op.is || ['instant', 'sorcery'], name: ctx.srcName, uid: ctx.srcUid, img: sc.img || null, sid: sc.sid || null });
+        log(`${pposs(ctx.controller, true)} next instant or sorcery spell this turn will be copied (${escapeHtml(ctx.srcName)}).`);
         return;
       }
       case 'nextCreaturePlus': {
@@ -11608,6 +11630,7 @@ const Arena = (() => {
         if (f.sub && !new RegExp(`\\b${f.sub}s?\\b`).test(String(ev.typeLine || '').toLowerCase()) && !/\bchangeling\b/i.test(String(((cardByUid(ev.uid) || {}).oracle) || ''))) return false;   // Leaf-Crowned Visionary: an Elf spell
         if (f.mvEqCounters && (ev.mv || 0) !== (((perm.counters || {})[f.mvEqCounters]) || 0)) return false;   // Chalice of the Void
         if (f.nth != null && (f.not === 'creature' ? ev.nNon : ev.nAll) !== f.nth) return false;
+        if (f.nthIS != null && ev.nIS !== f.nthIS) return false;   // Double Vision
         return true;
       }
       case 'attackOther': { if (f.oppAttacker) return fxOppsOf(seat).includes(ev.seat) && (!f.defYou || ev.defending === seat); if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.kind) { const c = cardByUid(ev.uid); if (!c || !new RegExp(`\\b${f.kind}s?\\b`).test(String(faceOf(c).typeLine || c.typeLine || '').toLowerCase())) return false; } if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } if (f.token || f.powMin != null) { const c = cardByUid(ev.uid); if (!c) return false; if (f.token && !c.isToken) return false; if (f.powMin != null) { const pt = effectivePT(c); if (!pt || pt.power < f.powMin) return false; } } return true; }
@@ -11896,6 +11919,8 @@ const Arena = (() => {
     const spent = noMana ? 0 : Math.max(0, mv - ((c._convoked || []).length));
     const ev = Object.assign({ seat, uid: c.uid, mv, spent, types, typeLine: fxTypeLine(c), cols: String(c.colors || '').replace(/[^WUBRG]/g, ''), noMana: !!noMana, notHand: !fromHand, fromZone: castFrom }, fxCountCast(seat, types, c.colors, mv));
     { const pc = P(seat); if (pc && pc.nextUncounter === state.turn) { pc.nextUncounter = null; c._uncounterTurn = state.turn; } }
+    { const pc = P(seat); if (pc && pc.fxNextCopy && pc.fxNextCopy.turn === state.turn && pc.fxNextCopy.list.length && (t.isInstant || t.isSorcery)) { const list = pc.fxNextCopy.list; pc.fxNextCopy = null;
+      list.forEach(r => fxPushAbility({ uid: r.uid, name: r.name, img: r.img, sid: r.sid }, seat, { ops: [{ op: 'copySpell', to: { ev: true }, newTargets: false }, { op: 'copyRetarget', optional: true, og: 2 }], targets: [], text: 'Copy that spell. You may choose new targets for the copy.' }, [], { kindLabel: 'trigger', evUid: c.uid })); } }
     { const pc = P(seat); if (pc && pc.fxNextCrPlus && pc.fxNextCrPlus.turn === state.turn && t.isCreature) { pc.fxEnterPlus = { uid: c.uid, turn: state.turn, n: pc.fxNextCrPlus.n }; pc.fxNextCrPlus = null; } }
     // every spell's name is remembered for the rest of the game (Approach of the Second Sun)
     { const pc = P(seat); if (pc) { const k = String(c.name || '').toLowerCase(); pc.castNames = pc.castNames || {}; pc.castNames[k] = (pc.castNames[k] || 0) + 1; } }
@@ -12076,7 +12101,7 @@ const Arena = (() => {
     let crewUids = [];
     if (cost.crew) {
       const pool = P(seat).zones.battlefield.filter(x => x.uid !== c.uid && !x.tapped && typesOf(x).isCreature);
-      const pw = (x) => { const pt = effectivePT(x); return pt ? Math.max(0, pt.power) : 0; };
+      const pw = (x) => { const pt = effectivePT(x); const bo = FX && fxOn() && !x.faceDown ? ((fxOf(x) || {}).statics || []).reduce((s, st) => s + (st.crewBonus && st.status === 'auto' ? st.crewBonus : 0), 0) : 0; return (pt ? Math.max(0, pt.power) : 0) + bo; };   // Pilot tokens crew as though bigger
       // saddle N works like crew, as a sorcery (CR 702.171)
       const verb = cost.saddle ? 'saddle' : 'crew', Verb = cost.saddle ? 'Saddle' : 'Crew', rule = cost.saddle ? '702.171' : '702.122';
       if (pool.reduce((s, x) => s + pw(x), 0) < cost.crew) { toast(`You need other untapped creatures with total power ${cost.crew} to ${verb} ${escapeHtml(name)}.`, 'warn', rule); return; }
@@ -12927,6 +12952,7 @@ const Arena = (() => {
       case 'shield': { const n = int(d.n, 0, 99); if (!n) return; if (d.u != null) { if (!card || loc.zone !== 'battlefield') return; fxAddShield(card, n); done(`the next ${n} damage to ${nm(card)} this turn will be prevented.`); } else { fxAddShield(me(), n); done(`the next ${n} damage to you this turn will be prevented.`); } return; }
       case 'poison': { const n = int(d.n, 0, 99); me().counters.poison = (me().counters.poison || 0) + n; runSBA(); done(`${n} poison counter${n === 1 ? '' : 's'} on you.`); return; }
       case 'draw': drawCard('me', int(d.n, 0, 20), { noCheckpoint: true }); done(`you drew ${int(d.n, 0, 20)}.`); return;
+      case 'scry': { const n = int(d.n, 0, 20), k = int(d.dr, 0, 3); fxScry('me', n, 'scry').then(() => { if (k) drawCard('me', k, { noCheckpoint: true }); done(`you scried ${n}${k ? ' and drew a card' : ''}.`); }); return; }
       case 'drawMay': { const n = int(d.n, 0, 20); ask({ title: `${who}'s ${escapeHtml(str(d.by, 60))}: draw ${n === 1 ? 'a card' : n + ' cards'}?`, ok: 'Continue', fields: [{ key: 'v', type: 'select', label: 'Choice', value: 'y', options: [{ label: 'Draw', value: 'y' }, { label: "Don't draw", value: 'n' }] }] }).then(r => { if (r && r.v === 'y') { drawCard('me', n, { noCheckpoint: true }); done(`you drew ${n}.`); } else done('you chose not to draw.'); }); return; }
       case 'discard': fxDiscardLocal('me', int(d.n, 0, 20), !!d.random, /^[a-z ]{0,40}$/.test(d.kind || '') && d.kind ? d.kind : null).then(() => done(`you discarded ${int(d.n, 0, 20)}.`)); return;
       case 'discardHand': { const n = fxDiscardHandLocal('me'); done(`you discarded your hand (${n}).`); return; }

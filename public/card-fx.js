@@ -255,6 +255,7 @@
     // The Darkness Crystal: "target creature card exiled with ~": only a card this permanent exiled (CR 607.2a)
     [/^ exiled with ~/, (s) => { s.zone = 'exile'; s.exiledWith = true; }],
     [/^ from a single graveyard/, (s) => { s.zone = 'graveyard'; s.sameGy = true; }],
+    [/^ from graveyards/, (s) => { s.zone = 'graveyard'; }],   // Kozilek's Command: "up to two target cards from graveyards"
     [/^ (?:in|from) (?:a|your|an opponent's|target player's|their) graveyard/, (s, m) => { s.zone = 'graveyard'; if (/your/.test(m[0])) s.ctrl = 'you'; if (/opponent/.test(m[0])) s.ctrl = 'opp'; }],
     [/^ (?:that's|that is) attacking or blocking/, (s) => { s.combat = true; }],
     [/^ (?:that's|that is) attacking/, (s) => { s.attacking = true; }],
@@ -439,7 +440,8 @@
     return grp0;
   }
   function readGroup0(g) {
-    g = g.trim().replace(/\b(non[a-z]+), (?=non[a-z]+ )/g, '$1 ');   // "each nonland, nonartifact permanent"
+    g = g.trim().replace(/\b(non[a-z]+), (?=non[a-z]+ )/g, '$1 ');
+    g = g.replace(/\b(creature|artifact|enchantment) (tokens?)\b/, (q, a, b) => 'token ' + a + (b === 'tokens' ? 's' : ''));   // Perplexing Test: "all creature tokens"   // "each nonland, nonartifact permanent"
     // Urza's Ruinous Blast: "all nonland permanents that aren't legendary"
     g = g.replace(/\b((?:non\w+ )?)(permanents?|creatures?|artifacts?|enchantments?) that (?:aren't|isn't|are not|is not) (legendary|tokens?)\b/, (q, a, b, c) => `${a}non${c.replace(/s$/, '')} ${b}`);
     g = g.replace(/\bnonland permanents? that(?:'s| are) not historic\b/, (q) => /permanents/.test(q) ? 'nonland nonhistoric permanents' : 'nonland nonhistoric permanent');   // Desynchronization
@@ -1083,6 +1085,11 @@
     [/^(you|@t\d+|each opponent|each player|that player) mills? that many cards$/, (m, ctx) => { if (!ctx.evAmt) return null; const w = readRef(m[1], ctx); return w ? [{ op: 'mill', who: w, amt: { evAmt: true } }] : null; }],
     [/^(you|@t\d+|each opponent|that player) (gains?|loses?) that much life$/, (m, ctx) => { if (!ctx.evAmt) return null; const w = readRef(m[1], ctx); return w ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: { evAmt: true } }] : null; }],
     [new RegExp(`^scry ${NUM}$`), (m, ctx) => [{ op: 'scry', amt: amount(m[1], ctx) }]],
+    // Kozilek's Command: "target player scries x and then draws a card"
+    [new RegExp(`^(@t\\d+|that player) scries ${NUM}$`), (m, ctx) => { const who = readRef(m[1], ctx); return who ? [{ op: 'scry', who, amt: amount(m[2], ctx) }] : null; }],
+    [new RegExp(`^(@t\\d+|that player) scrydraw ${NUM}$`), (m, ctx) => { const who = readRef(m[1], ctx); return who ? [{ op: 'scry', who, amt: amount(m[2], ctx), thenDraw: 1 }] : null; }],
+    // Twinferno: a delayed trigger on your next instant or sorcery spell this turn (CR 603.7)
+    [/^when you cast your next instant or sorcery spell this turn, copy that spell$/, () => [{ op: 'nextSpellCopy', is: ['instant', 'sorcery'] }]],
     [new RegExp(`^surveil ${NUM}$`), (m, ctx) => [{ op: 'surveil', amt: amount(m[1], ctx) }]],
     // life
     // Heliod's Intervention: "target player gains twice x life"
@@ -1101,7 +1108,7 @@
     [/^(?:~ )?deals damage to (that player|@t\d+|each opponent) equal to (the number of .+?)$/, (m, ctx) => { const to = readRef(m[1], ctx); const a = to && readCount(m[2], ctx); return a ? [{ op: 'damage', amt: a, to, src: { self: true } }] : null; }],
     // Generous Plunderer: "it deals damage to defending player equal to the number of artifacts they control"
     [/^(?:~|it) deals damage to defending player equal to the number of (artifacts|creatures|lands|enchantments|permanents) they control$/, (m, ctx) => ctx.defending ? [{ op: 'damage', amt: { permsOf: { defending: true }, kind: m[1].replace(/s$/, '') }, to: { defending: true }, src: { self: true } }] : null],
-    [/^(?:~ )?deals damage equal to (the number of .+?|~'s power|the greatest power among .+?|the total mana value of .+?|that spell's mana value) to (.+)$/, (m, ctx) => { const a = readCount(m[1], ctx); const to = readRef(m[2], ctx); return a && to ? [{ op: 'damage', amt: a, to, src: { self: true } }] : null; }],
+    [/^(?:~ )?deals damage equal to ((?:twice )?the number of .+?|~'s power|the greatest power among .+?|the total mana value of .+?|that spell's mana value) to (.+)$/, (m, ctx) => { const a = readCount(m[1], ctx); const to = readRef(m[2], ctx); return a && to ? [{ op: 'damage', amt: a, to, src: { self: true } }] : null; }],
     // Call Forth the Tempest: "~ deals damage to each creature your opponents control equal to ..."
     [/^(?:~ )?deals damage to (each [^,]+?) equal to (.+)$/, (m, ctx) => { const a = readCount(m[2], ctx); const to = readRef(m[1], ctx); return a && to && to.group ? [{ op: 'damage', amt: a, to, src: { self: true } }] : null; }],
     [/^you gain life equal to the damage dealt this way$/, (m, ctx) => [{ op: 'gainLife', who: { you: true }, amt: { lastDamage: true } }]],
@@ -1764,6 +1771,7 @@
     // blink: "exile X, then return it to the battlefield ..." is one act (CR 400.7)
     s = s.replace(/^exile ((?:@t\d+|~)(?: and @t\d+)?), then return (?:it|that card|the exiled card|those cards|them|that creature|the exiled cards) to the battlefield under (its owner's|their owners'|their owner's|your) control( tapped)?$/, (m, a, b, c) => `flicker ${a} under ${b === 'your' ? 'your' : 'owner'}${c || ''}`);
     s = s.replace(/^exile ~, then return it to the battlefield transformed under (your|its owner's) control$/, 'flicker-transform ~');
+    s = s.replace(/^(@t\d+|that player) scries ([^\s,]+),? (?:and )?then draws a card$/, '$1 scrydraw $2');   // Kozilek's Command: one op, so a remote player scries before drawing
     s = s.replace(/^each opponent discards a card, then each opponent who didn't discard a nonland card this way loses (\d+) life$/, 'kroxa-discard $1');
     s = s.replace(/ and (it|~) can't be blocked this turn$/, '; $1 can\'t be blocked this turn');
     s = s.replace(/^(?:until end of turn, )?creatures your opponents control lose hexproof and shroud and can't have hexproof or shroud(?: until end of turn)?$/, 'lighthouse');
@@ -2607,6 +2615,8 @@
     [/^an opponent casts a spell from anywhere other than their hand$/, () => ({ event: ['oppCast'], filter: { notHand: true } })],
     // Esper Sentinel, Monastery Mentor-likes that count spells each turn
     [/^an opponent casts their (first|second) (noncreature )?spell each turn$/, (m) => ({ event: ['oppCast'], filter: Object.assign({ nth: m[1] === 'first' ? 1 : 2 }, m[2] ? { not: 'creature' } : {}) })],
+    // Double Vision: "your first instant or sorcery spell each turn"
+    [/^you cast your (first|second) instant or sorcery spell each turn$/, (m) => ({ event: ['cast'], filter: { is: ['instant', 'sorcery'], nthIS: m[1] === 'first' ? 1 : 2 } })],
     [/^you cast your (first|second) (noncreature )?spell each turn$/, (m) => ({ event: ['cast'], filter: Object.assign({ nth: m[1] === 'first' ? 1 : 2 }, m[2] ? { not: 'creature' } : {}) })],
     [/^a player casts their (first|second) spell each turn$/, (m) => ({ event: ['cast', 'oppCast'], filter: { nth: m[1] === 'first' ? 1 : 2 } })],
     [/^an opponent casts a noncreature spell$/, () => ({ event: ['oppCast'], filter: { not: 'creature' } })],
@@ -3627,6 +3637,8 @@
     if (/^(?:other )?(?:nontoken )?creatures you control have riot$/.test(line)) return { kind: 'static', text: line, grantRiot: { nontoken: /nontoken/.test(line), other: /^other/.test(line) }, status: 'auto' };
     if (/^~ can block only creatures with flying$/.test(line)) return { kind: 'static', text: line, self: { blockOnlyFlyers: true }, status: 'auto' };
     // Charging Rhino style: "creatures with power less than ~'s power can't block it"
+    // Defend the Rider's Pilot: "this token saddles mounts and crews vehicles as though its power were 2 greater"
+    if ((m = /^~ (?:saddles mounts and crews vehicles|crews vehicles and saddles mounts|crews vehicles|saddles mounts) as though its power were (\d+) greater$/.exec(line))) return { kind: 'static', text: line, crewBonus: +m[1], status: 'auto' };
     if (/^creatures with power less than ~'s power can't block it$/.test(line)) return { kind: 'static', text: line, self: { evadeLessPow: true }, status: 'auto' };
     if ((m = /^~ can't be blocked by creatures with power (\d+) or (less|greater)$/.exec(line))) return { kind: 'static', text: line, self: m[2] === 'less' ? { evadePowMax: +m[1] } : { evadePowMin: +m[1] }, status: 'auto' };
     if ((m = /^~ can't be blocked by (artifact|black|white|blue|red|green|legendary|nontoken) creatures$/.exec(line))) return { kind: 'static', text: line, self: { evadeKind: m[1] }, status: 'auto' };
