@@ -125,7 +125,7 @@
 
   // ── Targets ──────────────────────────────────────────────
   const ADJ = new Set(['attacking', 'blocking', 'tapped', 'untapped', 'nonland', 'noncreature', 'nonartifact', 'nonenchantment',
-    'nonlegendary', 'nontoken', 'legendary', 'basic', 'nonbasic', 'white', 'blue', 'black', 'red', 'green', 'colorless',
+    'nonlegendary', 'nonhistoric', 'nontoken', 'legendary', 'basic', 'nonbasic', 'white', 'blue', 'black', 'red', 'green', 'colorless',
     'multicolored', 'monocolored', 'nonwhite', 'nonblue', 'nonblack', 'nonred', 'nongreen', 'snow', 'token', 'nonhuman', 'face-down']);
   // longest first; value = kinds the target may be
   const NOUNS = [
@@ -251,7 +251,7 @@
     const spec = { kinds: null, ctrl: null, adj: [] };
     let i = at;
     for (;;) {
-      const m = /^(\w[\w-]*)(?: or (attacking|blocking))? /.exec(text.slice(i));
+      const m = /^(\w[\w-]*)(?: or (attacking|blocking))?,? /.exec(text.slice(i));   // "target nonland, nonartifact permanent"
       if (m && /^non-[a-z]+$/.test(m[1]) && !m[2]) { spec.notSubtype = m[1].slice(4); i += m[0].length; continue; }   // "non-angel creature"
       if (!m || !ADJ.has(m[1])) break;
       spec.adj.push(m[1]); if (m[2]) { spec.adj.push(m[2]); spec.adjOr = true; }
@@ -413,7 +413,8 @@
     return grp0;
   }
   function readGroup0(g) {
-    g = g.trim();
+    g = g.trim().replace(/\b(non[a-z]+), (?=non[a-z]+ )/g, '$1 ');   // "each nonland, nonartifact permanent"
+    g = g.replace(/\bnonland permanents? that(?:'s| are) not historic\b/, (q) => /permanents/.test(q) ? 'nonland nonhistoric permanents' : 'nonland nonhistoric permanent');   // Desynchronization
     if (/^(each|all) opponents?$|^each opponent$|^your opponents$/.test(g)) return { each: 'opponent' };
     if (/^(each|all) players?$/.test(g)) return { each: 'player' };
     if (/^each other player$/.test(g)) return { each: 'opponent' };
@@ -649,6 +650,7 @@
     if ((m = new RegExp(`^you have exactly ${NUM} cards in (?:your )?hand$`).exec(t)) && typeof num(m[1]) === 'number') return { handMin: num(m[1]), handMax: num(m[1]) };
     if (/^(?:~|it|this spell) was (?:kicked|bargained)$/.test(t)) return { kicked: true };
     if (/^the gift was promised$/.test(t)) return { kicked: true };
+    if (/^the gift wasn't promised$/.test(t)) return { notKicked: true };
     if (/^the (?:\{[^}]+\})+ cost was paid$/.test(t)) return { altPaid: true };   // Baleful Mastery
     if (/^(?:~|it) was evoked$/.test(t)) return { evoked: true };
     if (/^(?:~|it|this spell) was cast from (?:a|your) graveyard$/.test(t)) return { castFrom: 'graveyard' };
@@ -1193,7 +1195,7 @@
     [new RegExp(`^put (up to ${NUM}|${NUM}) of them on top of your library and the rest on the bottom of your library(?: in (any|a random) order)?$`), (m, ctx) => { if (!ctx.dig) return null; ctx.dig.take = { n: num(m[2] || m[3]), upTo: !!m[2], dest: 'top', filter: 'card' }; ctx.dig.rest = 'bottom'; if (m[4] === 'a random') ctx.dig.random = true; return []; }],
     [new RegExp(`^put (up to ${NUM}|${NUM}) of them on top of your library$`), (m, ctx) => { if (!ctx.dig) return null; ctx.dig.take = { n: num(m[2] || m[3]), upTo: !!m[2], dest: 'top', filter: 'card' }; return []; }],
     [/^ad nauseam$/, () => [{ op: 'adNauseam' }]],
-    [/^void play$/, () => [{ op: 'voidPlay', assist: true }]],
+    [/^void play$/, () => [{ op: 'voidPlay' }]],
     [/^scroll rack$/, () => [{ op: 'scrollRack' }]],
     [/^black gate evade (@t\d+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'evadeMostLife', to }] : null; }],
     [/^skrelv color ward (@t\d+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'colorWard', to, toxic: 1 }] : null; }],
@@ -2148,6 +2150,8 @@
         if (cond && cond.xMin != null && condOps(cond, m0[2] + ' instead', eff, ctx)) continue;
         eff.unparsed.push(raw); continue;
       }
+      // Parting Gust: "exile target nontoken creature. ... return that creature to the battlefield" means the exiled card (CR 400.7)
+      { const lo = eff.ops[eff.ops.length - 1]; if (lo && lo.op === 'exile' && lo.to && lo.to.t != null && !lo.untilLeaves) s = s.replace(/\breturn that creature to the battlefield under its owner's control\b/, "return that card to the battlefield under its owner's control"); }
       if ((m0 = /^if (.+?), (.+)$/.exec(s)) && !/^if (?:you do|you don't|~ was kicked|this spell was kicked|it was kicked|~ was bargained|this spell was bargained|it was bargained|the gift was promised)/.test(s)) {
         const cond = parseCond(m0[1]);
         if (cond && condOps(cond, m0[2], eff, ctx)) continue;
@@ -2459,6 +2463,8 @@
     [/^you draw your (second|third) card each turn$/, (m) => ({ event: ['draw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
     [/^a player draws a card$/, () => ({ event: ['draw', 'oppDraw'] })],
     [/^you attack$/, () => ({ event: ['youAttack'] })],
+    // Horizon Explorer: "whenever you attack a player" (one or more creatures attack a player, not a planeswalker or battle)
+    [/^you attack a player$/, () => ({ event: ['youAttack'], filter: { player: true } })],
     // Anim Pakal: "whenever you attack with one or more non-gnome creatures"
     [/^you attack with one or more non-([a-z]+) creatures$/, (m) => ({ event: ['youAttack'], filter: { nonSub: m[1] } })],
     // Duelist's Heritage: any player's attack
@@ -3842,6 +3848,7 @@
       if (a === 'basic' && !t.isBasic) return false;
       if (a === 'nonbasic' && t.isBasic) return false;
       if (a === 'nonhuman' && /\bhuman\b/i.test(String(obj.typeLine || ''))) return false;
+      if (a === 'nonhistoric' && (t.isArtifact || t.isLegendary || /\bsaga\b/i.test(String(obj.typeLine || '')))) return false;   // historic: artifacts, legendaries and Sagas (CR 700.6)
       if (/^non(land|creature|artifact|enchantment)$/.test(a) && t['is' + a.slice(3)[0].toUpperCase() + a.slice(4)]) return false;
       if ((a === 'artifact' || a === 'enchantment') && !t['is' + a[0].toUpperCase() + a.slice(1)]) return false;
       const col = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };

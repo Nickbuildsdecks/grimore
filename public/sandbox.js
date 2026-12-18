@@ -857,6 +857,13 @@ const Arena = (() => {
     // an ability on the stack isn't a card: it just stops existing (CR 113.7)
     if (c.isAbility) { state.arrows = state.arrows.filter(a => a.from.uid !== c.uid); requestRender(); return null; }
 
+    // Dauthi Voidwalker: a card lent from another table's exile goes back to its owner when it goes anywhere but the stack or the battlefield
+    if (fromZone !== 'battlefield' && c.borrowed && c.borrowed.remote && c.borrowed.void && toZone !== 'battlefield' && toZone !== 'stack') {
+      const b = c.borrowed; delete c.borrowed;
+      mpSend('fx', { to: P(b.from) ? P(b.from).mpSeat : null, op: 'giveBack', id: b.id, dest: toZone, v: toZone === 'exile' ? 1 : 0 });
+      log(`${nm(c)} went back to ${pname(b.from)}'s ${toZone}.`);
+      fxDirty(); requestRender(); return null;
+    }
     // non-battlefield destinations belong to the card's owner when that owner is local
     if (toZone !== 'battlefield' && toZone !== 'stack' && P(c.owner) && !P(c.owner).isRemote) toSeat = c.owner;
     // Whip of Erebos, unearth: "if it would leave the battlefield, exile it instead" (CR 614.1a)
@@ -6188,8 +6195,9 @@ const Arena = (() => {
         fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
           const f = findCard(o.uid); if (!f) return;
           if (op.fromGrave && f.zone !== 'graveyard') return;
-          if (op.withCounter && f.zone !== 'graveyard') return;   // Persist, Broodmoth: only from the graveyard (CR 400.7)
-          if (!isLocalSeat(f.seat) && f.zone === 'exile' && op.enterCounter) { fxRemote(o, 'exileGive', { tp: op.tapped ? 1 : 0, ck: op.enterCounter.kind, cn: op.enterCounter.n, by: String(ctx.srcName || '').slice(0, 80) }); return; }
+          // Persist, Broodmoth: only from the graveyard (CR 400.7); Parting Gust brings back the target it exiled
+          if (op.withCounter && f.zone !== 'graveyard' && !(op.to && op.to.t != null && f.zone === 'exile')) return;
+          if (!isLocalSeat(f.seat) && f.zone === 'exile' && (op.enterCounter || op.withCounter)) { const ec = op.enterCounter || op.withCounter; fxRemote(o, 'exileGive', { tp: op.tapped ? 1 : 0, ck: ec.kind, cn: ec.n, by: String(ctx.srcName || '').slice(0, 80) }); return; }
           // It That Betrays: a card an opponent just sacrificed comes onto our battlefield (CR 110.2)
           if (!isLocalSeat(f.seat) && f.zone === 'graveyard' && op.sacTaken) { fxRemote(o, 'graveGive', { tp: op.tapped ? 1 : 0, by: String(ctx.srcName || '').slice(0, 80) }); return; }
           // Flickerwisp, Phelia: the card returns under its owner's control, so the owner's browser moves it (CR 110.2)
@@ -8718,13 +8726,22 @@ const Arena = (() => {
         // Dauthi Voidwalker: an exiled card an opponent owns with a void counter, free this turn
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
         const pool = [];
-        Object.entries(state.players).forEach(([s, p]) => { if (s === seat || !isLocalSeat(s)) return; p.zones.exile.forEach(c => { if ((c.counters || {}).void > 0 && (c.owner || s) !== seat) pool.push(c); }); });
-        const remote = Object.values(state.players).some(p => p.isRemote && p.zones.exile.some(c => (c.counters || {}).void > 0));
+        // an opponent at another table: their exile is mirrored here, and its owner hands the chosen card over for this turn
+        Object.entries(state.players).forEach(([s, p]) => { if (s === seat) return; p.zones.exile.forEach(c => { if ((c.counters || {}).void > 0 && (c.owner || s) !== seat) pool.push(c); }); });
+        const remote = false;
         if (!pool.length) { advise(remote ? `${escapeHtml(ctx.srcName)}: the card you choose is on your opponent's side. Ask them to hand it over, then play it without paying its mana cost.` : `${escapeHtml(ctx.srcName)}: no exiled card with a void counter to choose.`, 'info'); return; }
         let pick;
         if (fxHuman(seat)) { const got = await fxPick({ title: `${ctx.srcName}: choose a card with a void counter`, sub: 'You may play it this turn without paying its mana cost.', cards: pool.map(card => ({ card })), min: 1, max: 1, ok: 'Choose', allowCancel: false }); pick = got && got[0] ? cardByUid(got[0]) : null; }
         else pick = pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0))[0];
         if (!pick) return;
+        { const pf = findCard(pick.uid); if (pf && !isLocalSeat(pf.seat)) {
+          const id = 'v' + (state.nextUid++);
+          state.fxLend = state.fxLend || {}; state.fxLend[id] = { seat: pf.seat, void: true, turn: state.turn };
+          fxRemote({ kind: 'card', uid: pick.uid, seat: pf.seat }, 'voidLend', { id, by: ctx.srcName });
+          log(`${pname(seat)} chose ${nm(pick)}: they may play it this turn without paying its mana cost.`);
+          if (seat === 'me') toast(`You may play ${escapeHtml(pick.name)} this turn for free. It's in your exile once ${escapeHtml(P(pf.seat).name)}'s table hands it over: right-click it there.`, 'info');
+          return;
+        } }
         pick.playUntil = { turn: state.turn, seat, next: false, nextTurn: null, free: true };
         log(`${pname(seat)} chose ${nm(pick)}: they may play it this turn without paying its mana cost.`);
         if (seat === 'me') toast(`You may play ${escapeHtml(pick.name)} this turn for free. Open its owner's exile and right-click it.`, 'info');
@@ -9976,6 +9993,7 @@ const Arena = (() => {
       if (!Object.values(state.players).some(q => q.zones.battlefield.some(x => x.attachedTo === c.uid && re.test(faceOf(x).typeLine || x.typeLine || '')))) return false;
     }
     if (cond.kicked) { const c = cardByUid(ctx.srcUid); if (!ctx.kicked && !(c && c.kicked)) return false; }
+    if (cond.notKicked) { const c = cardByUid(ctx.srcUid); if (ctx.kicked || (c && c.kicked)) return false; }
     if (cond.costDiscNonland) { const c = cardByUid(ctx.srcUid); if (!(c && (c.costDisc || []).includes('nonland'))) return false; }
     if (cond.altPaid && !ctx.altPaid) return false;
     if (cond.notRenowned) { const c = cardByUid(ctx.srcUid); if (c && c.renowned) return false; }
@@ -11015,7 +11033,7 @@ const Arena = (() => {
         if (f.firstEachTurn) { const first = !(perm._tgtYou && perm._tgtYou.turn === state.turn && perm._tgtYou.ev !== ev); if (!perm._tgtYou || perm._tgtYou.turn !== state.turn) perm._tgtYou = { turn: state.turn, ev }; return first && perm._tgtYou.ev === ev; }
         return true;
       }
-      case 'youAttack': if (f.anyone) return true; if (f.cursed) return !!perm.enchantedPlayer && ((ev.atSeat || {})[perm.enchantedPlayer] || 0) > 0; if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; if (f.nonSub && !(ev.uids || []).some(u => { const x = cardByUid(u); return x && !new RegExp(`\\b${f.nonSub}s?\\b`, 'i').test(fxTypeLine(x)); })) return false; return ev.seat === seat;
+      case 'youAttack': if (f.anyone) return true; if (f.cursed) return !!perm.enchantedPlayer && ((ev.atSeat || {})[perm.enchantedPlayer] || 0) > 0; if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; if (f.player && !(ev.atPlayer ? ev.atPlayer.length : Object.keys(ev.atSeat || {}).length)) return false; if (f.nonSub && !(ev.uids || []).some(u => { const x = cardByUid(u); return x && !new RegExp(`\\b${f.nonSub}s?\\b`, 'i').test(fxTypeLine(x)); })) return false; return ev.seat === seat;
       case 'draw': if (f.nth != null && ev.nth !== f.nth) return false; return ev.seat === seat;
       case 'lifeGain': case 'discard': case 'cycle': case 'activate': case 'ringBearer': case 'ringTempts': case 'dungeonDone': case 'initiativeTaken': case 'manifestDread': return ev.seat === seat;
       case 'lifeLoss': return f.opp ? ev.seat !== seat : ev.seat === seat;
@@ -12356,6 +12374,36 @@ const Arena = (() => {
         done(`took control of ${nm(card)}${d.eot ? ' until end of turn' : ''} with ${escapeHtml(str(d.by, 80))}.`);
         return;
       }
+      case 'voidLend': {
+        // Dauthi Voidwalker: an opponent may play our exiled card with a void counter this turn; hand it over
+        if (!card || loc.zone !== 'exile' || !((card.counters || {}).void > 0)) return;
+        const id = str(d.id, 24);
+        me().zones.exile.splice(me().zones.exile.indexOf(card), 1);
+        state.fxLent = state.fxLent || {}; state.fxLent[id] = { card, slot };
+        mpSend('fx', { to: P(slot) ? P(slot).mpSeat : null, op: 'voidLent', id, card: fxCardWire(card) });
+        done(`may play ${nm(card)} this turn with ${escapeHtml(str(d.by, 80))}.`);
+        return;
+      }
+      case 'voidLent': {
+        const id = str(d.id, 24);
+        const w = state.fxLend && state.fxLend[id];
+        if (!w || w.seat !== slot || !w.void) return;
+        delete state.fxLend[id];
+        const x = d.card || {};
+        const c = { uid: 'b' + (state.nextUid++), owner: slot, name: str(x.n, 120) || 'Card', sid: UUID_RE.test(x.s || '') ? x.s : null,
+          img: x.img && /^https:\/\/[a-z0-9.-]*scryfall\.(io|com)\//i.test(String(x.img)) ? str(x.img, 300) : null, imgBack: null,
+          typeLine: str(x.tl, 120), oracle: str(x.o, 1500), manaCost: str(x.mc, 60), cmc: int(x.cmc, 0, 99),
+          power: x.p != null ? str(String(x.p), 4) : null, toughness: x.t != null ? str(String(x.t), 4) : null, loyalty: x.l != null ? int(x.l, 0, 99) : null,
+          colors: str(x.cl, 5).replace(/[^WUBRGC]/g, ''), faces: null, tokenParts: null, isToken: false, isCommander: false,
+          tapped: false, faceDown: false, flipped: false, counters: { void: 1 }, ptMod: { p: 0, t: 0 }, damage: 0, row: null, attachedTo: null, sick: true, note: '', hydrated: true,
+          borrowed: { from: slot, eot: false, un: false, turn: state.turn, remote: true, id, void: true },
+          playUntil: { turn: state.turn, seat: 'me', next: false, nextTurn: null, free: true } };
+        c.oracleText = c.oracle;
+        me().zones.exile.push(c);
+        log(`${nm(c)} is in your exile: you may play it this turn without paying its mana cost.`);
+        fxDirty(); requestRender();
+        return;
+      }
       case 'lent': {
         const id = str(d.id, 24);
         // given: the owner hands it over for good (Wishclaw Talisman); lent: an answer to our own take
@@ -12428,7 +12476,7 @@ const Arena = (() => {
           const fs = d.fwd != null ? Object.keys(state.players).find(s2 => P(s2).mpSeat === d.fwd) : null;
           if (fs && fs !== 'me') { fxPassControl(c, 'me', fs, !!d.h); log(`${nm(c)} passed to ${pname(fs)}.`); fxDirty(); requestRender(); return; }
           if (d.h) fxPumpLocal(c, 0, 0, ['haste']); }
-        else if (!c.isToken) { c.tapped = false; c.counters = {}; if (dest === 'library') me().zones.library.unshift(c); else me().zones[dest].push(c); }
+        else if (!c.isToken) { c.tapped = false; c.counters = dest === 'exile' && d.v ? { void: 1 } : {}; if (dest === 'library') me().zones.library.unshift(c); else me().zones[dest].push(c); }
         done(`${dest === 'battlefield' ? 'gave back' : 'sent'} ${nm(c)}${dest === 'battlefield' ? '' : ' to your ' + dest}.`);
         return;
       }
@@ -12661,6 +12709,7 @@ const Arena = (() => {
     if (ev) fxEvent(ev, { active });
     if (phase === 'main1' && fxOn() && isLocalSeat(active) && P(active) && (state.mode !== 'mp' || active === 'me')) P(active).zones.battlefield.slice().forEach(c => { if (c.faceDown) return; const f = fxOf(c); if (f && f.sagaMax && c._loreTurn !== state.turn) { c._loreTurn = state.turn; fxAddLore(c, active); } });
     // mark when "your next turn" for cards you may play from exile has come
+    if (me() && phase === 'upkeep') me().zones.exile.slice().forEach(c => { if (c.borrowed && c.borrowed.void && c.borrowed.remote && c.borrowed.turn < state.turn) { const b = c.borrowed; delete c.borrowed; me().zones.exile.splice(me().zones.exile.indexOf(c), 1); mpSend('fx', { to: P(b.from) ? P(b.from).mpSeat : null, op: 'giveBack', id: b.id, dest: 'exile', v: 1 }); log(`${nm(c)} went back to ${pname(b.from)}'s exile.`); fxDirty(); } });
     P(active) && P(active).zones.exile.forEach(c => { const u = c.playUntil; if (u && u.next && u.nextTurn == null && u.seat === active && state.turn > u.turn) u.nextTurn = state.turn; });
     if (phase === 'end') P(active) && P(active).zones.exile.forEach(c => { const u = c.playUntil; if (u && u.endStep && u.seat === active && u.skipEnd !== state.turn) u.ended = true; });
     // "attacks each combat if able" (CR 508.1d): your able creatures start out declared
@@ -12709,7 +12758,8 @@ const Arena = (() => {
     // Mangara: how many attackers are coming at each player or that player's planeswalkers
     const atSeat = {};
     uids.forEach(u => { const d = targets[u]; let s2 = d; if (d && !P(d)) { const f = findCard(d); s2 = f ? f.seat : null; } if (s2) atSeat[s2] = (atSeat[s2] || 0) + 1; });
-    fxEvent('youAttack', { seat: attSeat, alone: uids.length === 1 ? uids[0] : null, atSeat, uids: uids.slice() });
+    const atPlayer = [...new Set(uids.map(u => targets[u]).filter(d => d && P(d)))];
+    fxEvent('youAttack', { seat: attSeat, alone: uids.length === 1 ? uids[0] : null, atSeat, atPlayer, uids: uids.slice() });
     // melee (CR 702.121a): the opponents attacked directly by a creature this combat; a planeswalker or battle isn't its controller
     { const prev = state.fxOppsAttacked && state.fxOppsAttacked.turn === state.turn ? state.fxOppsAttacked.seats : []; const seats = new Set(prev); uids.forEach(u => { const d = targets[u]; if (d && P(d) && d !== attSeat) seats.add(d); }); state.fxOppsAttacked = { turn: state.turn, seats: [...seats] }; }
     const pa = state.fxAttacked;
