@@ -827,6 +827,7 @@ const Arena = (() => {
     const c = loc.card;
     const fromZone = loc.zone, fromSeat = loc.seat;
     if (toZone !== 'stack') delete c.splitHalf;
+    if (fromZone === 'battlefield' && toZone !== 'battlefield') delete c.harnessed;
     if (toZone !== 'stack' && toZone !== 'battlefield' && c._bestowTl) fxBestow(c, false);
     if (fromZone === 'battlefield' && toZone !== 'battlefield' && c.ringBearer) { delete c.ringBearer; if (P(fromSeat) && P(fromSeat).ringBearer === c.uid) P(fromSeat).ringBearer = null; }
     // Grafdigger's Cage: creature cards in graveyards and libraries can't enter the battlefield
@@ -5832,6 +5833,13 @@ const Arena = (() => {
         if (!cast) { const f = findCard(uid); if (f && f.zone === 'exile') { c.faceDown = false; moveCard(uid, seat, 'hand', { silent: true }); log(`${escapeHtml(ctx.srcName)}: ${pname(seat)} put the exiled card into ${seat === 'me' ? 'your' : 'their'} hand.`); } }
         return;
       }
+      case 'harness': {
+        // CR 702.183: harnessed stays until the permanent leaves the battlefield
+        const c = cardByUid(ctx.srcUid); const f = c && findCard(c.uid);
+        if (!c || !f || f.zone !== 'battlefield') return;
+        c.harnessed = true; log(`${nm(c)} is harnessed. Its ∞ ability now works.`);
+        return;
+      }
       case 'conduitCast': {
         // Conduit of Worlds: only if you haven't cast a spell this turn; once you do, no more spells this turn
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
@@ -8600,6 +8608,20 @@ const Arena = (() => {
     let pool = lib.filter(c => fxSpecOk(c, spec));
     // Finale of Devastation: "search your library and/or graveyard"
     if (spec && spec.alsoGrave) pool = pool.concat(P(seat).zones.graveyard.filter(c => fxSpecOk(c, spec)));
+    // Opposition Agent: its controller makes the choices, and every card found is exiled for them to play
+    const agentSeat = fxOn() ? fxOppsOf(seat).find(s2 => P(s2).zones.battlefield.some(x => !x.faceDown && ((fxOf(x) || {}).statics || []).some(st => st.oppAgentExile))) : null;
+    if (agentSeat) {
+      const agentName = 'Opposition Agent';
+      let got = [];
+      const max = dest === 'split' ? 2 : n;
+      if (isLocalSeat(agentSeat) && fxHuman(agentSeat)) { if (pool.length) got = (await fxPick({ title: `${agentName}: you search ${escapeHtml(pname(seat))}'s library for ${max >= 99 ? 'any number of' : 'up to ' + max} ${escapeHtml(label || 'card')}${max === 1 ? '' : 's'}`, sub: 'The cards are exiled, and you may play them for as long as they stay exiled.', cards: pool.map(card => ({ card })), min: 0, max: Math.min(max, pool.length), ok: 'Exile' })) || []; }
+      else if (isLocalSeat(agentSeat)) got = pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0)).slice(0, max).map(c => c.uid);
+      else { advise(`${agentName}: ${escapeHtml(pname(agentSeat))} controls this search. Choose what they tell you; the cards you find are exiled, and they may play them.`, 'info'); if (fxHuman(seat) && pool.length) got = (await fxPick({ title: `Search for ${escapeHtml(label || 'card')} (${agentName}: the cards are exiled)`, cards: pool.map(card => ({ card })), min: 0, max: Math.min(max, pool.length), ok: 'Exile' })) || []; }
+      got.forEach(u => { const c = cardByUid(u); if (!c) return; moveCard(u, seat, 'exile', { silent: true }); c.playUntil = { turn: state.turn, seat: agentSeat, forever: true, zone: 'exile' }; log(`${agentName}: ${pname(seat)} exiled ${nm(c)}. ${pname(agentSeat)} may play it for as long as it stays exiled.`); });
+      if (!got.length) log(`${agentName}: ${pname(seat)} found nothing.`);
+      shuffleLibrary(seat, true);
+      return [];
+    }
     let uids = [];
     if (dest === 'split') n = 2;
     if (!fxHuman(seat)) uids = (spec && spec.alsoGrave ? pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0)) : pool).slice(0, n).map(c => c.uid);
@@ -9631,6 +9653,7 @@ const Arena = (() => {
           const fx = fx0 || { triggers: [], keywords: [] };
           fx.triggers.concat(granted).forEach(trig => {
             if (!!inGy !== (trig.zone === 'graveyard')) return;   // a graveyard trigger works only from the graveyard, the rest only from play
+            if (trig.ifHarnessed && !perm.harnessed) return;     // ∞ abilities work only once it's harnessed
             if (!fxTriggerMatches(trig, ev, perm, seat)) return;
             if (trig.batch) { const k = perm.uid + '\u0001' + trig.text; if (batchSeen.has(k)) return; batchSeen.add(k); }
             found.push({ perm, seat, trig });
@@ -9955,9 +9978,9 @@ const Arena = (() => {
     if (cost.sac && !(cost.sac.n === 'X' && !x)) {
       const pool = P(seat).zones.battlefield.filter(x => (!cost.sac.other || x.uid !== c.uid) && (cost.sac.kind === 'permanent' || (cost.sac.kind === 'token' ? x.isToken : cost.sac.kind === 'nonland permanent' ? !typesOf(x).isLand : fxMatches(x, cost.sac.kind))));
       const sn = cost.sac.n === 'X' ? x : (cost.sac.n || 1);
-      if (pool.length < sn) { toast(sn === 1 ? `You have no ${escapeHtml(cost.sac.kind)} to sacrifice.` : `You need ${sn} ${escapeHtml(cost.sac.kind.split(' or ').map(w => w + 's').join(' and/or '))} to sacrifice, and you have ${pool.length}.`, 'warn', '602.2b'); return; }
+      if (pool.length < sn) { toast(sn === 1 ? `You have no ${escapeHtml(cost.sac.kind)} to ${cost.sac.exile ? 'exile' : 'sacrifice'}.` : `You need ${sn} ${escapeHtml(cost.sac.kind.split(' or ').map(w => w + 's').join(' and/or '))} to ${cost.sac.exile ? 'exile' : 'sacrifice'}, and you have ${pool.length}.`, 'warn', '602.2b'); return; }
       const plural = cost.sac.kind.split(' or ').map(w => w + 's').join(' and/or ');
-      if (fxHuman(seat)) { sacUids = await fxPick({ title: sn === 1 ? `${name}: sacrifice ${/^[aeiou]/.test(cost.sac.kind) ? 'an' : 'a'} ${cost.sac.other ? 'other ' : ''}${cost.sac.kind}` : `${name}: sacrifice ${sn} ${cost.sac.other ? 'other ' : ''}${plural}`, cards: pool.map(card => ({ card })), min: sn, max: sn, ok: 'Sacrifice' }); if (!sacUids || sacUids.length < sn) return; }
+      if (fxHuman(seat)) { sacUids = await fxPick({ title: sn === 1 ? `${name}: ${cost.sac.exile ? 'exile' : 'sacrifice'} ${/^[aeiou]/.test(cost.sac.kind) ? 'an' : 'a'} ${cost.sac.other ? 'other ' : ''}${cost.sac.kind}` : `${name}: ${cost.sac.exile ? 'exile' : 'sacrifice'} ${sn} ${cost.sac.other ? 'other ' : ''}${plural}`, cards: pool.map(card => ({ card })), min: sn, max: sn, ok: cost.sac.exile ? 'Exile' : 'Sacrifice' }); if (!sacUids || sacUids.length < sn) return; }
       else sacUids = pool.slice().sort(fxWorst).slice(0, sn).map(x => x.uid);
     }
     // crew N: tap any untapped creatures you control with total power N or more (CR 702.122)
@@ -9990,7 +10013,7 @@ const Arena = (() => {
     if (cost.energy && ((P(seat).counters.energy || 0) < cost.energy)) { toast(`You need ${cost.energy} energy, and you have ${P(seat).counters.energy || 0}.`, 'warn', '107.14'); return; }
     if ((cost.discardSelf || cost.fromHand) && loc.zone !== 'hand') { toast(`${escapeHtml(name)}'s ability is used from your hand.`, 'warn'); return; }
     checkpoint(`Activate ${name}`);
-    sacUids.forEach(u => { const x = cardByUid(u); const pt = x ? effectivePT(x) : null; sacPower += pt ? Math.max(0, pt.power) : 0; sacMv += (x && x.cmc) || 0; moveCard(u, (x && x.owner) || seat, 'graveyard', { silent: true }); if (x) log(`${pname(seat)} sacrificed ${nm(x)}.`); fxSacrificed(seat, x); });
+    sacUids.forEach(u => { const x = cardByUid(u); const pt = x ? effectivePT(x) : null; sacPower += pt ? Math.max(0, pt.power) : 0; sacMv += (x && x.cmc) || 0; if (cost.sac.exile) { moveCard(u, (x && x.owner) || seat, 'exile', { silent: true }); if (x) log(`${pname(seat)} exiled ${nm(x)} to pay the cost.`); return; } moveCard(u, (x && x.owner) || seat, 'graveyard', { silent: true }); if (x) log(`${pname(seat)} sacrificed ${nm(x)}.`); fxSacrificed(seat, x); });
     if (cost.discardSelf) { moveCard(c.uid, seat, 'graveyard', { silent: true }); log(`${pname(seat)} discarded ${nm(c)}.`); fxDiscarded(seat, [c.uid]); }
     if (ab.costLess) advise(`${escapeHtml(name)} costs {${ab.costLess.n}} less for each ${escapeHtml(ab.costLess.each)}.`, 'info');
     // pay costs (CR 602.2b)

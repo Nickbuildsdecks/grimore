@@ -901,6 +901,7 @@
     [/^exile the top card of each (player|opponent)'s library$/, (m) => [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }]],
     [/^exile the top card of each (player|opponent)'s library, then you may cast any number of spells from among (?:(?:the )?cards exiled this way|those cards|them) without paying their mana costs$/, (m) => [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }, { op: 'castExiledFree' }]],
     // Etali, Primal Conqueror: "each player exiles cards from the top of their library until they exile a nonland card"
+    [/^harness ~$/, () => [{ op: 'harness' }]],
     [/^(each player|each opponent) exiles cards from the top of their library until they exile a nonland card$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileUntilEach', who: { group: { each: m[1] === 'each player' ? 'player' : 'opponent' } } }]; }],
     [/^(?:you may )?cast any number of spells from among (?:(?:the )?(?:nonland )?cards exiled this way|those cards|them) without paying their mana costs$/, () => [{ op: 'castExiledFree' }]],
     // "exile the top card of your library. [if it's a nonland card,] you may cast that card without paying its mana cost": now, as this resolves (CR 608.2g); a land stays in exile
@@ -2002,6 +2003,8 @@
       // Mines of Moria: "exile three cards from your graveyard" (CR 118.3)
       else if (/^exile (a|one|two|three|four|five|six|seven|eight) (?:other )?(?:(artifact|creature|land|instant|sorcery|enchantment|instant and\/or sorcery) )?cards? from your graveyard$/.test(part)) { const r = /^exile (\w+) (?:other )?(?:(artifact|creature|land|instant|sorcery|enchantment|instant and\/or sorcery) )?card/.exec(part); c.exileGy = { n: num(r[1]), filter: r[2] || null }; }
       else if (/^pay life equal to the number of colors in your commanders?'? color identity$/.test(part)) c.lifeCmdColors = true;
+      // The Soul Stone: "exile a creature you control" as a cost (CR 118.3); it's exiled, not sacrificed
+      else if (/^exile (a|an|another) (creature|artifact|enchantment|nontoken creature) you control$/.test(part)) { const r = /^exile (\w+) (.+) you control$/.exec(part); c.sac = { kind: r[2], other: r[1] === 'another', exile: true }; }
       else if (/^sacrifice (a|an|another) ((?:(?:white|blue|black|red|green|nonblack|nonwhite|nonred|nongreen|nonblue) )?[a-z]+|nonland permanent|nontoken creature)$/.test(part) && !/^sacrifice \w+ (this|that|it)$/.test(part)) { const r = /^sacrifice (\w+) (.+)$/.exec(part); c.sac = { kind: r[2], other: r[1] === 'another' }; }
       else if (/^sacrifice (two|three|four|five|six|seven|eight|nine|ten) (other )?(creatures|artifacts|lands|enchantments|permanents|nonland permanents|tokens|nontoken creatures)$/.test(part)) { const r = /^sacrifice (\w+) (other )?(.+)$/.exec(part); c.sac = { kind: r[3].replace(/s$/, ''), other: !!r[2], n: num(r[1]) }; }
       else if (/^sacrifice (two|three|four|five|six|seven|eight|nine|ten) (other )?([a-z]+s)$/.test(part) && !/^sacrifice \w+ (other )?(creatures|artifacts|lands|enchantments|permanents|tokens)$/.test(part)) { const r = /^sacrifice (\w+) (other )?([a-z]+)$/.exec(part); c.sac = { kind: singular(r[3]), other: !!r[2], n: num(r[1]) }; }
@@ -2323,6 +2326,9 @@
     // Jaheira, Paradise Mantle: a granted mana ability; mana is tapped for by hand, and tapping counts as tapping it for mana
     { const gm = /^((?:[a-z]+ )*?(creatures|tokens|artifacts|lands|permanents) you control|equipped creature|enchanted (?:creature|land)) (?:have|has) "\{t\}: add (?:\{[wubrgc]\}|one mana of any color|one mana of any type)\.?"$/.exec(line);
       if (gm) return { kind: 'static', text: line, grantMana: gm[2] ? { each: gm[2].replace(/s$/, ''), adj: gm[1].split(' ').slice(0, -3).filter(Boolean) } : { attached: true }, status: 'none' }; }
+    // Opposition Agent (CR 722 control of a search): the searching opponent's found cards are exiled for you to play
+    if (/^you control your opponents while they're searching their libraries$/.test(line)) return { kind: 'static', text: line, oppAgent: true, status: 'auto' };
+    if (/^while an opponent is searching their library, they exile each card they find\. you may play those cards for as long as they remain exiled, and you may spend mana as though it were mana of any color to cast them$/.test(line)) return { kind: 'static', text: line, oppAgentExile: true, status: 'auto' };
     // Brotherhood Regalia: "equipped creature has ward {2} and can't be blocked"
     if ((m = /^(enchanted|equipped) creature has (.+?), is an? ([a-z]+) in addition to its other types, and can't be blocked$/.exec(line))) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws, addSub: m[3][0].toUpperCase() + m[3].slice(1) }, restrict: { who: 'attached', unblockable: true }, status: 'auto' }; }
     if ((m = /^(enchanted|equipped) creature has (.+) and can't be blocked$/.exec(line))) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws }, restrict: { who: 'attached', unblockable: true }, status: 'auto' }; }
@@ -2827,6 +2833,9 @@
       // a state trigger (CR 603.8): "when you control no islands, sacrifice ~" checks all the time, and fires once until it resolves
       { const sn = /^when you control no (\w+?)s?, sacrifice ~$/.exec(body);
         if (sn) { const n = { kind: 'static', text: body, sacIfNone: sn[1], status: 'auto' }; out.statics.push(n); out.nodes.push(n); continue; } }
+      // ∞ (CR 702.183, harness): the ability works only while the permanent is harnessed
+      { const inf = /^∞ — ((?:when|whenever|at) .+)$/.exec(body);
+        if (inf) { const t = parseTrigger(inf[1]); t.text = body; t.ifHarnessed = true; out.triggers.push(t); out.nodes.push(t); continue; } }
       if (/^(when|whenever|at) /.test(body)) {
         const t = parseTrigger(body);
         out.triggers.push(t); out.nodes.push(t);
