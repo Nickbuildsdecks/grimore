@@ -101,6 +101,7 @@
     }
     t = t.toLowerCase().replace(/\bnon-human\b/g, 'nonhuman');
     t = t.replace(/\bdiscards a noncreature, nonland card\b/g, 'discards a noncreature nonland card');   // Waste Not: keep the trigger's condition whole
+    t = t.replace(/\bsacrifice (~|this enchantment|this artifact|this creature), (search your library)\b/g, 'sacrifice $1. $2');   // Defense of the Heart: two steps, no "if you do"
     t = t.replace(/\bthis (creature|spell|artifact|enchantment|land|permanent|equipment|aura|vehicle|planeswalker|card|battle|saga|class|siege|token|case|room|attraction|contraption|spacecraft|planet)\b/g, '~');
     return t.split('\n').map(s => s.trim().replace(/\s+\./g, '.')).filter(Boolean);
   }
@@ -561,6 +562,11 @@
     if (/^it wasn't put onto the battlefield with this ability$/.test(t)) return { notPutByThis: true };
     if (/^~ has (?:one or more )?counters on it$/.test(t)) return { selfHasCounters: true };
     if (/^an opponent controls more lands than you$/.test(t)) return { oppMoreLands: true };
+    // Defense of the Heart: "if an opponent controls three or more creatures": one opponent alone has them
+    if ((m = new RegExp(`^an opponent controls (a|an|${NUM} or more) ([a-z ]+?)$`).exec(t))) {
+      const g = readGroup(m[3] + ' you control');
+      if (g && g !== 'you' && g.each !== 'player' && g.each !== 'opponent') return { oppCount: g, min: m[2] ? num(m[2]) : 1 };
+    }
     if (/^x is greater than or equal to the number of cards in your library$/.test(t)) return { xGeLib: true };
     if ((m = /^x is (\d+) or (?:more|greater)$/.exec(t))) return { xMin: +m[1] };
     if (/^it doesn't have the same name as another creature you control or a creature card in your graveyard$/.test(t)) return { uniqueName: true };
@@ -731,6 +737,8 @@
     // Ojer Taq: "when ~ dies, return it to the battlefield tapped and transformed under its owner's control" (CR 712.14)
     [/^return (it|~) (?:from your graveyard )?to the battlefield( tapped)?(?: and)? transformed under (your|its owner's) control$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2], transformed: true, owner: m[3] !== 'your' }] : null; }],
     [/^return (@t\d+|those cards|them|it|the chosen cards?|that card) (?:from your graveyard )?to the battlefield( tapped)?(?: under (?:your|its owner's|their owners?'s?) control)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
+    // Persist, Unearth-style returns: "... to the battlefield with a -1/-1 counter on it" (it enters with the counter)
+    [/^return (@t\d+|those cards|them|it|that card) (?:from your graveyard )?to the battlefield( tapped)?(?: under (?:your|its owner's|their owners?'s?) control)? with (a|an|one|two|three) ([+-]1\/[+-]1|[a-z]+) counters? on (?:it|them|each of them)$/, (m, ctx) => { const r = readRef(m[1], ctx); const n = num(m[3]); return r && n ? [{ op: 'reanimate', to: r, tapped: !!m[2], withCounter: { kind: m[4], n } }] : null; }],
     [/^exile (@t\d+|each opponent|each player|that player)'s graveyard$|^exile all graveyards$|^exile all cards from (@t\d+)'s graveyard$/, (m, ctx) => { const who = m[1] || m[2] ? readRef(m[1] || m[2], ctx) : { group: { each: 'player' } }; return who ? [{ op: 'exileGy', who }] : null; }],
     [new RegExp(`^untap up to ${NUM} (lands|creatures|permanents|artifacts)$`), (m, ctx) => [{ op: 'untapChoose', amt: amount(m[1], ctx), kind: m[2].replace(/s$/, '') }]],
     // manlands: "~ becomes a 4/4 white and blue Elemental creature with flying until end of turn" (CR 613.4b sets base P/T)
@@ -2402,6 +2410,8 @@
       if (gm) return { kind: 'static', text: line, grantMana: gm[2] ? { each: gm[2].replace(/s$/, ''), adj: gm[1].split(' ').slice(0, -3).filter(Boolean) } : { attached: true }, status: 'none' }; }
     // Opposition Agent (CR 722 control of a search): the searching opponent's found cards are exiled for you to play
     if (/^you control your opponents while they're searching their libraries$/.test(line)) return { kind: 'static', text: line, oppAgent: true, status: 'auto' };
+    // Aven Mindcensor
+    if ((m = /^if an opponent would search a library, that player searches the top (\w+) cards of that library instead$/.exec(line)) && num(m[1])) return { kind: 'static', text: line, searchTopN: num(m[1]), status: 'auto' };
     if (/^while an opponent is searching their library, they exile each card they find\. you may play those cards for as long as they remain exiled, and you may spend mana as though it were mana of any color to cast them$/.test(line)) return { kind: 'static', text: line, oppAgentExile: true, status: 'auto' };
     // Brotherhood Regalia: "equipped creature has ward {2} and can't be blocked"
     if ((m = /^(enchanted|equipped) creature has (.+?), is an? ([a-z]+) in addition to its other types, and can't be blocked$/.exec(line))) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws, addSub: m[3][0].toUpperCase() + m[3].slice(1) }, restrict: { who: 'attached', unblockable: true }, status: 'auto' }; }

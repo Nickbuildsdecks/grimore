@@ -855,6 +855,8 @@ const Arena = (() => {
     let voidCounter = false, selfShuffle = false;
     // Blightsteel Colossus: "shuffle it into its owner's library instead" (CR 614.1a)
     // Magma Spray, Anger of the Gods: "if that creature would die this turn, exile it instead" (CR 614.1a)
+    // finality counter: "if a permanent with a finality counter on it would be put into a graveyard from the battlefield, exile it instead" (CR 122.1h)
+    if (fromZone === 'battlefield' && toZone === 'graveyard' && c.counters && c.counters.finality > 0) { toZone = 'exile'; log(`${nm(c)} had a finality counter, so it was exiled instead.`); }
     if (fromZone === 'battlefield' && toZone === 'graveyard' && c.eotFlags && c.eotFlags.exileDies && typesOf(c).isCreature) { toZone = 'exile'; log(`${nm(c)} was exiled instead of dying.`); }
     // "if this spell would be put into your graveyard, exile it instead": resolving or countered (CR 614.1a)
     if (fromZone === 'stack' && toZone === 'graveyard' && !c.isToken && FX && fxOn() && !c.faceDown) { const fo = fxOf(c); if (fo && fo.spell && fo.spell.exileSelf) { toZone = 'exile'; log(`${nm(c)} was exiled instead of going to the graveyard.`); } }
@@ -5724,6 +5726,8 @@ const Arena = (() => {
           // "return it ... transformed": it comes back with its back face up (CR 712.14); a card with no back face stays put (CR 712.14b)
           if (op.transformed) { if (f.card.isToken || !(hasBackFace(f.card) || f.card.sid)) { log(`${nm(f.card)} has no back face, so it stays where it is.`); return; } f.card.flipped = true; }
           moveCard(o.uid, op.owner ? (f.card.owner || f.seat) : ctx.controller, 'battlefield', { tapped: !!op.tapped });
+          // Persist: "with a -1/-1 counter on it": it enters with the counter (CR 614.1c, 122.6)
+          if (op.withCounter) { const x = cardByUid(o.uid); const fx2 = x && findCard(o.uid); if (x && fx2 && fx2.zone === 'battlefield') fxCountersLocal(x, op.withCounter.kind, op.withCounter.n); }
           if (op.transformed) { const x = cardByUid(o.uid); if (x) { x.flipped = true; log(`${escapeHtml(f.card.name)} returned transformed as <strong>${escapeHtml(faceOf(x).name || 'its back face')}</strong>.`); } }
         });
         return;
@@ -8779,6 +8783,9 @@ const Arena = (() => {
     if (seat === 'me' && state.mode === 'mp' && fxOn()) mpSend('fx', { op: 'searched' });
     const label = typeof spec === 'string' ? spec : (spec && spec.filter);
     let pool = lib.filter(c => fxSpecOk(c, spec));
+    // Aven Mindcensor: "if an opponent would search a library, that player searches the top four cards of that library instead" (CR 701.19b)
+    const censorN = fxOn() ? fxOppsOf(seat).reduce((m, s2) => P(s2).zones.battlefield.reduce((m2, x) => { if (x.faceDown) return m2; const st = ((fxOf(x) || {}).statics || []).find(z => z.searchTopN); return st ? Math.min(m2, st.searchTopN) : m2; }, m), Infinity) : Infinity;
+    if (censorN < Infinity) { const top = new Set(lib.slice(0, censorN).map(c => c.uid)); pool = pool.filter(c => top.has(c.uid)); log(`Only the top ${censorN} cards of ${pposs(seat)} library are searched.`); }
     // Finale of Devastation: "search your library and/or graveyard"
     if (spec && spec.alsoGrave) pool = pool.concat(P(seat).zones.graveyard.filter(c => fxSpecOk(c, spec)));
     // Opposition Agent: its controller makes the choices, and every card found is exiled for them to play
@@ -8893,6 +8900,8 @@ const Arena = (() => {
     if (cond.lostLifeTurn && !(p && p.lossTurn === state.turn)) return false;
     if (cond.blessing != null) { const sc = cardByUid(ctx.srcUid); const sf = sc && fxOf(sc); fxBlessCheck(ctx.controller, !!(sf && sf.ascend)); if (!!(p && p.blessed) !== cond.blessing) return false; }
     if (cond.oppMonarch && !fxOppsOf(ctx.controller).some(s => P(s) && P(s).monarch)) return false;
+    // Defense of the Heart: some one opponent controls enough of them
+    if (cond.oppCount) { if (!fxOppsOf(ctx.controller).some(o => fxCardsOf(fxGroup(cond.oppCount, Object.assign({}, ctx, { controller: o }))).length >= (cond.min || 1))) return false; }
     if (cond.oppMoreLands) { const lands = (s) => (P(s) ? P(s).zones.battlefield : []).filter(c => typesOf(c).isLand).length; const mine = lands(ctx.controller); if (!fxOppsOf(ctx.controller).some(s => lands(s) > mine)) return false; }
     if (cond.xMin != null && (ctx.x || 0) < cond.xMin) return false;
     if (cond.geLib && fxAmount(cond.geLib, ctx) < (p ? p.zones.library.length : 0)) return false;
