@@ -593,9 +593,10 @@ async function suiteRules(browser, base, r) {
     assert(await choosing(), 'no target prompt');
     await page.locator(`.seat-me .card[data-uid="${b}"]`).click(); await wait(page, 300);
     await settle(); await wait(page, 500);
-    const toks = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.isToken && c.name === 'Grizzly Bears').map(c => ({ kws: c.eotKws || [], p: c.power })));
+    // "except it has haste" is part of the copy's own text for as long as it exists (CR 707.9b), not an until-end-of-turn bonus
+    const toks = await page.evaluate(() => Arena._state().players.me.zones.battlefield.filter(c => c.isToken && c.name === 'Grizzly Bears').map(c => ({ uid: c.uid, haste: !!(Arena._types(c.uid) || {}).haste, p: c.power })));
     assert(toks.length === n0 + 1, 'no token copy: ' + JSON.stringify(toks));
-    assert(toks[toks.length - 1].kws.includes('haste'), 'the copy has no haste');
+    assert(toks[toks.length - 1].haste, 'the copy has no haste');
     const sac = await page.evaluate(() => (Arena._state().fxDelayed || []).some(d => d.ops.some(o => o.op === 'sacRef')));
     assert(sac, 'no end-step sacrifice waiting');
   });
