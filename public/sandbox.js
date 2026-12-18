@@ -5764,7 +5764,10 @@ const Arena = (() => {
           if (isLocalSeat(fxCtrlOf(o.uid)) && !op.noRegen && fxTryRegen(c)) return;
           // last known information for "you gain life equal to its toughness" (CR 608.2h)
           if (!typesOf(c).hasIndestructible) { ctx.destroyedN = (ctx.destroyedN || 0) + 1; ctx.destroyedTough = Math.max(0, +((effectivePT(c) || {}).toughness) || 0); }
+          const dSeat = fxCtrlOf(o.uid);
           fxMoveTo(o, 'graveyard', op.noRegen ? { noRegen: 1 } : {});
+          // Terastodon: which controllers had a permanent put into a graveyard this way
+          { const nf = findCard(o.uid); if (!isLocalSeat(dSeat) || (nf && nf.zone === 'graveyard')) (ctx.destroyedGy || (ctx.destroyedGy = [])).push(dSeat); }
         });
         return;
       case 'exile': {
@@ -7342,6 +7345,12 @@ const Arena = (() => {
         if (!pool.length || !fxHuman(seat)) return;
         const got = await fxPick({ title: `${ctx.srcName}: choose permanents to phase out`, sub: 'They phase out until your next untap step.', cards: pool.map(card => ({ card })), min: 0, max: pool.length, ok: 'Phase out' });
         ctx.found = got || [];
+        return;
+      }
+      case 'tokensDestroyed': {
+        // Terastodon: each permanent's controller gets the tokens (CR 608.2h)
+        const per = {}; (ctx.destroyedGy || []).forEach(s2 => { if (s2) per[s2] = (per[s2] || 0) + 1; });
+        for (const [s2, k] of Object.entries(per)) await fxRunOp0({ op: 'tokens', amt: { n: k * Math.max(1, fxAmount(op.amt || { n: 1 }, ctx)) }, def: op.def, tapped: op.tapped, who: { seatList: [s2] } }, ctx);
         return;
       }
       case 'loseGame': {
@@ -9345,6 +9354,7 @@ const Arena = (() => {
       if (!Object.values(state.players).some(q => q.zones.battlefield.some(x => x.attachedTo === c.uid && re.test(faceOf(x).typeLine || x.typeLine || '')))) return false;
     }
     if (cond.kicked) { const c = cardByUid(ctx.srcUid); if (!ctx.kicked && !(c && c.kicked)) return false; }
+    if (cond.costDiscNonland) { const c = cardByUid(ctx.srcUid); if (!(c && (c.costDisc || []).includes('nonland'))) return false; }
     if (cond.altPaid && !ctx.altPaid) return false;
     if (cond.notRenowned) { const c = cardByUid(ctx.srcUid); if (c && c.renowned) return false; }
     if (cond.castFrom && ctx.fromZone !== cond.castFrom) return false;
@@ -10149,6 +10159,8 @@ const Arena = (() => {
     // everything is chosen: the spell is cast
     if (seat === 'me') checkpoint(`Cast ${c.name}`);
     (extra._sac || []).forEach(u => { const x = cardByUid(u); moveCard(u, (x && x.owner) || seat, 'graveyard', { silent: true }); if (x) log(`${pname(seat)} sacrificed ${nm(x)}.`); fxSacrificed(seat, x); });
+    // Grab the Prize: remember what kind of card paid the additional cost
+    c.costDisc = (extra._discard || []).map(u => cardByUid(u)).filter(Boolean).map(x => typesOf(x).isLand ? 'land' : 'nonland');
     (extra._discard || []).forEach(u => moveCard(u, seat, 'graveyard', { silent: true }));
     fxDiscarded(seat, extra._discard);
     if (extra._altExile) { const x = cardByUid(extra._altExile); moveCard(extra._altExile, seat, 'exile', { silent: true }); if (x) log(`${pname(seat)} exiled ${nm(x)} to cast ${nm(c)}.`); }
@@ -10719,9 +10731,10 @@ const Arena = (() => {
     if (tg === null) return;
     let discards = [];
     if (cost.discard) {
-      const pool = P(seat).zones.hand;
-      if (pool.length < cost.discard) { toast(`You need ${cost.discard} card${cost.discard === 1 ? '' : 's'} in hand to discard.`, 'warn'); return; }
-      const got = await fxPick({ title: `${name}: discard ${cost.discard === 1 ? 'a card' : cost.discard + ' cards'}`, cards: pool.map(card => ({ card })), min: cost.discard, max: cost.discard, ok: 'Discard' });
+      const pool = P(seat).zones.hand.filter(x => !cost.discardKind || (cost.discardKind === 'nonland' ? !typesOf(x).isLand : fxMatches(x, cost.discardKind)));
+      const what = cost.discardKind ? `${cost.discardKind} card` : 'card';
+      if (pool.length < cost.discard) { toast(`You need ${cost.discard === 1 ? (/^[aeiou]/.test(what) ? 'an ' : 'a ') + what : cost.discard + ' ' + what + 's'} in hand to discard.`, 'warn', '602.2b'); return; }
+      const got = await fxPick({ title: `${name}: discard ${cost.discard === 1 ? (/^[aeiou]/.test(what) ? 'an ' : 'a ') + what : cost.discard + ' cards'}`, cards: pool.map(card => ({ card })), min: cost.discard, max: cost.discard, ok: 'Discard' });
       if (!got) return;
       discards = got;
     }

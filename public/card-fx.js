@@ -541,6 +541,8 @@
     t = String(t || '').trim();
     // Play with Fire: "if a player is dealt damage this way, scry 1"
     if (/^a player is dealt damage this way$/.test(t)) return { dealtPlayer: true };
+    // Grab the Prize: the card discarded to pay the additional cost
+    if (/^the discarded card wasn't a land card$/.test(t)) return { costDiscNonland: true };
     let m;
     if (/^it was a creature$/.test(t)) return { evWasCreature: true };
     if (/^you (?:win|won) the flip$/.test(t)) return { flipWon: true };
@@ -1891,6 +1893,8 @@
         const own = /^(?:its|that creature's) (power|toughness)$/.exec(m0[1]);
         const ti = ts && !tw && new Set(ts).size === 1 ? +ts[0].slice(2) : !ts && tw && tw.length === 1 && /^(?:another )?target creature\b/.test(head) ? eff.targets.length : null;
         if (own && ti != null) xIs = { [own[1] === 'power' ? 'powerOf' : 'toughnessOf']: { t: ti } };
+        // Disciple of Bolas: "sacrifice another creature. you gain x life and draw x cards, where x is that creature's power" (last known information, CR 608.2h)
+        else if (/^that creature's power$/.test(m0[1]) && !ts && !tw && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'sacrifice' && eff.ops[eff.ops.length - 1].who && eff.ops[eff.ops.length - 1].who.you) xIs = { sacrificedPower: true };
         else xIs = readCount(m0[1], ctx);
         if (!xIs) { eff.unparsed.push(raw); continue; } s = s.slice(0, m0.index);
       }
@@ -1908,6 +1912,16 @@
         if (cond && condOps(cond, m0[1].replace(/^(that creature|it) also /, '$1 '), eff, ctx)) continue;
       }
       if ((m0 = /^if it's a land card, (?:that player|you|they) puts? it into (?:their|your) hand$/.exec(s)) && ctx._top) { ctx._top.ifLand = 'hand'; continue; }
+      // Terastodon: "for each permanent put into a graveyard this way, its controller creates a 3/3 green elephant creature token"
+      if ((m0 = /^for each (?:permanent|creature|land) put into a graveyard this way, its controller creates (.+)$/.exec(s)) && eff.ops.some(o => o.op === 'destroy')) {
+        const sub = subOps('create ' + m0[1], ctx); const tk = sub && sub.length === 1 && sub[0].op === 'tokens' ? sub[0] : null;
+        if (tk) { eff.ops.push({ op: 'tokensDestroyed', amt: tk.amt, def: tk.def, tapped: !!tk.tapped }); continue; }
+      }
+      // Pawn of Ulamog, Kozilek's Predator: "it has \"sacrifice this token: add {c}.\"" gives the token just made that ability
+      if ((m0 = /^(?:it has|they have) "([^"]+)"$/.exec(s)) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'tokens' && eff.ops[eff.ops.length - 1].def && !eff.ops[eff.ops.length - 1].def.oracle) {
+        const q = m0[1].replace(/~/g, 'this token').replace(/\{([a-z0-9/]+)\}/g, (w, x) => '{' + x.toUpperCase() + '}').replace(/(^|: |\. )([a-z])/g, (w, a, b) => a + b.toUpperCase());
+        eff.ops[eff.ops.length - 1].def = Object.assign({}, eff.ops[eff.ops.length - 1].def, { oracle: q }); continue;
+      }
       // Noxious Gearhulk: "if a creature is destroyed this way, you gain life equal to its toughness"
       // Orzhov Charm, Dread Slaver-style: "you lose life equal to its toughness" after destroying or exiling the target
       if ((m0 = /^you (lose|gain) life equal to (?:its|that creature's) (power|toughness)$/.exec(s))) { const lo = [...eff.ops].reverse().find(o => (o.op === 'destroy' || o.op === 'exile' || o.op === 'bounce') && o.to && o.to.t != null); if (lo) { eff.ops.push({ op: m0[1] === 'lose' ? 'loseLife' : 'gainLife', who: { you: true }, amt: { [m0[2] === 'power' ? 'powerOf' : 'toughnessOf']: { t: lo.to.t } } }); continue; } }
@@ -2354,6 +2368,8 @@
       else if (/^pay (\d+) life$/.test(part)) c.life = +/(\d+)/.exec(part)[1];
       else if (/^discard (a|one|two|three|four|five) cards?$/.test(part)) c.discard = num(/discard (\w+)/.exec(part)[1]);
       else if (/^discard ~$/.test(part)) c.discardSelf = true;
+      // Fauna Shaman, Tortured Existence: "discard a creature card"
+      else if (/^discard an? (creature|land|artifact|enchantment|instant|sorcery|planeswalker|nonland|legendary) card$/.test(part)) { c.discard = 1; c.discardKind = /^discard an? (\w+)/.exec(part)[1]; }
       // Mines of Moria: "exile three cards from your graveyard" (CR 118.3)
       else if (/^exile (a|one|two|three|four|five|six|seven|eight) (?:other )?(?:(artifact|creature|land|instant|sorcery|enchantment|instant and\/or sorcery) )?cards? from your graveyard$/.test(part)) { const r = /^exile (\w+) (?:other )?(?:(artifact|creature|land|instant|sorcery|enchantment|instant and\/or sorcery) )?card/.exec(part); c.exileGy = { n: num(r[1]), filter: r[2] || null }; }
       else if (/^pay life equal to the number of colors in your commanders?'? color identity$/.test(part)) c.lifeCmdColors = true;
