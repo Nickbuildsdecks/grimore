@@ -17,6 +17,7 @@ const RANK = { full: 0, partial: 1, manual: 2 };
 const tally = { full: 0, partial: 0, manual: 0 };
 const groups = {};
 const unparsed = new Map();
+const shapeCards = new Map();   // shape -> [rank, card name] (names only, to pick which cards to look up next)
 const byRank = [];
 function bump(g, st) { const o = groups[g] = groups[g] || { cards: 0, auto: 0, none: 0, assist: 0, manual: 0 }; o.cards++; o[st]++; }
 function shape(t) {
@@ -41,7 +42,7 @@ for (const c of real) {
       if (n.status === 'manual' || n.status === 'assist') gaps.push(g + ' ' + n.status);
       if (n.status === 'manual' || n.status === 'assist') {
         const texts = n.effect && n.effect.unparsed && n.effect.unparsed.length ? n.effect.unparsed : [n.text];
-        for (const t of texts) { const k = shape(String(t)); unparsed.set(k, (unparsed.get(k) || 0) + 1); }
+        for (const t of texts) { const k = shape(String(t)); unparsed.set(k, (unparsed.get(k) || 0) + 1); const sc = shapeCards.get(k) || []; sc.push([c.edhrec_rank || 1e9, c.name]); shapeCards.set(k, sc); }
       }
     }
   }
@@ -55,7 +56,7 @@ console.log(`CARD AUDIT: ${total} cards`);
 console.log(`  plays itself (full):   ${tally.full} (${pct(tally.full, total)})`);
 console.log(`  partly (assisted):     ${tally.partial} (${pct(tally.partial, total)})`);
 console.log(`  by hand (manual):      ${tally.manual} (${pct(tally.manual, total)})`);
-for (const top of [100, 500, 1000, 5000]) {
+for (const top of [100, 500, 1000, 2000, 3000, 5000]) {
   const s = byRank.slice(0, top); const f = s.filter(x => x[1] === 'full').length, p = s.filter(x => x[1] === 'partial').length;
   console.log(`  top ${top} by EDHREC play: full ${pct(f, top)}, partial ${pct(p, top)}, manual ${pct(top - f - p, top)}`);
 }
@@ -65,6 +66,8 @@ Object.entries(groups).sort((a, b) => b[1].cards - a[1].cards).slice(0, 90).forE
 });
 console.log('\nTOP NOT-YET-AUTOMATED TEXT SHAPES:');
 [...unparsed.entries()].sort((a, b) => b[1] - a[1]).slice(0, process.argv.includes('--samples') ? 200 : 80).forEach(([k, n]) => console.log(`  ${String(n).padStart(5)}  ${k}`));
+console.log('\nMOST-PLAYED CARDS FOR EACH OF THE TOP 40 SHAPES (names only):');
+[...unparsed.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40).forEach(([k, n], i) => { const names = [...new Set((shapeCards.get(k) || []).sort((a, b) => a[0] - b[0]).map(x => x[1]))].slice(0, 5); console.log(`  shape ${i + 1} (${n}): ${names.join(' | ')}`); });
 console.log('\nTOP 250 MOST-PLAYED CARDS NOT FULLY AUTOMATED (with the kind of ability that is not):');
 byRank.filter(x => x[1] !== 'full').slice(0, 250).forEach(x => console.log(`  #${x[0]} ${x[2]} (${x[1]}) [${x[3].join('; ')}]`));
 // structure only (no card text): which ops and statuses a few named cards parse to, to find gaps that tests with hand-typed text miss
