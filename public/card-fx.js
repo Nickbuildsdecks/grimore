@@ -1866,6 +1866,9 @@
       if (/^when that token leaves the battlefield, put the exiled card into your hand$/.test(s) && eff.ops.some(o => o.op === 'exileTop') && eff.ops.some(o => o.op === 'tokens')) { eff.ops.push({ op: 'delayed', when: 'ltb', watch: { created: true }, ops: [{ op: 'bounce', to: { exiled: true } }] }); continue; }
       // Coveted Jewel: "that player draws three cards and gains control of ~. it untaps."
       { const gj = new RegExp(`^that player draws (${NUM}) cards? and gains control of ~$`).exec(s); if (gj && ctx.thatPlayer === 'caster') { eff.ops.push({ op: 'draw', who: { caster: true }, amt: amount(gj[1], ctx) }, { op: 'giveControl', to: 'caster' }); ctx.last = 'self'; continue; } }
+      // Alexios: "that player gains control of ~, untaps it, and puts a +1/+1 counter on it" (the upkeep's active player)
+      if (/^that player gains control of ~, untaps it, and puts a \+1\/\+1 counter on it$/.test(s) && ctx.thatPlayer === 'caster') { eff.ops.push({ op: 'giveControl', to: 'active', untap: true, counter: '+1/+1' }); ctx.last = 'self'; continue; }
+      if (/^it gains haste until end of turn$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'giveControl' && eff.ops[eff.ops.length - 1].to === 'active') { eff.ops[eff.ops.length - 1].haste = true; continue; }
       if (/^(?:it|~) untaps$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'giveControl') { eff.ops[eff.ops.length - 1].untap = true; continue; }
       // Heat Shimmer, Twinflame: "that token gains haste" / "those tokens gain haste" (no duration: it lasts, CR 611.2a)
       if (/^(?:that token|those tokens|the tokens?) gains? haste$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'copyToken') { eff.ops[eff.ops.length - 1].haste = true; ctx.last = 'created'; continue; }
@@ -2169,6 +2172,8 @@
     // Hollowmurk Siege: any kind of counter on a creature you control
     [/^an? counter is put on an? creature you control$/, () => ({ event: ['counterAdded'], filter: { mine: true, creature: true, anyKind: true } })],
     [/^one or more ([a-z+\-/0-9]+) counters are put on a creature you control$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[1], mine: true, creature: true } })],
+    // All Will Be One: any counters you put on any permanent or player, once for each object (CR 122.6)
+    [/^you put one or more counters on a permanent or player$/, () => ({ event: ['counterPut'] })],
     [/^you put one or more \+1\/\+1 counters on a creature you control$/, () => ({ event: ['counterAdded'], filter: { kind: '+1/+1', mine: true, creature: true } })],
     [/^(another |~ or another |an? )?(nontoken )?(creature or artifact|artifact or creature|artifact|enchantment|land|permanent|nonland permanent) you control is put into a graveyard from the battlefield$/, (m) => ({ event: ['permToGy'], filter: { kind: { 'creature or artifact': '(?:creature|artifact)', 'artifact or creature': '(?:creature|artifact)', 'nonland permanent': '(?:creature|artifact|enchantment|planeswalker|battle)' }[m[3]] || (m[3] === 'permanent' ? null : m[3]), other: m[1] === 'another ', nontoken: !!m[2], ctrl: 'you' } })],
     // Tarrian's Soulcleaver: anyone's artifact or creature
@@ -2423,7 +2428,7 @@
     if (trig.event.includes('activate')) effHint = Object.assign({}, effHint || {}, { actEv: true });   // "copy that spell": the spell that was cast
     if (trig.batch) effHint = Object.assign({}, effHint || {}, { batchEv: true });
     if (trig.filter && trig.filter.toYou) effHint = Object.assign({}, effHint || {}, { last: 'ev' });
-    if (trig.event.includes('counterAdded')) effHint = Object.assign({}, effHint || {}, { evAmt: true });
+    if (trig.event.includes('counterAdded') || trig.event.includes('counterPut')) effHint = Object.assign({}, effHint || {}, { evAmt: true });
     if (trig.event.includes('toGraveSelf')) effHint = Object.assign({}, effHint || {}, { selfGy: true });   // Vigor: "it" is the card in the graveyard   // "them": the batch of cards that triggered it
     const eff = parseEffect(body, null, effHint);
     // a triggered "add {G}{G}": the table keeps no mana pool, so the trigger tells its controller what to add (CR 605.5b)
@@ -2631,6 +2636,9 @@
     if (/^if ~ would enter(?: the battlefield)?, you may discard a land card instead\. if you do, put ~ onto the battlefield\. if you don't, put it into its owner's graveyard$/.test(line)) return { kind: 'static', text: line, moxDiamond: true, status: 'auto' };
     // Fierce Guardianship, Deflecting Swat: free when you control a commander (mana is paid by hand)
     if (/^if you control a commander, you may cast (?:~|this spell) without paying its mana cost$/.test(line)) return { kind: 'static', text: line, freeIfCommander: true, status: 'none' };
+    // Valgavoth, Terror Eater: an opponent's card that you didn't control is exiled instead, and you may play it during your turn for life (CR 614.1a, 607.2a, 118.9)
+    if (/^if a card you didn't control would be put into an opponent's graveyard from anywhere, exile it instead$/.test(line)) return { kind: 'static', text: line, valgaExile: true, status: 'auto' };
+    if (/^during your turn, you may play cards exiled with ~\. if you cast a spell this way, pay life equal to its mana value rather than pay its mana cost$/.test(line)) return { kind: 'static', text: line, playExiledWith: { yourTurn: true, life: true }, status: 'auto' };
     // Rest in Peace, Leyline of the Void, Dauthi Voidwalker: a replacement effect on the way to a graveyard (CR 614.1a)
     if ((m = /^if a card(?: or token)? would be put into (a|an opponent's) graveyard from anywhere, (?:exile it instead|instead exile it with a void counter on it)$/.exec(line))) return { kind: 'static', text: line, graveExile: { who: m[1] === 'a' ? 'all' : 'opp', counter: /void counter/.test(line) ? 'void' : null }, status: 'auto' };
     // The Darkness Crystal, Kalitas: an opponent's nontoken creature is exiled instead of dying (CR 614.1a), so it never dies
@@ -2985,6 +2993,16 @@
     // unleash (CR 702.98): you may have it enter with a +1/+1 counter; it can't block while it has one
     if (/^unleash$/.test(line) || /^you may have ~ enter(?: the battlefield)? with a \+1\/\+1 counter on it\. it can't block as long as it has a \+1\/\+1 counter on it$/.test(line)) return { kind: 'static', text: line, unleash: true, self: { cantBlockIfCounter: true }, status: 'auto' };
     if (/^~ attacks each (?:combat|turn) if able$/.test(line)) return { kind: 'static', text: line, self: { mustAttack: true }, status: 'auto' };
+    // Marvin, Murderous Mimic: "~ has all activated abilities of creatures you control that don't have the same name as ~"
+    if (/^~ has all activated abilities of creatures you control that don't have the same name as ~$/.test(line)) return { kind: 'static', text: line, mimicActs: { from: 'myCreatures', notSameName: true }, status: 'auto' };
+    // Necrotic Ooze: "as long as ~ is on the battlefield, it has all activated abilities of all creature cards in all graveyards"
+    if (/^(?:as long as ~ is on the battlefield, it|~) has all activated abilities of all creature cards in all graveyards$/.test(line)) return { kind: 'static', text: line, mimicActs: { from: 'allGraveyards' }, status: 'auto' };
+    // Alexios, Deimos of Kosmos: "~ attacks each combat if able, can't be sacrificed, and can't attack its owner"
+    { const sl = /^~ (attacks each combat if able|can't be sacrificed|can't attack its owner)(?:(?:,| and|, and) (attacks each combat if able|can't be sacrificed|can't attack its owner))*$/.test(line) ? line.slice(2).split(/, and |, | and /) : null;
+      if (sl && sl.every(x => /^(attacks each combat if able|can't be sacrificed|can't attack its owner)$/.test(x))) {
+        const self = {}; sl.forEach(x => { if (/^attacks/.test(x)) self.mustAttack = true; else if (/sacrificed/.test(x)) self.noSac = true; else self.noAtkOwner = true; });
+        return { kind: 'static', text: line, self, status: 'auto' };
+      } }
     // Control Magic, Mind Control: "you control enchanted creature" for as long as the Aura stays on it (CR 613.1b, 303.4)
     if (/^you control enchanted (?:creature|permanent|artifact|land|planeswalker)$/.test(line)) return { kind: 'static', text: line, controlAttached: true, status: 'auto' };
     // Sea Serpent: "~ can't attack unless defending player controls an Island" (CR 508.1c)
