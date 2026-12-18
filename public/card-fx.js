@@ -195,6 +195,8 @@
     ['opponent', ['opponent']], ['spell', ['spell']], ['battle', ['battle']], ['card', ['card']],
   ];
   const POST = [
+    // Siren Stormtamer, Spellskite-style: "spell or ability that targets you or a creature you control"
+    [/^ that targets (you or a creature you control|you or another creature you control|a creature you control|you)(?= |$)/, (s, m) => { s.targetsYour = /^you or/.test(m[1]) ? 'youOrCreature' : m[1] === 'you' ? 'you' : 'creature'; }],
     [/^ tokens?(?= |$)/, (s) => { if (!s.adj.includes('token')) s.adj.push('token'); }],
     [/^ you control/, (s) => { s.ctrl = 'you'; }],
     [/^ you don't control/, (s) => { s.ctrl = 'opp'; }],
@@ -722,6 +724,8 @@
       return [{ op: 'fight', a, b }];
     }],
     // destroy / exile / bounce
+    // Cleansing Nova, Bane of Progress: "destroy all artifacts and enchantments" is one destruction of each kind (CR 701.8)
+    [/^(destroy|exile) all (artifacts|creatures|enchantments|planeswalkers|lands|battles)(?:, (artifacts|creatures|enchantments|planeswalkers|lands|battles),)? and (artifacts|creatures|enchantments|planeswalkers|lands|battles)$/, (m) => [m[2], m[3], m[4]].filter(Boolean).map(k => ({ op: m[1], to: { group: { each: k.replace(/s$/, ''), adj: [] } } }))],
     [/^destroy (.+?)(?:\. (?:it|they) can't be regenerated)?$/, (m, ctx) => { const parts = m[1].split(/(?:,? and |, )(?=@t)/); const ops = []; for (const p of parts) { const r = readRef(p, ctx); if (!r) return null; ops.push({ op: 'destroy', to: r }); } return ops; }],
     [/^exile (.+?)(?: until .*)?$/, (m, ctx) => {
       if (/ until /.test(m[0]) || /top|library|hand|from your graveyard$|cards? from/.test(m[1])) return null;
@@ -1217,7 +1221,10 @@
     [/^(defending player|each opponent|@t\d+|you) reveals? the top card of (?:their|your) library$/, (m, ctx) => { const who = readRef(m[1], ctx); if (!who) return null; const op = { op: 'revealTop', who }; ctx._top = op; ctx.last = 'revealedTop'; return [op]; }],
     [/^if it's a land card, (?:that player|you|they) puts? it into (?:their|your) hand$/, (m, ctx) => { if (!ctx._top) return null; ctx._top.ifLand = 'hand'; return []; }],
     [/^add (?:\{[^}]+\})+(?: or (?:\{[^}]+\})+)*$|^add (?:one|two|three|x) mana .*$/, () => [{ op: 'mana' }]],
-    [/^(@t\d+|you|each player|each opponent) loses? half (?:their|your) life, rounded up$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'loseLife', who: w, amt: { halfLife: true } }] : null; }],
+    [/^scapeshift$/, () => [{ op: 'scapeshift' }]],
+    [/^each player gains control of all creatures they own$/, () => [{ op: 'homeward' }]],
+    [/^(@t\d+|target player) peers into the abyss$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: w, amt: { halfLib: true } }, { op: 'loseLife', who: w, amt: { halfLife: true } }] : null; }],
+    [/^(@t\d+|that player|you|each player|each opponent) loses? half (?:their|your) life, rounded up$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'loseLife', who: w, amt: { halfLife: true } }] : null; }],
     // Splendid Reclamation, Living Death-style mass returns from your own graveyard (CR 400.7)
     [/^return all (land|creature|artifact|enchantment|permanent) cards from your graveyard to the battlefield( tapped)?$/, (m) => [{ op: 'gyAllToBf', kind: m[1], tapped: !!m[2] }]],
     [/^transform ~$/, () => [{ op: 'transform' }]],
@@ -1465,6 +1472,10 @@
     if (/^you may sacrifice an artifact, creature, enchantment, land, or planeswalker\. if you do, each opponent may sacrifice a permanent (?:of their choice |they control )?that shares a card type with it\. for each opponent who doesn't, that player loses 2 life and you draw a card$/.test(whole)) sents.splice(0, sents.length, 'braids');
     // Ezuri's Predation: one token for each creature the opponents control, and each token fights a different one of them
     { const ez = /^for each creature (?:your opponents control|an opponent controls), (create an? [^.]+? creature token)\. each of those tokens fights a different one of those creatures$/.exec(whole); if (ez) sents.splice(0, sents.length, 'predation ' + ez[1]); }
+    // Peer into the Abyss: each half is counted for that player and rounded up
+    { const pa = /^(target player|@t\d+) draws cards equal to half the number of cards in their library and loses half their life\. round up each time$/.exec(whole); if (pa) sents.splice(0, sents.length, `${pa[1]} peers into the abyss`); }
+    // Scapeshift: the number sacrificed sets how many lands are found
+    if (/^sacrifice any number of lands\. search your library for up to that many land cards, put them onto the battlefield tapped, then shuffle$/.test(whole)) sents.splice(0, sents.length, 'scapeshift');
     // Torment of Hailfire: one repeated choice for each opponent
     { const tm = /^repeat the following process x times\. each opponent loses (\d+) life unless that player sacrifices a nonland permanent(?: of their choice)? or discards a card$/.exec(whole); if (tm) sents.splice(0, sents.length, 'punish x ' + tm[1]); }
     // Dauthi Voidwalker: in a live game the card sits on its owner's screen, so that case is by hand

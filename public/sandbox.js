@@ -5042,9 +5042,15 @@ const Arena = (() => {
     });
     if (spec.kinds.includes('spell') || spec.kinds.includes('ability')) state.stack.forEach(s => {
       if (s.card.uid === srcUid || (s.ability && !spec.kinds.includes('ability'))) return;
+      if (spec.targetsYour && !fxStackTargetsYour(s, forSeat, spec.targetsYour)) return;
       if (FX.targetOk(spec, fxStackObj(s, forSeat), x)) out.push({ kind: 'card', uid: s.card.uid, seat: s.controller, zone: 'stack' });
     });
     return out;
+  }
+  // Siren Stormtamer: does this spell or ability target you, or a creature you control? (one from another table is taken on trust)
+  function fxStackTargetsYour(s, seat, how) {
+    const tg = s.fx && s.fx.targets; if (!tg) return !!s.remote || !!(P(s.controller) && P(s.controller).isRemote);
+    return tg.some(l => (l || []).some(o => (o.kind === 'player' ? how !== 'creature' && o.seat === seat : how !== 'you' && (() => { const f = findCard(o.uid); return f && f.zone === 'battlefield' && f.seat === seat && typesOf(f.card).isCreature; })())));
   }
   // a stack object as targeting sees it: a spell, or an activated or triggered ability (CR 113.1a)
   function fxStackObj(s, forSeat) {
@@ -5330,6 +5336,7 @@ const Arena = (() => {
     if (a.lifeLost) return ctx.lifeLost || 0;
     if (a.roll) return ctx.roll || 0;
     if (a.halfLife) return null;                 // per player, see loseLife
+    if (a.halfLib) return null;                  // per player, see draw
     const pow = a.powerOf || a.toughnessOf;
     if (pow) {
       const objs = fxRef(pow, ctx);
@@ -5821,7 +5828,8 @@ const Arena = (() => {
         return;
       case 'draw':
         for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
-          let n = fxAmount(op.amt, ctx);
+          // Peer into the Abyss: half the cards in that player's own library, rounded up
+          let n = op.amt && op.amt.halfLib ? Math.ceil((P(o.seat).isRemote ? (P(o.seat).libraryCount || 0) : P(o.seat).zones.library.length) / 2) : fxAmount(op.amt, ctx);
           if (op.may) {
             // "that player may draw": their choice; a remote player is asked on their own screen
             if (!isLocalSeat(o.seat)) { fxRemote(o, 'drawMay', { n, by: str(ctx.srcName, 60) }); continue; }
@@ -5833,6 +5841,25 @@ const Arena = (() => {
           else drawCard(o.seat, n, { noCheckpoint: true });
         }
         return;
+      case 'scapeshift': {
+        // "sacrifice any number of lands. search your library for up to that many land cards, put them onto the battlefield tapped"
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const lands = P(seat).zones.battlefield.filter(c => typesOf(c).isLand);
+        let uids = [];
+        if (fxHuman(seat)) { if (lands.length) uids = (await fxPick({ title: `${escapeHtml(ctx.srcName)}: sacrifice any number of lands`, cards: lands.map(c => ({ card: c })), min: 0, max: lands.length, ok: 'Sacrifice' })) || []; }
+        else { const libLands = P(seat).zones.library.filter(c => typesOf(c).isLand).length; uids = lands.slice(0, Math.min(lands.length, libLands)).map(c => c.uid); }
+        uids.forEach(u => { const c = cardByUid(u); if (!c) return; moveCard(u, c.owner || seat, 'graveyard', { silent: true }); log(`${pname(seat)} sacrificed ${nm(c)}.`); fxSacrificed(seat, c); });
+        if (uids.length) await fxSearchLocal(seat, { filter: 'land' }, 'battlefield', true, uids.length, true);
+        else log(`${pname(seat)} sacrificed no lands, so nothing is found.`);
+        shuffleLibrary(seat, true);
+        return;
+      }
+      case 'homeward': {
+        const n = fxHomewardLocal();
+        if (state.mode === 'mp') mpSend('fx', { op: 'homeward' });
+        if (!n && state.mode !== 'mp') log('Every creature is already with its owner.');
+        return;
+      }
       case 'echoDone': { const f = findCard(ctx.srcUid); if (f && f.zone === 'battlefield') f.card.echoDone = true; return; }
       case 'removeFromCombat': {
         // the creature stops attacking or blocking; it deals and is dealt no combat damage (CR 506.4)
@@ -8690,6 +8717,13 @@ const Arena = (() => {
     fxDirty();
   }
   // a borrowed permanent goes back to the player it came from (an effect ended, or Control Magic left)
+  // Homeward Path: "each player gains control of all creatures they own" (CR 108.4); this table gives back what it borrowed
+  function fxHomewardLocal() {
+    let n = 0;
+    Object.entries(state.players).forEach(([seat, p]) => { if (p.isRemote) return; p.zones.battlefield.slice().forEach(c => { if (c.borrowed && typesOf(c).isCreature && (c.owner || c.borrowed.from) !== seat) { fxGiveBack(c, p); n++; } }); });
+    if (n) { fxDirty(); requestRender(); }
+    return n;
+  }
   function fxGiveBack(c, p) {
     const b = c.borrowed;
     p.zones.battlefield.splice(p.zones.battlefield.indexOf(c), 1);
@@ -10857,6 +10891,7 @@ const Arena = (() => {
       if (P(slot)) P(slot).hexFrom = { turn: state.turn, colors: str(d.c, 5).replace(/[^WUBRG]/g, ''), all: !!d.a };
       return;
     }
+    if (d.op === 'homeward') { fxHomewardLocal(); return; }
     if (d.op === 'discarded') {
       (Array.isArray(d.k) ? d.k.slice(0, 20) : []).forEach(k => { k = String(k || ''); fxEvent('oppDiscard', { seat: slot, cr: k.includes('c'), ld: k.includes('l') }); });
       return;
