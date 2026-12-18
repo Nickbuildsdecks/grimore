@@ -507,6 +507,8 @@
     if (/^the number of cards in your hand$/.test(t)) return { hand: true };
     // converge (Painful Truths): the caster says how many colors of mana they spent, as it's cast
     if (/^the number of colors of mana spent to cast (?:this spell|~)$/.test(t)) return { colorsSpent: true };
+    // Consuming Aberration: "the number of cards in your opponents' graveyards"
+    if (/^the number of cards in your opponents' graveyards$/.test(t)) return { oppGyCards: true };
     // The Water Crystal: "the number of cards in your graveyard"
     if ((m = /^the number of (?:(creature|land|artifact|enchantment|instant|sorcery|permanent|instant and sorcery|instant and\/or sorcery|instant or sorcery) )?cards in your graveyard$/.exec(t))) return { gyCards: m[1] ? m[1].split(/ and\/or | and | or /) : true };
     if ((m = /^the number of cards in (their|that player's|target player's|@t\d+'s) hand$/.exec(t))) { const r = m[1] === 'their' || m[1] === "that player's" ? readRef('that player', ctx) : readRef(m[1].replace(/'s$/, ''), ctx); return r ? { handOf: r } : null; }
@@ -688,7 +690,7 @@
     if (/^you(?:'re| are) the monarch$/.test(t)) return { monarch: true };
     // Ocelot Pride, Sanguine Brushstroke-style: "if you gained life this turn", "if you lost life this turn"
     if (/^you gained life this turn$/.test(t)) return { gainedLifeTurn: true };
-    if ((m = /^you(?:'ve| have) gained (\d+) or more life this turn$/.exec(t))) return { gainedLifeN: +m[1] };
+    if ((m = /^you(?:'ve| have)? gained (\d+) or more life this turn$/.exec(t))) return { gainedLifeN: +m[1] };
     // dethrone, Scourge of the Throne: "it's attacking the player with the most life or tied for most life"
     if (/^it's attacking the player with the most life or tied for most life$/.test(t)) return { attackingMostLife: true };
     // Liberator: "the amount of mana spent to cast that spell is greater than ~'s power"
@@ -1110,6 +1112,8 @@
     [/^put all creature cards from all graveyards onto the battlefield under your control$/, () => [{ op: 'massReanimate', kind: 'creature' }]],
     [/^exile the top card of each (player|opponent)'s library$/, (m) => [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }]],
     [/^exile the top card of each (player|opponent)'s library, then you may cast any number of spells from among (?:(?:the )?cards exiled this way|those cards|them) without paying their mana costs$/, (m) => [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }, { op: 'castExiledFree' }]],
+    // Consuming Aberration: "each opponent reveals cards from the top of their library until they reveal a land card, then puts those cards into their graveyard"
+    [/^(each player|each opponent|target player|target opponent|@t\d+) millsuntilland$/, (m, ctx) => { const who = /^each/.test(m[1]) ? { group: { each: m[1] === 'each player' ? 'player' : 'opponent' } } : readRef(m[1], ctx); return who ? [{ op: 'millUntilLand', who }] : null; }],
     // Etali, Primal Conqueror: "each player exiles cards from the top of their library until they exile a nonland card"
     [/^harness ~$/, () => [{ op: 'harness' }]],
     [/^(each player|each opponent) exiles cards from the top of their library until they exile a nonland card$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileUntilEach', who: { group: { each: m[1] === 'each player' ? 'player' : 'opponent' } } }]; }],
@@ -1146,6 +1150,8 @@
       if (ctx._grave) { o.alsoGrave = true; ctx._grave = false; }
       return [o];
     }],
+    // Ugin, Eye of the Storms: "search your library for any number of colorless nonland cards, exile them, then shuffle"
+    [/^search your library for (?:(any number of) |up to (one|two|three|four|five) |a |an )?(.+?), exile (?:it|them|that card|those cards)(?:,? then shuffle)?$/, (m, ctx) => { const f = searchFilter(m[3]); if (!f) return null; ctx.last = 'exiled'; return [Object.assign({ op: 'search', amt: { n: m[1] ? 99 : m[2] ? num(m[2]) : 1 }, dest: 'exile', tapped: false }, f, m[1] ? { anyNumber: true } : {})]; }],
     [/^search your library for (?:a|an) (.+?)(?:, reveal it)? and-top$/, (m) => { const f = searchFilter(m[1]); return f ? [Object.assign({ op: 'search', amt: { n: 1 }, dest: 'top', shuffleFirst: true }, f)] : null; }],
     [/^(?:then )?if you control (\w+) or more lands, untap (?:that land|those lands|it)$/, (m) => [{ op: 'untapFound', cond: { count: [{ each: 'land', ctrl: 'you', adj: [] }], min: num(m[1]) } }]],
     [/^(?:then )?shuffle(?: your library)?$/, () => [{ op: 'shuffle' }]],
@@ -1195,6 +1201,7 @@
     [new RegExp(`^put (up to ${NUM}|${NUM}) of them on top of your library and the rest on the bottom of your library(?: in (any|a random) order)?$`), (m, ctx) => { if (!ctx.dig) return null; ctx.dig.take = { n: num(m[2] || m[3]), upTo: !!m[2], dest: 'top', filter: 'card' }; ctx.dig.rest = 'bottom'; if (m[4] === 'a random') ctx.dig.random = true; return []; }],
     [new RegExp(`^put (up to ${NUM}|${NUM}) of them on top of your library$`), (m, ctx) => { if (!ctx.dig) return null; ctx.dig.take = { n: num(m[2] || m[3]), upTo: !!m[2], dest: 'top', filter: 'card' }; return []; }],
     [/^ad nauseam$/, () => [{ op: 'adNauseam' }]],
+    [/^colossus loop$/, () => [{ op: 'putDrawLoop', filter: 'land', tapped: true }]],
     [/^void play$/, () => [{ op: 'voidPlay' }]],
     [/^scroll rack$/, () => [{ op: 'scrollRack' }]],
     [/^black gate evade (@t\d+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'evadeMostLife', to }] : null; }],
@@ -1384,7 +1391,8 @@
     [/^copy that ability$/, (m, ctx) => ctx.actEv ? [{ op: 'copySpell', to: { ev: true } }] : null],
     // Kiki-Jiki, Spark Double style token copies (CR 707.2)
     // Ocelot Pride: "for each token you control that entered this turn, create a token that's a copy of it"
-    [/^for each (token|creature token|artifact token) you control that entered(?: the battlefield)? this turn, create a token that's a copy of (?:it|that token)$/, (m, ctx) => { ctx.last = 'created'; return [{ op: 'copyToken', to: { group: { each: m[1] === 'creature token' ? 'creature' : m[1] === 'artifact token' ? 'artifact' : 'permanent', adj: ['token'], ctrl: 'you', enteredTurn: true } }, amt: { n: 1 } }]; }],
+    // Renewed Solidarity: "... token you control of the chosen type that entered this turn ..."
+    [/^for each (token|creature token|artifact token) you control( of the chosen type)? that entered(?: the battlefield)? this turn, create a token that's a copy of (?:it|that token)$/, (m, ctx) => { ctx.last = 'created'; const g = { each: m[1] === 'creature token' ? 'creature' : m[1] === 'artifact token' ? 'artifact' : 'permanent', adj: ['token'], ctrl: 'you', enteredTurn: true }; if (m[2]) g.subtype = '@chosen'; return [{ op: 'copyToken', to: { group: g }, amt: { n: 1 } }]; }],
     // Second Harvest: "for each token you control, create a token that's a copy of that permanent"
     [/^for each (?:token|creature token|artifact token) you control, create a token that's a copy of that (?:permanent|token|creature)$/, (m, ctx) => { const adj = ['token']; const each = /creature token/.test(m[0]) ? 'creature' : /artifact token/.test(m[0]) ? 'artifact' : 'permanent'; ctx.last = 'created'; return [{ op: 'copyToken', to: { group: { each, adj, ctrl: 'you' } }, amt: { n: 1 } }]; }],
     [new RegExp(`^create (?:${NUM}) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (@t\\d+|~|it|that creature|equipped creature|enchanted creature|enchanted artifact|enchanted permanent)(?:, except (?:it|they|the tokens?) (?:has|have) ((?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible)(?:(?:,|,? and) (?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible))*)(?: and (?:it isn't|they aren't) legendary)?|, except (?:it isn't|they aren't|the tokens? (?:isn't|aren't)) legendary(?: and (?:has|have) haste)?|, except (?:it's|they're) legendary|, except (?:it's an?|they're) (artifact|enchantment)s? in addition to (?:its|their) other types| that's tapped and attacking)?$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: amount(m[1], ctx) }; if (m[4]) op.addTypes = [m[4]]; if (/except (?:it's|they're) legendary$/.test(m[0])) op.legendary = true; if (m[3]) op.addKws = m[3].split(/,? and |, /).map(k => k.trim()).filter(Boolean); else if (/haste/.test(m[0])) op.haste = true; if (/(?:isn't|aren't) legendary/.test(m[0])) op.notLegendary = true; ctx.last = 'created'; return [op]; }],
@@ -1556,6 +1564,7 @@
   // split a sentence into clauses at ", then", "; ", " and " + verb
   const VERB = '(?:you |target |@t\\d+ |it |~ |each |that |its controller |they )?(?:draw|draws|create|put|return|exile|destroy|tap|untap|scry|surveil|gain|gains|lose|loses|search|shuffle|sacrifice|sacrifices|mill|mills|discard|discards|deal|deals|counter|investigate|transform|fight|fights)\\b';
   function clauses(s) {
+    s = s.replace(/^(each player|each opponent|target player|target opponent|@t\d+) reveals cards from the top of their library until they reveal a land card, then puts? (?:those|all cards revealed this way|the revealed) cards into their graveyard$/, '$1 millsuntilland');
     s = s.replace(/^search your library for a card, put that card into your hand, discard a card at random, then shuffle$/, 'search your library for a card, put it into your hand, then shuffle; discard a card at random');
     s = s.replace(/,? then shuffle and put (?:that card|it|the card) on top(?: of your library)?$/, ' and-top');
     s = s.replace(/ loses (\w+) life and you gain that much life$/, ' loses $1 life and you gain life equal to the life lost this way');
@@ -1783,6 +1792,10 @@
     if (/^each other player discards a card\. you draw a card for each card discarded this way$/.test(whole)) sents.splice(0, sents.length, 'syphon mind');
     if (/^its controller may draw a card if its power is greater than each other creature's power$/.test(whole)) sents.splice(0, sents.length, 'selvala draw');
     if (/^reveal the top card of your library and put that card into your hand\. you lose life equal to its mana value\. you may repeat this process any number of times$/.test(whole)) sents.splice(0, sents.length, 'ad nauseam');
+    // Ashling, Flame Dancer: "if it's the third time, add {r}{r}{r}{r}" follows "if this is the second time this ability has resolved this turn, ..."
+    if (/ time this ability has resolved this turn\b/.test(whole)) for (let i = 0; i < sents.length; i++) sents[i] = sents[i].replace(/^if it's the (second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth) time, /, 'if this is the $1 time this ability has resolved this turn, ');
+    // Cultivator Colossus: "you may put a land card from your hand onto the battlefield tapped. if you do, draw a card and repeat this process"
+    if (/^you may put a land card from your hand onto the battlefield tapped\. if you do, draw a card and repeat this process$/.test(whole)) sents.splice(0, sents.length, 'colossus loop');
     // Braids, Arisen Nightmare: one sacrifice, then each opponent matches a type of it or pays 2 life and you draw
     // Chain of Vapor, Chain of Plasma-style chains: "then that permanent's controller may sacrifice a land of their choice. if the player does, they may copy this spell and may choose a new target for that copy"
     for (let si = 1; si + 1 < sents.length; si++) { if (/^then that permanent's controller may sacrifice a land(?: of their choice)?\.?$/.test(String(sents[si]).trim()) && /^if the player does, they may copy (?:this spell|~) and may choose a new target for that copy\.?$/.test(String(sents[si + 1]).trim())) sents.splice(si, 2, 'chain-copy land'); }
@@ -2180,7 +2193,7 @@
       // Valakut: "you may have ~ deal 3 damage to any target"
       if (optional) s = s.replace(/^have ~ deal (\d+|x) damage /, '~ deals $1 damage ');
       ctx.mayNow = optional;
-      if (/^(if|as long as|unless|for each(?! (?:token|creature token|artifact token) you control, create a token that's a copy)|where|this ability|activate|spend|cast(?! (?:a|an) (?:[a-z]+(?:,? (?:or|and\/or) [a-z]+)? )?spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b| any number of spells from among\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
+      if (/^(if|as long as|unless|for each(?! (?:token|creature token|artifact token) you control(?: of the chosen type)?(?: that entered(?: the battlefield)? this turn)?, create a token that's a copy)|where|this ability|activate|spend|cast(?! (?:a|an) (?:[a-z]+(?:,? (?:or|and\/or) [a-z]+)? )?spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b| any number of spells from among\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
       // an emblem's text is its own ability: its targets are chosen when it triggers, not now (CR 114.4)
       if (/^you get an emblem with "[^"]+"$/.test(s)) { const eo = subOps(s, ctx); if (eo && eo.length) { eff.ops.push(...eo); continue; } }
       const nT0 = eff.targets.length;
@@ -2696,6 +2709,8 @@
     // Hexing Squelcher: 'other creatures you control have "ward—pay 2 life."' grants a plain keyword
     const qk = / ha(?:ve|s) "([^"]+?)\.?"$/.exec(line);
     if (qk && keywordOf(qk[1])) line = line.slice(0, qk.index) + (/ has "/.test(qk[0]) ? ' has ' : ' have ') + qk[1];
+    // Sting, the Glinting Dagger: "equipped creature has first strike as long as it's blocking or blocked by a goblin or orc"
+    { const m = /^(?:enchanted|equipped) creature has ([a-z ]+?) as long as it's blocking or blocked by an? ([a-z]+)(?: or (?:an? )?([a-z]+))?$/.exec(line); if (m) { const kws = kwSplit(m[1]); return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws, vsSub: [m[2], m[3]].filter(Boolean) }, status: kws.length ? 'auto' : 'manual' }; } }
     // "as long as X, Y", "Y as long as X", "during your turn, Y" (CR 611.3a): Y applies only while X is true
     // "~ has first strike during your turn" (Razorkin Needlehead) reads the same as "during your turn, ~ has first strike"
     const dyt = /^(.+?) during (your|each opponent's|an opponent's) turn$/.exec(line);
@@ -2986,7 +3001,7 @@
     // Theros gods (CR 700.5): not a creature while devotion is short
     if ((m = /^as long as your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))? is less than (\w+), ~ isn't a creature$/.exec(line)) && num(m[3]) != null) return { kind: 'static', text: line, self: { godDevotion: { colors: COLORS[m[1]] + (m[2] ? COLORS[m[2]] : ''), n: num(m[3]) } }, status: 'auto' };
     // Other characteristic-defining P/T: Adeline, Crusader of Odric, Nighthowler (CR 604.3)
-    if ((m = /^~'s power (and toughness are each|is) equal to (the number of .+)$/.exec(line))) { const cnt = readCount(m[2], {}); if (cnt && cnt.count) return { kind: 'static', text: line, self: { cda: { both: m[1] !== 'is', cnt } }, status: 'auto' }; }
+    if ((m = /^~'s power (and toughness are each|is) equal to (the number of .+)$/.exec(line))) { const cnt = readCount(m[2], {}); if (cnt && (cnt.count || cnt.oppGyCards)) return { kind: 'static', text: line, self: { cda: { both: m[1] !== 'is', cnt } }, status: 'auto' }; }
     // Silence-likes on a permanent: Kutzil, Grand Abolisher (CR 101.2)
     if (/^your opponents can't cast spells from anywhere other than their hands$/.test(line)) return { kind: 'static', text: line, oppCastHandOnly: true, status: 'auto' };
     // Teferi, Time Raveler (CR 307.1)
