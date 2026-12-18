@@ -3504,6 +3504,7 @@ const Arena = (() => {
         Object.values(remoteBlocks).forEach(rb => { if (rb) rb.forEach((att, blk) => all.set(blk, att)); });
         fxOnBlocks([...state.attackers.keys()], all);
         await fxSettle();
+        await fxNinjutsu(all, byDef);
       }
       setPhase('combat');
       for (const [def, uids] of Object.entries(byDef)) {
@@ -9540,7 +9541,7 @@ const Arena = (() => {
         // Toski: any creature you control; Kutzil: only one whose power is above its base power
         // training: another attacking creature has greater power (CR 702.149a)
         if (f.withGreater) { if (ev.uid !== perm.uid) return false; const mp = (effectivePT(perm) || { power: 0 }).power; return [...state.attackers.keys()].some(u => u !== perm.uid && cardByUid(u) && ((effectivePT(cardByUid(u)) || { power: 0 }).power > mp)); }
-        if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.modified && !fxIsModified(cardByUid(ev.uid), seat)) return false; if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
+        if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.modified && !fxIsModified(cardByUid(ev.uid), seat)) return false; if (f.sub) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || !(new RegExp('\\b' + f.sub + '\\b', 'i').test(fxTypeLine(c)) || /\bchangeling\b/i.test(faceOf(c).oracle || ''))) return false; } if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
         return ev.uid === perm.uid;
       case 'dealtDmg': return ev.uid === perm.uid;
       case 'turnedUp': return ev.uid === perm.uid;
@@ -10108,6 +10109,40 @@ const Arena = (() => {
       fxAfterStackChange();
     } });
     return items;
+  }
+  // ninjutsu (CR 702.49): after blockers are declared, return an unblocked attacker you control to hand and put
+  // the ninja onto the battlefield tapped and attacking the same player; commander ninjutsu also works from the command zone
+  async function fxNinjutsu(blocks, byDef) {
+    if (!fxOn() || !fxHuman('me')) return;
+    for (let round = 0; round < 6; round++) {
+      const me0 = P('me'); const blocked = new Set([...blocks.values()]);
+      const unblocked = [...state.attackers.keys()].filter(u => !blocked.has(u) && (findCard(u) || {}).seat === 'me' && (findCard(u) || {}).zone === 'battlefield');
+      if (!unblocked.length) return;
+      const ninjas = [];
+      const look = (c, zone) => { const fx = fxOf(c); if (!fx) return; const k = fx.keywords.find(k2 => (k2.name === 'ninjutsu' && zone === 'hand') || k2.name === 'commander ninjutsu'); if (k && k.param) ninjas.push({ c, zone, cost: String(k.param).toUpperCase(), kw: k.name }); };
+      me0.zones.hand.forEach(c => look(c, 'hand'));
+      (me0.zones.command || []).forEach(c => look(c, 'command'));
+      if (!ninjas.length) return;
+      const v = await ask({ title: 'Ninjutsu', message: 'Blockers are declared. You may return an unblocked attacker to your hand to put a ninja onto the battlefield tapped and attacking.', ok: 'Use ninjutsu', fields: [
+        { key: 'n', type: 'select', label: 'Ninja', value: '0', options: ninjas.map((o, i) => ({ label: `${o.c.name} (${o.kw} ${o.cost})`, value: String(i) })) },
+        { key: 'a', type: 'select', label: 'Return this attacker', value: '0', options: unblocked.map((u, i) => ({ label: cardByUid(u).name, value: String(i) })) }] });
+      if (!v) return;
+      const nj = ninjas[+v.n || 0], back = unblocked[+v.a || 0];
+      if (!nj || !back || !findCard(nj.c.uid) || !findCard(back)) return;
+      const def = state.attackers.get(back);
+      checkpoint(`Ninjutsu ${nj.c.name}`);
+      log(`${pname('me')} paid ${escapeHtml(nj.cost)} for ${escapeHtml(nj.kw)}. Tap that much mana.`);
+      state.attackers.delete(back);
+      const bc = cardByUid(back); moveCard(back, (bc && bc.owner) || 'me', 'hand', { silent: true });
+      log(`${pname('me')} returned ${nm(bc)} to hand.`);
+      moveCard(nj.c.uid, 'me', 'battlefield', { tapped: true, silent: true });
+      state.attackers.set(nj.c.uid, def);
+      Object.keys(byDef).forEach(d => { byDef[d] = byDef[d].filter(u => u !== back); });
+      (byDef[def] = byDef[def] || []).push(nj.c.uid);
+      log(`${nm(nj.c)} enters tapped and attacking ${escapeHtml(pname(def))}.`);
+      requestRender();
+      await fxSettle();
+    }
   }
   function fxNoMaxHand(seat) {
     if (!FX || !P(seat)) return false;

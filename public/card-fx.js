@@ -31,7 +31,7 @@
     convoke: 'none', delve: 'auto', improvise: 'none', affinity: 'none', 'split second': 'none',
     devoid: 'none', 'can\'t be countered': 'none',
     hideaway: 'manual', protection: 'assist', kicker: 'assist', multikicker: 'assist', exalted: 'auto', landfall: 'auto',
-    cascade: 'manual', storm: 'auto', annihilator: 'auto', crew: 'assist', ninjutsu: 'manual',
+    cascade: 'manual', storm: 'auto', annihilator: 'auto', crew: 'assist', ninjutsu: 'auto', 'commander ninjutsu': 'auto',
     madness: 'auto', evoke: 'assist', escape: 'manual', bestow: 'manual', dash: 'assist', unearth: 'assist',
     embalm: 'manual', eternalize: 'manual', mutate: 'manual', morph: 'auto', megamorph: 'auto',
     disguise: 'auto', cloak: 'manual', suspend: 'auto', 'living weapon': 'auto', reconfigure: 'auto',
@@ -1479,6 +1479,7 @@
         if (/^each of those creatures can't attack you or planeswalkers you control for as long as it has a vow counter on it$/.test(s) && eff.ops.some(o => o.op === 'keepEachType' && o.vow)) continue;
         { const ket = /^(each player|each opponent) chooses a permanent they control of each permanent type and sacrifices the rest$/.exec(s); if (ket) { eff.ops.push({ op: 'keepEachType', who: { group: { each: ket[1] === 'each player' ? 'player' : 'opponent' } } }); continue; } }
         if (ctx._tc && (tcm2 = /^you lose life equal to (?:its|that card's) mana value$/.exec(s))) { eff.ops.push({ op: 'loseLife', who: { you: true }, amt: { topMv: true } }); continue; }
+        if (ctx._tc && /^each opponent loses life equal to (?:its|that card's) mana value$/.test(s)) { eff.ops.push({ op: 'loseLife', who: { group: { each: 'opponent' } }, amt: { topMv: true } }); continue; }   // Yuriko, the Tiger's Shadow
         if (ctx._tc && /^each opponent loses x life and you gain x life, where x is (?:its|that card's) mana value$/.test(s)) { eff.ops.push({ op: 'loseLife', who: { group: { each: 'opponent' } }, amt: { topMv: true } }, { op: 'gainLife', who: { you: true }, amt: { topMv: true } }); continue; }
         const tcs = /^(?:you )?(?:look at|reveal) the top card of target (?:player|opponent)'s library$/.test(s) ? extractTargets(s, eff.targets) : s;
         const tcm = /^(?:you )?(look at|reveal) the top card of (your|@t\d+'s|each player's|each opponent's) library$/.exec(tcs);
@@ -1799,6 +1800,8 @@
     [/^you cast a spell of the chosen type$/, () => ({ event: ['cast'], filter: { chosen: true } })],
     // Toski: any creature you control; Kutzil: once for the batch, only creatures above their base power
     [/^a creature you control deals combat damage to a player(?: or planeswalker)?$/, () => ({ event: ['combatDamagePlayer'], anyMine: true })],
+    // Yuriko, Ingenious Infiltrator: "whenever a ninja you control deals combat damage to a player"
+    [/^an? (?!creature\b|modified\b)([a-z]+) you control deals combat damage to a player(?: or planeswalker)?$/, (m) => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { sub: m[1] } })],
     [/^a modified creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { modified: true } })],
     [/^one or more artifact creatures you control deal combat damage to a player$/, () => ({ event: ['youArtCombatDamage'] })],
     [/^one or more creatures you control (?:each )?with power greater than (?:their|its) base power deals? combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { pumped: true }, batch: true })],
