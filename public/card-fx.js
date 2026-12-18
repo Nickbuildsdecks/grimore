@@ -287,6 +287,8 @@
     s = s.replace(/\ba second target\b/g, 'another target');
     // Drakuseth: "each of up to two other targets" are other any-targets
     s = s.replace(/\b(up to (?:one|two|three)) other targets\b/g, '$1 other any target');
+    // Crackle with Power: "each of up to x targets" are any-targets too
+    s = s.replace(/\b(each of up to (?:one|two|three|four|five|x)) targets\b/g, '$1 any target');
     // earthbend N (CR 701.66): its target is a land you control
     s = s.replace(/\bearthbend (\d+|x)\b(?! onto)/g, 'earthbend $1 onto target land you control');
     let out = '';
@@ -854,6 +856,11 @@
     // Kumano Faces Kakkazan II: "when you cast your next creature spell this turn, that creature enters with an additional +1/+1 counter on it"
     [/^when you cast your next creature spell this turn, that creature enters with an additional \+1\/\+1 counter on it$/, () => [{ op: 'nextCreaturePlus', n: 1 }]],
     // Kumano Faces Kakkazan, Sweltering Suns-style: "~ deals 1 damage to each opponent and each planeswalker they control"
+    // Crackle with Power: "~ deals five times x damage to each of up to x targets"
+    [/^(?:~|it) deals (two|three|four|five) times x damage to (?:each of (?:up to (?:one|two|three|four|five|x) )?)?(@t\d+)$/, (m, ctx) => {
+      const to = readRef(m[2], ctx); if (!to) return null;
+      return [{ op: 'damage', amt: { n: 'X', mul: num(m[1]) }, to, src: { self: true } }];
+    }],
     [new RegExp(`^(?:~|it) deals ${NUM} damage to each opponent and each (creature|planeswalker|creature and planeswalker|creature and each planeswalker) they control$`), (m, ctx) => { const amt = amount(m[1], ctx); const kinds = m[2].split(/ and (?:each )?/); return [{ op: 'damage', amt, to: { group: { each: 'opponent' } }, src: { self: true } }].concat(kinds.map(k => ({ op: 'damage', amt, to: { group: { each: k, ctrl: 'opp', adj: [] } }, src: { self: true } }))); }],
     [/^(@t\d+) deals damage equal to its power to each other creature( and each opponent)?$/, (m, ctx) => { const t = +m[1].slice(2); const ops = [{ op: 'damage', amt: { powerOf: { t } }, to: { group: { each: 'creature', adj: [], notT: t } }, src: { t } }]; if (m[2]) ops.push({ op: 'damage', amt: { powerOf: { t } }, to: { group: { each: 'opponent' } }, src: { t } }); return ops; }],
     // Green Sun's Zenith, the Beacons
@@ -872,7 +879,7 @@
     [/^(?:(you|each player|@t\d+|its owner) )?shuffles? (?:your|their|his or her) graveyard into (?:your|their|his or her) library$/, (m, ctx) => { const w = !m[1] || m[1] === 'its owner' ? { you: true } : readRef(m[1], ctx); return w ? [{ op: 'shuffleGraveIn', who: w }] : null; }],
     // All Is Dust, Bane of Progress-style "sacrifices all X they control" (CR 701.21: sacrifice ignores indestructible)
     [/^(each player|each opponent|you) sacrifices? all (colored permanents|permanents|creatures|artifacts|enchantments|lands|nonland permanents|planeswalkers)(?: they control| you control)?(?: that are one or more colors)?$/, (m, ctx) => { const w = readRef(m[1], ctx); if (!w) return null; const colored = /colored|one or more colors/.test(m[0]); const k = m[2].replace(/^colored /, '').replace(/s$/, '').replace(/^nonland permanent$/, 'nonland permanent'); return [{ op: 'sacAll', who: w, kind: k, colored }]; }],
-    [new RegExp(`^(each opponent|each other player|each player|@t\\d+|that player|you) sacrifices? ${NUM} (creatures?|permanents?|artifacts?|enchantments?|lands?|nonland permanents?|creatures? or planeswalkers?|attacking creatures?|nontoken creatures?)(?: (?:they|you) control)?(?: of (?:their|your) choice)?$`), (m, ctx) => { const w = readRef(m[1], ctx); const k = m[3].replace(/s$/, '').replace(/s or /, ' or '); return w ? [{ op: 'sacrifice', who: w, amt: amount(m[2], ctx), kind: k }] : null; }],
+    [new RegExp(`^(each opponent|each other player|each player|@t\\d+|that player|you) sacrifices? ${NUM} (creatures?|permanents?|artifacts?|enchantments?|lands?|nonland permanents?|creatures? or planeswalkers?|attacking creatures?|nontoken creatures?)(?: (?:they|you) control)?( with the greatest mana value among (?:creatures and planeswalkers|creatures|permanents|nonland permanents|artifacts) (?:they|you) control)?(?: of (?:their|your) choice)?$`), (m, ctx) => { const w = readRef(m[1], ctx); const k = m[3].replace(/s$/, '').replace(/s or /, ' or '); return w ? [Object.assign({ op: 'sacrifice', who: w, amt: amount(m[2], ctx), kind: k }, m[4] ? { greatestMv: true } : {})] : null; }],
     [/^sacrifice ~$/, () => [{ op: 'sacSelf' }]],
     // Uro, Kroxa (CR 702.138c): a permanent that escaped stays
     [/^sacrifice (?:it|~) unless it escaped$/, () => [{ op: 'sacSelf', unlessEscaped: true }]],
@@ -1715,10 +1722,15 @@
       s = s.replace(/^(?:(each player|you) )?shuffles? (?:their|your) hand and graveyard into (?:their|your) library, then draws? (seven|six|five|four|three|two|one|\d+) cards?$/, (q, w, n) => `twister ${w === 'each player' ? 'each' : 'you'} ${n}`);
       s = s.replace(/^(each player|each opponent) search(?:es)? their library for (an? .+?), puts? (?:it|that card) onto the battlefield( tapped)?(?:, then shuffles?)?$/, (q, w, f, tp) => `${w} eachsearch ${f}${tp ? ' tapped' : ''}`);
       s = s.replace(/^for each (nonland card|card) discarded this way, (create .+)$/, (q, w, rest) => `${rest} for each ${w} discarded this way`);
+      // Grasp of Fate: "for each opponent, ... up to one target X that player controls" is one target per opponent (CR 115.1)
+      let perOpp = false;
+      { const po = /^for each opponent, (.+?\bup to one target [a-z ]+?) that player controls(.*)$/.exec(s); if (po) { s = `${po[1]} an opponent controls${po[2]}`; perOpp = true; } }
       if (/^you may /.test(s)) { optional = true; s = s.replace(/^you may /, ''); }
       ctx.mayNow = optional;
       if (/^(if|as long as|unless|for each(?! (?:token|creature token|artifact token) you control, create a token that's a copy)|where|this ability|activate|spend|cast(?! (?:a|an) (?:[a-z]+(?:,? (?:or|and\/or) [a-z]+)? )?spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b| any number of spells from among\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
+      const nT0 = eff.targets.length;
       let t = extractTargets(s, eff.targets);
+      if (perOpp) for (let k = nT0; k < eff.targets.length; k++) { eff.targets[k].perOpp = true; eff.targets[k].each = true; }
       t = carrySubject(t);
       let all = [];
       let ok = true;
@@ -1980,6 +1992,8 @@
     if (ifm) { ifClause = ifm[1]; body = ifm[2]; }
     let trig = null;
     for (const [re, fn] of TRIGGERS) { const mm = re.exec(cond); if (mm) { trig = fn(mm); if (trig) break; } }
+    // Up the Beanstalk: "when ~ enters and whenever you cast ..." is one ability with two trigger events (CR 603.2)
+    if (!trig) { const em = /^~ enters(?: the battlefield)? and whenever (.+)$/.exec(cond); if (em) { let t2 = null; for (const [re, fn] of TRIGGERS) { const mm = re.exec(em[1]); if (mm) { t2 = fn(mm); if (t2) break; } } if (t2 && t2.event && !t2.event.includes('etb')) trig = Object.assign({}, t2, { event: ['etb'].concat(t2.event) }); } }
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); if (trig) break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
     const hint = trig.event.includes('untapped') && !(trig.filter && trig.filter.self) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') || (trig.event.length === 1 && trig.event[0] === 'targeted') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;

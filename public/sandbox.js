@@ -5179,11 +5179,13 @@ const Arena = (() => {
       const divN = div ? Math.max(0, div.amt && div.amt.x ? (x || 0) : (div.amt && div.amt.n) || 0) : 0;
       // "X target creatures" / "up to X target ...": X was chosen before targets (CR 601.2b, 601.2c)
       let need = spec.count === 'X' ? Math.max(0, x || 0) : spec.count === 'any' ? 99 : spec.count || 1;
+      // Grasp of Fate: up to one target for each opponent, each controlled by a different opponent
+      if (spec.perOpp) need = state.seats.filter(k => k !== seat && P(k) && !P(k).eliminated).length;
       if (div) need = Math.min(need, Math.max(1, divN));
       const list = [];
       for (let k = 0; k < need; k++) {
         const gyOf = (o) => { const f = o.kind === 'card' && findCard(o.uid); return f ? f.seat : null; };
-        const cands = fxCandidates(spec, seat, src ? src.uid : null, x).filter(o => !list.some(l => fxKey(l) === fxKey(o)) && (!spec.sameGy || !list.length || gyOf(o) === gyOf(list[0])));
+        const cands = fxCandidates(spec, seat, src ? src.uid : null, x).filter(o => !list.some(l => fxKey(l) === fxKey(o)) && (!spec.sameGy || !list.length || gyOf(o) === gyOf(list[0])) && (!spec.perOpp || !list.some(l => { const a = findCard(l.uid), b = o.kind === 'card' && findCard(o.uid); return a && b && a.seat === b.seat; })));
         if (!cands.length) {
           if (spec.upTo || k > 0) break;
           if (seat === 'me') toast(`There's nothing to choose for ${escapeHtml(FX.describeTarget(spec))}${src ? ` (${escapeHtml(src.name)})` : ''}.`, 'warn', '601.2c');
@@ -6132,9 +6134,9 @@ const Arena = (() => {
         let got = 0;
         for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
           const n = fxAmount(op.amt, ctx);
-          if (!isLocalSeat(o.seat)) { fxRemote(o, 'sacrifice', { n, kind: op.kind || 'permanent', orDiscard: op.orDiscard ? 1 : 0 }); continue; }
+          if (!isLocalSeat(o.seat)) { fxRemote(o, 'sacrifice', { n, kind: op.kind || 'permanent', orDiscard: op.orDiscard ? 1 : 0, gm: op.greatestMv ? 1 : 0 }); continue; }
           const sacOut = { power: 0 };
-          got += (await fxSacrificeLocal(o.seat, n, op.kind || 'permanent', op.orDiscard, { exclude: op.other ? ctx.srcUid : null, out: sacOut })) || 0;
+          got += (await fxSacrificeLocal(o.seat, n, op.kind || 'permanent', op.orDiscard, { exclude: op.other ? ctx.srcUid : null, out: sacOut, greatestMv: !!op.greatestMv })) || 0;
           if (o.seat === ctx.controller) ctx.sacPower = (ctx.sacPower || 0) + sacOut.power;
         }
         // "sacrifice a creature. if you do, ...": nothing sacrificed means it didn't happen (CR 608.2c)
@@ -8265,7 +8267,9 @@ const Arena = (() => {
       if (/ or /.test(kk) && !/^creature or planeswalker$/.test(kk)) return kk.split(' or ').some(x => kOk(c, x.trim().replace(/s$/, '')));
       return kOne(c, kk);
     };
-    const pool = P(seat).zones.battlefield.filter(c => (!opts.exclude || c.uid !== opts.exclude) && kOk(c, k));
+    let pool = P(seat).zones.battlefield.filter(c => (!opts.exclude || c.uid !== opts.exclude) && kOk(c, k));
+    // Soul Shatter: only those with the greatest mana value among them qualify
+    if (opts.greatestMv && pool.length) { const mvOf = (c) => +(faceOf(c).cmc != null ? faceOf(c).cmc : c.cmc) || 0; const top = Math.max(...pool.map(mvOf)); pool = pool.filter(c => mvOf(c) === top); }
     function kOne(c, k) {
       const t = typesOf(c);
       if (/creature or planeswalker/.test(k)) return t.isCreature || t.isPlaneswalker;
@@ -10824,7 +10828,7 @@ const Arena = (() => {
       case 'shuffleGraveIn': fxShuffleGraveLocal('me'); done('you shuffled your graveyard into your library.'); return;
       case 'twister': { const n = int(d.n, 0, 20); fxTwisterLocal('me', n); done(`made you shuffle your hand and graveyard into your library and draw ${n}.`); return; }
       case 'sacThis': moveCard(card.uid, card.owner || 'me', 'graveyard', { silent: true }); fxSacrificed('me', card); done(`you sacrificed ${nm(card)}${d.why ? ' (' + str(d.why, 60) + ')' : ''}.`); return;
-      case 'sacrifice': fxSacrificeLocal('me', int(d.n, 0, 20), str(d.kind, 40) || 'permanent', !!d.orDiscard).then(() => done(`you sacrificed.`)); return;
+      case 'sacrifice': fxSacrificeLocal('me', int(d.n, 0, 20), str(d.kind, 40) || 'permanent', !!d.orDiscard, { greatestMv: !!d.gm }).then(() => done(`you sacrificed.`)); return;
       case 'search': fxSearchLocal('me', { filter: str(d.filter, 60), mvMax: d.mvMax == null ? undefined : int(d.mvMax, 0, 99), powMax: d.powMax == null ? undefined : int(d.powMax, 0, 99), powMin: d.powMin == null ? undefined : int(d.powMin, 0, 99), touMax: d.touMax == null ? undefined : int(d.touMax, 0, 99), touMin: d.touMin == null ? undefined : int(d.touMin, 0, 99), basicType: !!d.basic }, d.dest === 'hand' ? 'hand' : d.dest === 'top' ? 'top' : d.dest === 'graveyard' ? 'graveyard' : d.dest === 'landBf' ? 'landBf' : 'battlefield', !!d.tapped, int(d.n, 1, 5), true).then(() => done('you searched your library.')); return;
       case 'tokens': {
         const n = int(d.n, 1, 20);
