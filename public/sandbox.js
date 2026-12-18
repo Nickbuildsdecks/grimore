@@ -1136,7 +1136,16 @@ const Arena = (() => {
     if (c.tapped === val) return;
     c.tapped = val;
     if (val && typeof fxEvent === 'function') { const f = findCard(c.uid); if (f && f.zone === 'battlefield' && isLocalSeat(f.seat)) fxEvent('tapped', { uid: c.uid, seat: f.seat }); }
+    if (!val) fxNoteUntap([c]);
     if (!silent) playAudioSound(val ? 'tap' : 'untap');
+  }
+  // Mesmeric Orb: "whenever a permanent becomes untapped" (CR 701.26b); other players' tables hear about ours
+  function fxNoteUntap(cards) {
+    if (typeof fxEvent !== 'function' || !fxOn() || !cards || !cards.length) return;
+    const local = cards.map(c => ({ c, f: findCard(c.uid) })).filter(x => x.f && x.f.zone === 'battlefield' && isLocalSeat(x.f.seat));
+    local.forEach(x => fxEvent('untapped', { uid: x.c.uid, seat: x.f.seat }));
+    const mine = local.filter(x => x.f.seat === 'me');
+    if (state.mode === 'mp' && mine.length) mpSend('fx', { op: 'untapped', u: mine.slice(0, 60).map(x => String(x.c.uid).slice(0, 40)) });
   }
   function toggleTap(uids) {
     const cards = uids.map(cardByUid).filter(c => c && findCard(c.uid).zone === 'battlefield' && canControl(findCard(c.uid).seat));
@@ -1159,11 +1168,12 @@ const Arena = (() => {
   }
   function untapAll(seat = 'me', silent) {
     if (!silent) checkpoint('Untap all');
-    let n = 0;
+    let n = 0; const un = [];
     P(seat).zones.battlefield.forEach(c => {
       if (c._skipUntap) { c._skipUntap = false; return; }
-      if (c.tapped && !c.doesntUntap && !typesOf(c).noUntap) { c.tapped = false; n++; }
+      if (c.tapped && !c.doesntUntap && !typesOf(c).noUntap) { c.tapped = false; n++; un.push(c); }
     });
+    fxNoteUntap(un);
     if (!silent) { log(`Untapped ${n} permanent${n === 1 ? '' : 's'}.`); playAudioSound('untap'); }
     requestRender();
   }
@@ -3174,13 +3184,13 @@ const Arena = (() => {
       if (s === active || !isLocalSeat(s) || !P(s) || P(s).eliminated) return;
       if (state.mode === 'mp' && s !== 'me') return;
       // Bender's Waterskin: "untap ~ during each other player's untap step"
-      P(s).zones.battlefield.forEach(o => { if (o.faceDown || !o.tapped || o.doesntUntap) return; const f = fxOf(o); if (f && f.statics.some(st => st.untapOthers === 'self' && st.status === 'auto') && !typesOf(o).noUntap) { o.tapped = false; log(`${nm(o)} untapped during ${pname(active)}'s untap step.`); } });
+      P(s).zones.battlefield.forEach(o => { if (o.faceDown || !o.tapped || o.doesntUntap) return; const f = fxOf(o); if (f && f.statics.some(st => st.untapOthers === 'self' && st.status === 'auto') && !typesOf(o).noUntap) { o.tapped = false; fxNoteUntap([o]); log(`${nm(o)} untapped during ${pname(active)}'s untap step.`); } });
       // every Seedborn-style source: "permanents" untaps all, "artifacts" (Unwinding Clock) only that kind
       const srcs = [];
       P(s).zones.battlefield.forEach(o => { if (o.faceDown) return; const f = fxOf(o); if (f) f.statics.forEach(st => { if (st.seedborn && st.status === 'auto') srcs.push({ o, kind: st.seedborn === true ? null : st.seedborn }); }); });
       srcs.forEach(({ o: src, kind }) => {
         let n = 0;
-        P(s).zones.battlefield.forEach(c => { if (c.tapped && !c.doesntUntap && !typesOf(c).noUntap && (!kind || fxMatches(c, kind))) { c.tapped = false; n++; } });
+        P(s).zones.battlefield.forEach(c => { if (c.tapped && !c.doesntUntap && !typesOf(c).noUntap && (!kind || fxMatches(c, kind))) { c.tapped = false; n++; fxNoteUntap([c]); } });
         if (n) log(`${pname(s)} untapped ${n} ${kind ? kind : 'permanent'}${n === 1 ? '' : 's'} with ${nm(src)}.`);
       });
     });
@@ -3750,11 +3760,13 @@ const Arena = (() => {
       advise(`<strong>Turn ${state.turn} — ${pname(seat)}.</strong>`, 'warning');
       turnBanner(`${p.name}'s turn`);
       setPhase('untap', { silent: true });
+      const aiUn = [];
       p.zones.battlefield.forEach(c => {
         c.sick = false;
         if (c._skipUntap) { c._skipUntap = false; return; }
-        if (!c.doesntUntap && !typesOf(c).noUntap) c.tapped = false;
+        if (!c.doesntUntap && !typesOf(c).noUntap && c.tapped) { c.tapped = false; aiUn.push(c); }
       });
+      fxNoteUntap(aiUn);
       p.landsThisTurn = -fxExtraLands(seat);
       fxPhaseIn(seat);
       if (p.prot && p.prot.turn < state.turn) { delete p.prot; log(`${pname(seat)}'s protection from everything ended.`); }
@@ -8131,7 +8143,7 @@ const Arena = (() => {
     c.sick = true;
     c.row = defaultRow(c);
     P(to).zones.battlefield.push(c);
-    if (op.untap) c.tapped = false;
+    if (op.untap && c.tapped) { c.tapped = false; fxNoteUntap([c]); }
     log(`${pname(to)} gained control of ${nm(c)}${eot ? ' until end of turn' : ''}.`);
     if (op.haste) fxPumpLocal(c, 0, 0, ['haste']);
     fxDirty(); requestRender();
@@ -9155,6 +9167,7 @@ const Arena = (() => {
       case 'tappedManaAny': { if (f.mine && ev.seat !== seat) return false; if (f.kind && !new RegExp(`\\b${f.kind}\\b`).test(String(ev.typeLine || '').toLowerCase())) return false; return true; }
       case 'etb': case 'dies': case 'ltb': case 'block': case 'blocked': case 'unblocked': case 'tapped': case 'tappedMana': case 'attachedDies': case 'attachedExiled':
         return ev.uid === perm.uid && (!f.attacking || !!ev.wasAttacking);
+      case 'untapped': return f.self ? ev.uid === perm.uid : true;
       case 'youCombatDamage': return ev.seat === seat;
       case 'youArtCombatDamage': return ev.seat === seat;
       case 'dmgPlayer':
@@ -9366,7 +9379,7 @@ const Arena = (() => {
       log(`${nm(perm)} is exerted. It won't untap during its controller's next untap step.`);
       if (!(trig.effect.ops || []).length) return;
     }
-    const extra = { evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, x: ev.name === 'etb' && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, evMv: ev.mv || 0, evAmt: ev.amt || ev.n || 0, evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
+    const extra = { evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, x: ev.name === 'etb' && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, evMv: ev.mv || 0, evAmt: ev.amt || ev.n || 0, evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
     // a modal trigger chooses its modes as it goes on the stack (CR 700.2b)
     if (trig.effect.modal) {
       const picks = await fxChooseModes(trig.effect.modal, perm, seat, name);
@@ -10135,6 +10148,7 @@ const Arena = (() => {
       if (n) fxEvent(n > 0 ? 'lifeGain' : 'lifeLoss', { seat: slot, amt: Math.abs(n) });
       return;
     }
+    if (d.op === 'untapped') { (Array.isArray(d.u) ? d.u.slice(0, 60) : []).forEach(u => fxEvent('untapped', { seat: slot, uid: str(u, 40) })); return; }
     if (d.op === 'searched') { fxEvent('oppSearch', { seat: slot }); return; }
     if (d.op === 'landPlayed') { fxEvent('landPlayed', { seat: slot }); return; }
     if (d.op === 'sacd') { fxEvent('sacrifice', { seat: slot, isToken: !!d.tok, sk: String(d.sk || '').slice(0, 120) }); return; }
@@ -10319,7 +10333,7 @@ const Arena = (() => {
         c.row = defaultRow(c);
         me().zones.battlefield.push(c);
         if (w.aura) { const af = findCard(w.aura); if (af && af.zone === 'battlefield') af.card.attachedTo = c.uid; }
-        if (w.untap) c.tapped = false;
+        if (w.untap && c.tapped) { c.tapped = false; fxNoteUntap([c]); }
         log(`You gained control of ${nm(c)}${w.eot ? ' until end of turn' : ''}.`);
         if (w.haste) fxPumpLocal(c, 0, 0, ['haste']);
         fxDirty(); requestRender();
