@@ -255,6 +255,15 @@
     }
     // "target token you control": the adjective is the whole noun
     if (!noun && spec.adj[spec.adj.length - 1] === 'token' && /^(?:you|an opponent|that|$)/.test(rest)) { noun = { kinds: ['permanent'], len: 0 }; i -= 1; rest = text.slice(i); }
+    // "target dragon creature card [or ugin planeswalker card]": a subtype of a card type, in a graveyard or a library
+    if (!noun) {
+      const T = '(creature|planeswalker|artifact|enchantment|land|instant|sorcery)';
+      const sc = new RegExp(`^([a-z]+) ${T} cards?\\b(?: or ([a-z]+) ${T} cards?\\b)?`).exec(rest);
+      if (sc && !ADJ.has(sc[1]) && !NOUNS.some(n => n[0] === sc[1]) && (!sc[3] || (!ADJ.has(sc[3]) && !NOUNS.some(n => n[0] === sc[3])))) {
+        spec.subtype = sc[3] ? sc[1] + '|' + sc[3] : sc[1]; spec.cardTypes = sc[3] && sc[4] !== sc[2] ? [sc[2], sc[4]] : [sc[2]];
+        noun = { kinds: ['card'], len: sc[0].length };
+      }
+    }
     if (!noun) {
       const sub = /^([a-z]+) (creature|permanent)s?\b/.exec(rest);
       if (sub && !ADJ.has(sub[1])) { spec.subtype = sub[1]; noun = { kinds: [sub[2]], len: sub[0].length }; }
@@ -507,6 +516,7 @@
     // Mechanized Production
     if ((m = new RegExp(`^you control ${NUM} or more artifacts with the same name as one another$`).exec(t))) return { sameNameArtMin: num(m[1]) };
     // Essence Flux: "if it's a spirit, ..." asks about the card the sentence before acted on
+    if ((m = /^it's an? (artifact|enchantment|legendary) (creature|artifact|land)$/.exec(t))) return { itSub: m[1] + ' ' + m[2] };
     if ((m = /^it's an? ([a-z]+)(?: card)?$/.exec(t)) && !/^(?:land|permanent|nonland|token)$/.test(m[1])) return { itSub: m[1] };
     // Arclight Phoenix: "if you've cast three or more instant and sorcery spells this turn"
     { const im = new RegExp(`^you've cast ${NUM} or more instant and(?:/or)? sorcery spells this turn$`).exec(t); if (im) return { castISMin: num(im[1]) }; }
@@ -703,7 +713,10 @@
     // Moraug: "at the beginning of that combat, untap all creatures you control"
     [/^at the beginning of that combat, untap all creatures you control$/, () => [{ op: 'extraCombatUntap' }]],
     // planeswalker ultimates: "you get an emblem with \"creatures you control get +2/+2 and have flying.\"" (CR 114)
-    [/^you get an emblem with "(.+?)\.?"$/, (m) => { const st = parseStatic(m[1]); return st && st.status === 'auto' && st.kind === 'static' ? [{ op: 'emblem', text: m[1] }] : null; }],
+    [/^you get an emblem with "(.+?)\.?"$/, (m) => { const st = parseStatic(m[1]); if (st && st.status === 'auto' && st.kind === 'static') return [{ op: 'emblem', text: m[1] }];
+      // an emblem with a triggered ability (CR 114.4): it works from the command zone
+      if (/^(?:at|whenever|when) /.test(m[1])) { const a = analyze({ name: 'Emblem', typeLine: 'Emblem', oracle: m[1] }); if (a && a.coverage === 'full' && a.triggers.length) return [{ op: 'emblem', text: m[1] }]; }
+      return null; }],
     // damage
     [new RegExp(`^(?:${SUBJ} )?deals? ${NUM} damage to (.+?)(?: and ${NUM} damage to (.+?))?(?: and (\\d+|x) damage to (.+?))?$`), (m, ctx) => {
       const src = m[1] === 'it' && ctx.last === 'ev' ? { ev: true } : m[1] && m[1] !== '~' && m[1] !== 'it' ? readRef(m[1], ctx) : { self: true };
@@ -1019,6 +1032,7 @@
     [/^ad nauseam$/, () => [{ op: 'adNauseam' }]],
     [/^void play$/, () => [{ op: 'voidPlay', assist: true }]],
     [/^scroll rack$/, () => [{ op: 'scrollRack' }]],
+    [/^skrelv color ward (@t\d+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'colorWard', to, toxic: 1 }] : null; }],
     // the table keeps no mana pool between steps: mana you add is spent by hand, so keeping it is already the case
     [/^keep mana this turn$/, () => [{ op: 'mana' }]],
     // Cyberdrive Awakener, Rise and Shine: noncreature artifacts become creatures with a base size
@@ -1494,6 +1508,8 @@
     { const tm = /^repeat the following process x times\. each opponent loses (\d+) life unless that player sacrifices a nonland permanent(?: of their choice)? or discards a card$/.exec(whole); if (tm) sents.splice(0, sents.length, 'punish x ' + tm[1]); }
     // Dauthi Voidwalker: in a live game the card sits on its owner's screen, so that case is by hand
     if (/^choose an exiled card an opponent owns with a void counter on it\. you may play it this turn without paying its mana cost$/.test(whole)) sents.splice(0, sents.length, 'void play');
+    // Skrelv, Defector Mite: one color, chosen as it resolves, for both the hexproof and the evasion
+    if (/^choose a color\. another target creature you control gains toxic 1 and hexproof from that color until end of turn\. it can't be blocked by creatures of that color this turn$/.test(whole)) sents.splice(0, sents.length, 'skrelv color ward another target creature you control');
     // Scroll Rack: swap any number of cards in hand for the same number from the top, then put the old ones back on top
     if (/^exile any number of cards from your hand face down\. put that many cards from the top of your library into your hand\. then look at the exiled cards and put them on top of your library in any order$/.test(whole)) sents.splice(0, sents.length, 'scroll rack');
     // Cut a Deal: every opponent draws, so you draw one for each of them
@@ -1596,6 +1612,8 @@
       if (/^choose (?:one |two |three )?target [a-z ]+ cards? in (?:your|a) graveyard$/.test(s)) { extractTargets(s, eff.targets); ctx.last = 'T' + (eff.targets.length - 1); continue; }
       // Force of Negation, Dissipate: "if that spell is countered this way, exile it instead of putting it into its owner's graveyard"
       if (/^the flashback cost is equal to its mana cost$/.test(s) && eff.ops.some(o => o.op === 'grantFlashback' || o.op === 'grantFlashbackAll')) continue;
+      // Tezzeret, Cruel Captain's emblem: "if it's not a creature, it becomes a 0/0 Robot artifact creature" (no duration: it lasts, CR 611.2a)
+      { const ab = /^if it's not a creature, it becomes an? (\d+)\/(\d+) ([a-z]+) artifact creature$/.exec(s); if (ab) { const to = readRef('it', ctx); if (to) { eff.ops.push({ op: 'animatePerm', to, p: +ab[1], t: +ab[2], subs: [ab[3]], ifNotCreature: true }); continue; } } }
       // Twinflame: "for each of them, create a token that's a copy of that creature" (one copy per target)
       if (/^for each of (?:them|those creatures), create a token that's a copy of (?:that creature|it)$/.test(s)) { const to = readRef('them', ctx); if (to) { eff.ops.push({ op: 'copyToken', to, amt: { n: 1 } }); ctx.last = 'created'; continue; } }
       // Ugin, the Ineffable: you may look at a card you exiled face down (CR 406.3), so "and look at it" needs nothing more
@@ -1789,6 +1807,8 @@
       if (optional) s = s.replace(/^have ~ deal (\d+|x) damage /, '~ deals $1 damage ');
       ctx.mayNow = optional;
       if (/^(if|as long as|unless|for each(?! (?:token|creature token|artifact token) you control, create a token that's a copy)|where|this ability|activate|spend|cast(?! (?:a|an) (?:[a-z]+(?:,? (?:or|and\/or) [a-z]+)? )?spell with mana value| (?:that card|those cards|them|it|the exiled cards?)\b| any number of spells from among\b)|you can't|it costs|~ costs|this spell costs)\b/.test(s)) { eff.unparsed.push(raw); continue; }
+      // an emblem's text is its own ability: its targets are chosen when it triggers, not now (CR 114.4)
+      if (/^you get an emblem with "[^"]+"$/.test(s)) { const eo = subOps(s, ctx); if (eo && eo.length) { eff.ops.push(...eo); continue; } }
       const nT0 = eff.targets.length;
       let t = extractTargets(s, eff.targets);
       if (perOpp) for (let k = nT0; k < eff.targets.length; k++) { eff.targets[k].perOpp = true; eff.targets[k].each = true; }
@@ -2116,7 +2136,7 @@
       else if (/^exile ~ from your graveyard$/.test(part)) c.exileSelf = true;
       else if (/^exile ~$/.test(part)) { c.exileSelf = true; c.exileSelfBf = true; }
       else if (/^pay (\d+) life$/.test(part)) c.life = +/(\d+)/.exec(part)[1];
-      else if (/^discard (a|one|two) cards?$/.test(part)) c.discard = num(/discard (\w+)/.exec(part)[1]);
+      else if (/^discard (a|one|two|three|four|five) cards?$/.test(part)) c.discard = num(/discard (\w+)/.exec(part)[1]);
       else if (/^discard ~$/.test(part)) c.discardSelf = true;
       // Mines of Moria: "exile three cards from your graveyard" (CR 118.3)
       else if (/^exile (a|one|two|three|four|five|six|seven|eight) (?:other )?(?:(artifact|creature|land|instant|sorcery|enchantment|instant and\/or sorcery) )?cards? from your graveyard$/.test(part)) { const r = /^exile (\w+) (?:other )?(?:(artifact|creature|land|instant|sorcery|enchantment|instant and\/or sorcery) )?card/.exec(part); c.exileGy = { n: num(r[1]), filter: r[2] || null }; }
@@ -2332,7 +2352,7 @@
     // Chatterfang: those tokens plus that many 1/1 green Squirrels (CR 614.1a)
     if (/^if one or more tokens would be created under your control, those tokens plus that many 1\/1 green squirrel creature tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { squirrelPlus: 1 }, status: 'auto' };
     // damage replacement (CR 614.1a): Torbran, Fiery Emancipation, City on Fire, Twinflame Tyrant, Solphim, Furnace of Rath
-    if ((m = /^if an? (?:(white|blue|black|red|green) )?source( you control)? would deal (noncombat |combat )?damage to (an opponent or a permanent an opponent controls|a permanent or player|a player or permanent), it deals (double that damage|triple that damage|that much damage plus (\d+))(?: to that (?:permanent or player|player or permanent))? instead$/.exec(line))) {
+    if ((m = /^if an? (?:(white|blue|black|red|green) )?source( you control)? would deal (noncombat |combat )?damage to (an opponent or a permanent an opponent controls|a permanent or player|a player or permanent), (?:it|that source) deals (double that damage|triple that damage|that much damage plus (\d+))(?: to that (?:permanent or player|player or permanent))? instead$/.exec(line))) {
       const C = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
       const r = { mine: !!m[2] };
       if (m[1]) r.color = C[m[1]];
@@ -2341,6 +2361,10 @@
       if (m[6]) r.add = +m[6]; else r.mul = /^double/.test(m[5]) ? 2 : 3;
       return { kind: 'static', text: line, dmgRepl: r, status: 'auto' };
     }
+    // Plumb the Forbidden: sacrifice any number of creatures as it's cast; a reflexive trigger copies it once for each (CR 601.2h, 603.12)
+    if (/^as an additional cost to cast (?:~|this spell), you may sacrifice one or more creatures\. when you do, copy (?:~|this spell) for each creature sacrificed this way$/.test(line)) return { kind: 'static', text: line, sacCopies: true, status: 'auto' };
+    // Gisela, Blade of Goldnight: damage to you or your permanents is halved, rounded down (half of it, rounded up, is prevented: CR 615.1)
+    if (/^if a source would deal damage to you or a permanent you control, prevent half that damage, rounded up$/.test(line)) return { kind: 'static', text: line, dmgRepl: { halfMine: true }, status: 'auto' };
     // Primal Vigor: every player's tokens and every creature's +1/+1 counters
     if (/^if one or more tokens would be created, twice that many of those tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { tokenMultAll: 2 }, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on a creature, twice that many \+1\/\+1 counters are put on that creature instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneMultAll: 2 }, status: 'auto' };

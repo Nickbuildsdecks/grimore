@@ -377,7 +377,7 @@ const Arena = (() => {
     return out;
   }
   function basePT(c) {
-    const ap = (c.eotFlags && c.eotFlags.pt) || c._ap || (c.earthbent ? [0, 0] : null);     // a manland's set P/T this turn; an earthbent land is 0/0
+    const ap = (c.eotFlags && c.eotFlags.pt) || c._ap || (c.earthbent ? [0, 0] : null) || c.permPT;     // a manland's set P/T this turn; an earthbent land is 0/0
     if (ap) return { power: ap[0], toughness: ap[1] };
     // a prototyped permanent has the prototype's P/T (CR 718.3b)
     if (c && c.proto && typeof fxOn === 'function' && fxOn()) { const px = fxOf(c); if (px && px.prototype) return { power: px.prototype.p, toughness: px.prototype.t }; }
@@ -813,6 +813,8 @@ const Arena = (() => {
   }
 
   function resetOnLeave(c) {
+    delete c.hexFromEot; delete c.evadeColorEot;
+    if (c._animOrig) { c.typeLine = c._animOrig.typeLine; c.permPT = c._animOrig.permPT; if (!c.permPT) delete c.permPT; delete c._animOrig; }
     if (c._protoOrig) { Object.assign(c, c._protoOrig); delete c._protoOrig; }
     delete c.proto;
     // a choice made as it entered belongs to that object only (CR 400.7)
@@ -3739,6 +3741,7 @@ const Arena = (() => {
     (attacker.kwWire || []).forEach(k => akw.add(k));
     const an = escapeHtml(faceOf(attacker).name || attacker.name);
     const bcol = String(blocker.colors || ''), acol = String(attacker.colors || '');
+    if (attacker.evadeColorEot && attacker.evadeColorEot.turn === state.turn && [...attacker.evadeColorEot.colors].some(k => bcol.includes(k))) return `${escapeHtml(attacker.name)} can't be blocked by creatures of that color this turn.`;
     const btl = String(faceOf(blocker).typeLine || blocker.typeLine || '');
     const isArt = /artifact/i.test(btl);
     if (akw.has('fear') && !isArt && !bcol.includes('B')) return `${an} has fear: only artifact or black creatures can block it.`;
@@ -5037,6 +5040,7 @@ const Arena = (() => {
         if (spec.other && c.uid === srcUid) return;
         if (z === 'battlefield' && srcUid && fxProtFrom(c, cardByUid(srcUid))) return;   // protection: can't be targeted (702.16b)
         if (z === 'battlefield' && hexed) return;
+        if (z === 'battlefield' && seat !== forSeat && c.hexFromEot && c.hexFromEot.turn === state.turn && srcUid) { const sc = cardByUid(srcUid); const cols = sc ? String(faceOf(sc).colors || sc.colors || '') : ''; if ([...c.hexFromEot.colors].some(k => cols.includes(k))) return; }   // Skrelv: hexproof from a color (CR 702.11d)
         if (c.faceDown && z === 'battlefield' && !spec.kinds.includes('permanent') && !spec.kinds.includes('creature')) return;
         if (FX.targetOk(spec, fxObjOf(c, seat, z, forSeat), x)) out.push({ kind: 'card', uid: c.uid, seat, zone: z });
       }));
@@ -5709,6 +5713,34 @@ const Arena = (() => {
         });
         fxDirty();
         return;
+      case 'colorWard': {
+        // Skrelv, Defector Mite: toxic 1 and hexproof from the chosen color, and creatures of that color can't block it, this turn (CR 702.11d)
+        const col = await fxChooseColor(ctx, op);
+        const L = ({ white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' })[String(col).toLowerCase()] || 'B';
+        fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
+          const c = cardByUid(o.uid), f = findCard(o.uid); if (!c || !f || f.zone !== 'battlefield' || !isLocalSeat(f.seat)) return;
+          if (op.toxic) c.eotKws = [...(c.eotKws || []), 'toxic ' + op.toxic];
+          c.hexFromEot = { turn: state.turn, colors: (c.hexFromEot && c.hexFromEot.turn === state.turn ? c.hexFromEot.colors : '') + L };
+          c.evadeColorEot = { turn: state.turn, colors: (c.evadeColorEot && c.evadeColorEot.turn === state.turn ? c.evadeColorEot.colors : '') + L };
+          log(`${nm(c)} gains toxic ${op.toxic || 0} and hexproof from ${col} until end of turn, and can't be blocked by ${col} creatures this turn.`);
+        });
+        fxDirty(); return;
+      }
+      case 'animatePerm': {
+        // Tezzeret's emblem: "it becomes a 0/0 Robot artifact creature" with no duration lasts until it leaves (CR 611.2a)
+        fxCardsOf(fxRef(op.to, ctx)).forEach(o => {
+          const c = cardByUid(o.uid), f = findCard(o.uid); if (!c || !f || f.zone !== 'battlefield' || !isLocalSeat(f.seat)) return;
+          if (op.ifNotCreature && typesOf(c).isCreature) return;
+          if (!c._animOrig) c._animOrig = { typeLine: c.typeLine, permPT: c.permPT || null };
+          const tl = String(c.typeLine || ''); const [sup, sub0] = tl.split(' — ');
+          let main = sup; if (op.artifact !== false && !/\bArtifact\b/.test(main)) main += ' Artifact'; if (!/\bCreature\b/.test(main)) main += ' Creature';
+          const subs = (sub0 ? sub0.split(' ') : []).concat((op.subs || []).map(w => w[0].toUpperCase() + w.slice(1)).filter(w => !new RegExp(`\\b${w}\\b`).test(sub0 || '')));
+          c.typeLine = main.trim() + (subs.length ? ' — ' + subs.join(' ') : '');
+          c.permPT = [op.p || 0, op.t || 0];
+          log(`${nm(c)} became a ${op.p || 0}/${op.t || 0} ${(op.subs || []).map(w => w[0].toUpperCase() + w.slice(1)).join(' ')} artifact creature.`);
+        });
+        fxDirty(); return;
+      }
       case 'earthbend': {
         // earthbend N (CR 701.66): the land becomes a 0/0 creature with haste that's still a land, gets N +1/+1 counters, and comes back tapped when it dies or is exiled
         const n = fxAmount(op.amt || { n: op.n || 0 }, ctx);
@@ -8942,7 +8974,7 @@ const Arena = (() => {
     if (cond.sameNameArtMin) { const n = {}; (p ? p.zones.battlefield : []).forEach(x => { if (typesOf(x).isArtifact) n[x.name] = (n[x.name] || 0) + 1; }); if (!Object.values(n).some(v => v >= cond.sameNameArtMin)) return false; }
     if (cond.yourMain && !(/main/.test(state.phase) && state.activeSeat === ctx.controller)) return false;
     if (cond.firstCombat && state.extraCombat && state.extraCombat.turn === state.turn && state.extraCombat.done) return false;
-    if (cond.refSub) { const cs = fxCardsOf(fxRef(cond.refSub.ref, ctx)).map(o => cardByUid(o.uid)).filter(Boolean); const w = cond.refSub.sub; if (!cs.length || !cs.every(x => new RegExp('\\b' + w + 's?\\b', 'i').test(String(x.typeLine || '')))) return false; }
+    if (cond.refSub) { const cs = fxCardsOf(fxRef(cond.refSub.ref, ctx)).map(o => cardByUid(o.uid)).filter(Boolean); const ws = String(cond.refSub.sub).split(' '); if (!cs.length || !cs.every(x => ws.every(w => new RegExp('\\b' + w + 's?\\b', 'i').test(fxTypeLine(x))))) return false; }
     if (cond.castMain && !(/main/.test(state.phase) && state.activeSeat === ctx.controller)) return false;
     if (cond.ctrlCommander && !(p && p.zones.battlefield.some(c => c.isCommander))) return false;
     if (cond.landNamesMin && new Set((p ? p.zones.battlefield : []).filter(c => typesOf(c).isLand).map(c => c.name)).size < cond.landNamesMin) return false;
@@ -9496,6 +9528,17 @@ const Arena = (() => {
         if (sac) { moveCard(sac.uid, sac.owner || seat, 'graveyard', { silent: true }); fxSacrificed(seat, sac); c._casualty = true; log(`${pname(seat)} sacrificed ${nm(sac)} for casualty.`); }
       }
     }
+    // Plumb the Forbidden: you may sacrifice any number of creatures as you cast it (CR 601.2h); it's copied once for each
+    c._sacCopies = 0;
+    if (fx && fx.statics.some(st => st.sacCopies) && fxHuman(seat) && !opts.copy) {
+      const pool = (P(seat) ? P(seat).zones.battlefield : []).filter(x => x.uid !== c.uid && typesOf(x).isCreature);
+      if (pool.length) {
+        const uids = await fxPick({ title: `${extra.srcName}: sacrifice any number of creatures`, sub: 'It is copied once for each creature you sacrifice. You can pick none.', cards: pool.map(card => ({ card })), min: 0, max: pool.length, ok: 'Sacrifice' });
+        if (!uids) return false;
+        uids.forEach(u => { const x = cardByUid(u); if (!x) return; moveCard(u, x.owner || seat, 'graveyard', { silent: true }); fxSacrificed(seat, x); });
+        if (uids.length) { c._sacCopies = uids.length; log(`${pname(seat)} sacrificed ${uids.length} creature${uids.length === 1 ? '' : 's'} to cast ${nm(c)}.`); }
+      }
+    }
     // gift (CR 702.174): promise it to one opponent as the spell is cast
     if (fx && fx.gift) {
       const opps = fxOppsOf(seat).filter(s => P(s) && !P(s).eliminated);
@@ -10022,6 +10065,7 @@ const Arena = (() => {
           if (state.mode === 'mp' && seat !== 'me') return;
           p.zones.battlefield.forEach(perm => { if (!perm.faceDown && !(ev.name === 'dies' || ev.name === 'ltb' || ev.name === 'permToGy') || perm.uid !== ev.uid) consider(perm, seat); });
           p.zones.graveyard.forEach(card => { const gf = fxOf(card); if (gf && gf.triggers.some(t => t.zone === 'graveyard')) consider(card, seat, true); });
+          (p.emblems || []).forEach(e => consider(e, seat));   // an emblem's triggered abilities work from the command zone (CR 114.4)
         });
         // a creature that just died or left still triggers "when this dies/leaves" (CR 603.10a)
         if ((ev.name === 'dies' || ev.name === 'ltb' || ev.name === 'permToGy') && ev.card && isLocalSeat(ev.seat) && (state.mode !== 'mp' || ev.seat === 'me')) consider(ev.card, ev.seat);
@@ -10213,6 +10257,7 @@ const Arena = (() => {
     { const pc = P(seat); if (pc) { const k = String(c.name || '').toLowerCase(); pc.castNames = pc.castNames || {}; pc.castNames[k] = (pc.castNames[k] || 0) + 1; } }
     const cfx = fxOn() ? fxOf(c) : null;
     for (let i = 0; cfx && i < (cfx.cascade || 0); i++) fxPushAbility(c, seat, { ops: [{ op: 'cascade', mv: c.cmc || 0 }], targets: [], text: 'Cascade' }, [], { kindLabel: 'cascade trigger' });
+    if (c._sacCopies) { const n = c._sacCopies; c._sacCopies = 0; fxPushAbility(c, seat, { ops: [{ op: 'storm', uid: c.uid, n }], targets: [], text: `When you do, copy this spell for each creature sacrificed this way (${n}).` }, [], { kindLabel: 'reflexive trigger', isTrigger: true }); }
     if (c._casualty) { c._casualty = false; fxPushAbility(c, seat, { ops: [{ op: 'storm', uid: c.uid, n: 1 }], targets: [], text: 'Casualty: copy this spell. You may choose new targets for the copy.' }, [], { kindLabel: 'casualty trigger', isTrigger: true }); }
     if (cfx && cfx.storm) {
       // storm: copy it once for each other spell cast this turn, by anyone (CR 702.40)
@@ -10510,9 +10555,10 @@ const Arena = (() => {
     const hits = fxStaticsWhere(st => !!st.dmgRepl && st.status === 'auto');
     if (!hits.length) return n;
     const cols = String(faceOf(src).colors || src.colors || '');
-    let mul = 1, add = 0;
+    let mul = 1, add = 0, halves = 0;
     hits.forEach(({ seat, st }) => {
       const r = st.dmgRepl;
+      if (r.halfMine) { if (toSeat && toSeat === seat) halves++; return; }
       if (r.mine && seat !== srcSeat) return;
       if (r.color && !cols.includes(r.color)) return;
       if (r.oppOnly && (!toSeat || toSeat === seat)) return;
@@ -10521,7 +10567,10 @@ const Arena = (() => {
       if (r.mul) mul *= r.mul;
       if (r.add) add += r.add;
     });
-    return n * mul + add;
+    if (!halves) return n * mul + add;
+    // the player being dealt damage orders the replacements (CR 616.1), so take the order that leaves the least
+    const half = (v) => { for (let i = 0; i < halves; i++) v = Math.floor(v / 2); return v; };
+    return Math.min(half(n * mul + add), half(n) * mul + add, half(n * mul) + add);
   }
   // Torpor Orb, Hushbringer, Elesh Norn: a permanent entering (or a creature dying) doesn't cause abilities to trigger (CR 603.2g)
   function fxTrigSuppressed(ev, trigSeat) {
