@@ -6186,7 +6186,9 @@ const Arena = (() => {
           if (!isLocalSeat(f.seat) && f.zone === 'exile' && op.enterCounter) { fxRemote(o, 'exileGive', { tp: op.tapped ? 1 : 0, ck: op.enterCounter.kind, cn: op.enterCounter.n, by: String(ctx.srcName || '').slice(0, 80) }); return; }
           // It That Betrays: a card an opponent just sacrificed comes onto our battlefield (CR 110.2)
           if (!isLocalSeat(f.seat) && f.zone === 'graveyard' && op.sacTaken) { fxRemote(o, 'graveGive', { tp: op.tapped ? 1 : 0, by: String(ctx.srcName || '').slice(0, 80) }); return; }
-          if (!isLocalSeat(f.seat)) { toast(`Put ${nm(f.card)} onto the battlefield by hand: it's in another player's graveyard.`, 'info'); return; }
+          // Flickerwisp, Phelia: the card returns under its owner's control, so the owner's browser moves it (CR 110.2)
+          if (!isLocalSeat(f.seat) && f.zone === 'exile' && op.owner) { fxRemote(o, 'unexile', {}); return; }
+          if (!isLocalSeat(f.seat)) { toast(`Put ${nm(f.card)} onto the battlefield by hand: it's in another player's ${f.zone === 'exile' ? 'exile' : 'graveyard'}.`, 'info'); return; }
           // "return it ... transformed": it comes back with its back face up (CR 712.14); a card with no back face stays put (CR 712.14b)
           if (op.transformed) { if (f.card.isToken || !(hasBackFace(f.card) || f.card.sid)) { log(`${nm(f.card)} has no back face, so it stays where it is.`); return; } f.card.flipped = true; }
           // Mantle of the Ancients: "attached to enchanted creature": an Aura or Equipment that can't be attached stays where it is (CR 303.4f)
@@ -6566,7 +6568,7 @@ const Arena = (() => {
           const n = fxAmount(op.amt, ctx);
           if (!isLocalSeat(o.seat)) { fxRemote(o, 'discard', { n, random: op.random ? 1 : 0, kind: op.kind || '' }); continue; }
           const gotD = await fxDiscardLocal(o.seat, n, !!op.random, op.kind || null);
-          ctx.discN = (ctx.discN || 0) + (gotD || 0); ctx.discNonland = (ctx.discNonland || 0) + fxLastDiscNonland;
+          ctx.discN = (ctx.discN || 0) + (gotD || 0); ctx.discNonland = (ctx.discNonland || 0) + fxLastDiscNonland; if (gotD) ctx.discUids = (ctx.discUids || []).concat(fxLastDiscUids);
           // "you may discard a card. if you do, ...": nothing discarded means it didn't happen (CR 608.2c)
           if (op.who && op.who.you && !gotD && n > 0) return false;
         }
@@ -7633,6 +7635,31 @@ const Arena = (() => {
         }
         return;
       }
+      case 'weld': {
+        // Goblin Welder: the artifact's controller sacrifices it and returns the graveyard card at the same time
+        const a = fxCardsOf(fxRef(op.to, ctx))[0], g = fxCardsOf(fxRef(op.gy, ctx))[0];
+        const fa = a && findCard(a.uid), fg = g && findCard(g.uid);
+        if (!fa || fa.zone !== 'battlefield' || !fg || fg.zone !== 'graveyard' || !typesOf(fa.card).isArtifact || !typesOf(fg.card).isArtifact) { log(`${escapeHtml(ctx.srcName)}: a target is no longer there, so nothing happens.`); return; }
+        if (fa.seat !== fg.seat) { log(`${escapeHtml(ctx.srcName)}: the artifact card isn't in the graveyard of that artifact's controller, so nothing happens.`); return; }
+        if (!isLocalSeat(fa.seat)) { advise(`${escapeHtml(ctx.srcName)}: ${pname(fa.seat)} sacrifices ${nm(fa.card)} and returns ${nm(fg.card)} from their graveyard to the battlefield. Ask them to do both.`); return; }
+        if (fxNoSac(fa.card)) { log(`${nm(fa.card)} can't be sacrificed.`); }
+        else { const sc = fa.card; moveCard(sc.uid, sc.owner || fa.seat, 'graveyard', { silent: true }); fxSacrificed(fa.seat, sc); }
+        moveCard(fg.card.uid, fg.seat, 'battlefield', { silent: true });
+        log(`${escapeHtml(ctx.srcName)}: ${pname(fa.seat)} sacrificed ${nm(fa.card)} and returned ${nm(fg.card)} to the battlefield.`);
+        return;
+      }
+      case 'castDiscarded': {
+        // Malcolm: cast the card this ability discarded, from the graveyard, as it resolves (CR 608.2g)
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        for (const u of (ctx.discUids || [])) {
+          const c = cardByUid(u), f = findCard(u);
+          if (!c || !f || f.zone !== 'graveyard' || typesOf(c).isLand) continue;
+          const go = !fxHuman(seat) ? fxCanCast(c, seat) : await confirmDialog(`${escapeHtml(ctx.srcName)}: cast ${escapeHtml(c.name)}`, `Cast ${escapeHtml(c.name)} from your graveyard without paying its mana cost?`, 'Cast it free');
+          if (!go) { log(`${pname(seat)} chose not to cast ${nm(c)}.`); continue; }
+          if (await fxCast(c, seat, { fromZone: 'graveyard', free: true })) log(`${pname(seat)} cast ${nm(c)} from the graveyard with ${escapeHtml(ctx.srcName)}.`);
+        }
+        return;
+      }
       case 'castTargetNow': {
         // "you may cast target ... card from your graveyard [without paying its mana cost]": cast it now, while this resolves (CR 608.2g)
         const seat = ctx.controller;
@@ -7893,6 +7920,22 @@ const Arena = (() => {
         back.forEach(c => moveCard(c.uid, seat, 'battlefield', { silent: true }));
         log(`${escapeHtml(ctx.srcName)}: returned ${back.length ? back.map(nm).join(', ') : 'nothing'}.`);
         if (dropped.length) advise(`${dropped.map(nm).join(', ')} shared a mana value with another chosen card, so it stayed in the graveyard.`, 'log', '601.2c');
+        return;
+      }
+      case 'returnDistinct': {
+        // Eerie Ultimatum: any number of permanent cards, no two with the same name, all at once
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const isPerm = c => { const t = typesOf(c); return t.isCreature || t.isArtifact || t.isEnchantment || t.isLand || t.isPlaneswalker || t.isBattle; };
+        const pool = P(seat).zones.graveyard.filter(isPerm);
+        if (!pool.length) return;
+        let uids;
+        if (fxHuman(seat)) uids = await fxPick({ title: `${ctx.srcName}: return any number of permanent cards with different names`, cards: pool.map(card => ({ card })), min: 0, max: pool.length, ok: 'Return them' });
+        else { const by = {}; pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0)).forEach(c => { if (!by[c.name]) by[c.name] = c.uid; }); uids = Object.values(by); }
+        const seen = new Set(), back = [];
+        (uids || []).forEach(u => { const c = cardByUid(u); if (!c) return; const k = String(faceOf(c).name || c.name || '').toLowerCase(); if (seen.has(k)) return; seen.add(k); back.push(c); });
+        if ((uids || []).length > back.length && fxHuman(seat)) toast('Only one card of each name can come back, so the extra copies stayed in your graveyard.', 'info');
+        back.forEach(c => moveCard(c.uid, seat, 'battlefield', { silent: true }));
+        log(`${escapeHtml(ctx.srcName)}: ${back.length} card${back.length === 1 ? '' : 's'} returned to the battlefield${back.length ? ': ' + back.map(nm).join(', ') : ''}.`);
         return;
       }
       case 'massReturn': {
@@ -9078,9 +9121,9 @@ const Arena = (() => {
     log(`${nm(c)} ${how === 'untap' ? 'untapped' : how === 'freeze' ? "was tapped and won't untap next untap step" : 'was tapped'}.`);
   }
   // kind: "discard a land card", "discard a creature card": only cards of that type can be chosen
-  let fxLastDiscNonland = 0;
+  let fxLastDiscNonland = 0, fxLastDiscUids = [];
   async function fxDiscardLocal(seat, n, random, kind) {
-    fxLastDiscNonland = 0;
+    fxLastDiscNonland = 0; fxLastDiscUids = [];
     const hand = P(seat).zones.hand;
     const typeOk = (c) => { if (!kind) return true; const t = typesOf(c); return kind.split(' or ').some(k => { k = k.trim(); if (k === 'nonland') return !t.isLand; const v = t['is' + k[0].toUpperCase() + k.slice(1)]; return v !== undefined ? !!v : new RegExp('\\b' + k + '\\b', 'i').test(fxTypeLine(c)); }); };
     const pool = hand.filter(typeOk);
@@ -9088,7 +9131,7 @@ const Arena = (() => {
     let uids;
     if (random) uids = pool.slice().sort(() => Math.random() - 0.5).slice(0, n).map(c => c.uid);
     else uids = await fxPlayerChooses(seat, pool.slice(), Math.min(n, pool.length), `Discard ${n === 1 ? (kind ? 'a ' + kind + ' card' : 'a card') : n + (kind ? ' ' + kind : '') + ' cards'}`, (a, b) => (typesOf(b).isLand ? 1 : 0) - (typesOf(a).isLand ? 1 : 0) || (a.cmc || 0) - (b.cmc || 0));
-    fxLastDiscNonland = uids.filter(u => { const c = cardByUid(u); return c && !typesOf(c).isLand; }).length;
+    fxLastDiscNonland = uids.filter(u => { const c = cardByUid(u); return c && !typesOf(c).isLand; }).length; fxLastDiscUids = uids.slice();
     uids.forEach(u => { const c = cardByUid(u); moveCard(u, seat, 'graveyard', { silent: true }); if (c) log(`${pname(seat)} discarded ${nm(c)}.`); });
     fxDiscarded(seat, uids);
     pulsePile(seat, 'graveyard');
@@ -9813,6 +9856,8 @@ const Arena = (() => {
   function fxCond(cond, ctx) {
     if (!cond) return true;
     const p = P(ctx.controller);
+    if (cond.lkiNoCounters && ctx.evCounters && Object.values(ctx.evCounters).some(v => v > 0)) return false;
+    if (cond.refUnderYou) { const ok = fxCardsOf(fxRef(cond.refUnderYou, ctx)).some(o => { const f = findCard(o.uid); return f && f.zone === 'battlefield' && f.seat === ctx.controller; }); if (!ok) return false; }
     if (cond.count) { const n = cond.count.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).filter(o => !(cond.exceptEv && ctx.evUid && o.uid === ctx.evUid)).length, 0); if (cond.min != null && n < cond.min) return false; if (cond.max != null && n > cond.max) return false; }
     // Sephiroth: "if this is the fourth time this ability has resolved this turn" (counted once as each copy of it resolves)
     if (cond.resolvedNth) {
@@ -10967,6 +11012,7 @@ const Arena = (() => {
         if (!f.dType) return true;
         const c = ev.uid ? cardByUid(ev.uid) : null; const t = c ? typesOf(c) : null;
         const cr = t ? !!t.isCreature : !!ev.cr, ld = t ? !!t.isLand : !!ev.ld;
+        if (f.dType === 'permanent') return t ? !!(t.isCreature || t.isArtifact || t.isEnchantment || t.isLand || t.isPlaneswalker || t.isBattle) : !!ev.pm;
         return f.dType === 'creature' ? cr : f.dType === 'land' ? ld : f.dType === 'nonland' ? !ld : f.dType === 'noncreature' ? !cr : (!cr && !ld);
       }
       case 'oppDraw': if (f.nth != null && ev.nth !== f.nth) return false; if (f.notFirstDraw && ev.firstDS) return false; return ev.seat !== seat;
@@ -11705,7 +11751,7 @@ const Arena = (() => {
     (uids || []).forEach(u => { const c = cardByUid(u); if (c) c._discTurn = state.turn; });   // mayhem (CR 702.187)
     (uids || []).forEach(u => { fxEvent('discard', { seat, uid: u }); fxEvent('oppDiscard', { seat, uid: u }); });
     // the other players' permanents watch for it too (Waste Not)
-    if (seat === 'me' && state.mode === 'mp' && typeof fxOn === 'function' && fxOn() && (uids || []).length) mpSend('fx', { op: 'discarded', k: (uids || []).slice(0, 20).map(u => { const c = cardByUid(u); const t = c ? typesOf(c) : {}; return (t.isCreature ? 'c' : '') + (t.isLand ? 'l' : ''); }) });
+    if (seat === 'me' && state.mode === 'mp' && typeof fxOn === 'function' && fxOn() && (uids || []).length) mpSend('fx', { op: 'discarded', k: (uids || []).slice(0, 20).map(u => { const c = cardByUid(u); const t = c ? typesOf(c) : {}; return (t.isCreature ? 'c' : '') + (t.isLand ? 'l' : '') + (t.isCreature || t.isArtifact || t.isEnchantment || t.isLand || t.isPlaneswalker || t.isBattle ? 'p' : ''); }), u: (uids || []).slice(0, 20) });
     // madness (CR 702.35): the discarded card is exiled instead, and a trigger lets its owner cast it for its madness cost
     if (!fxOn() || !isLocalSeat(seat)) return;
     (uids || []).forEach(u => {
@@ -12103,7 +12149,8 @@ const Arena = (() => {
     }
     if (d.op === 'homeward') { fxHomewardLocal(); return; }
     if (d.op === 'discarded') {
-      (Array.isArray(d.k) ? d.k.slice(0, 20) : []).forEach(k => { k = String(k || ''); fxEvent('oppDiscard', { seat: slot, cr: k.includes('c'), ld: k.includes('l') }); });
+      const pre = P(slot) && P(slot).mpSeat != null ? P(slot).mpSeat + ':' : '';
+      (Array.isArray(d.k) ? d.k.slice(0, 20) : []).forEach((k, i) => { k = String(k || ''); const u = Array.isArray(d.u) && d.u[i] ? pre + str(String(d.u[i]), 24) : null; fxEvent('oppDiscard', { seat: slot, cr: k.includes('c'), ld: k.includes('l'), pm: k.includes('p'), uid: u }); });
       return;
     }
     if (d.op === 'drew') {
@@ -12343,7 +12390,7 @@ const Arena = (() => {
       }
       case 'graveGive': {
         // It That Betrays: a nontoken card we sacrificed this turn goes onto their battlefield under their control (CR 110.2)
-        if (!card || loc.zone !== 'graveyard' || card.isToken || card._sacTurn !== state.turn) return;
+        if (!card || loc.zone !== 'graveyard' || card.isToken || (card._sacTurn !== state.turn && card._discTurn !== state.turn)) return;
         me().zones.graveyard.splice(me().zones.graveyard.indexOf(card), 1);
         card.tapped = !!d.tp; card.damage = 0; card.counters = {};
         const id = 'g' + (state.nextUid++);

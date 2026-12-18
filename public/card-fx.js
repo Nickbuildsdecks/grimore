@@ -640,6 +640,8 @@
     if (/^~ is untapped$/.test(t)) return { selfTapped: false };
     if ((m = /^you have (\d+) or (more|less|fewer) life$/.exec(t))) return m[2] === 'more' ? { lifeMin: +m[1] } : { lifeMax: +m[1] };
     if (/^you have no cards in hand$/.test(t)) return { handMax: 0 };
+    // Unstoppable Slasher: "if it had no counters on it" (last known information, CR 603.10a)
+    if (/^it had no counters on it$/.test(t)) return { lkiNoCounters: true };
     if ((m = new RegExp(`^you have ${NUM} or more cards in hand$`).exec(t))) return { handMin: num(m[1]) };
     if ((m = new RegExp(`^you have ${NUM} or fewer cards in hand$`).exec(t))) return { handMax: num(m[1]) };
     if ((m = new RegExp(`^you have fewer than ${NUM} cards in hand$`).exec(t))) return { handMax: num(m[1]) - 1 };
@@ -700,6 +702,7 @@
     if (/^you have the initiative$/.test(t)) return { initiative: true };
     if ((m = /^an opponent has (\d+) or less life$/.exec(t))) return { oppLifeMax: +m[1] };
     if ((m = new RegExp(`^~ has ${NUM} or more ([a-z+\\-/0-9]+) counters on it$`).exec(t)) && num(m[1]) != null) return { selfCounterMin: { kind: m[2], n: num(m[1]) } };
+    if ((m = new RegExp(`^there are ${NUM} or more ([a-z+\\-/0-9]+) counters on ~$`).exec(t)) && num(m[1]) != null) return { selfCounterMin: { kind: m[2], n: num(m[1]) } };
     if ((m = new RegExp(`^(?:there are ${NUM} or more cards in your graveyard|${NUM} or more cards are in your graveyard)$`).exec(t))) return { gyMin: num(m[1] || m[2]) };
     if (/^~ is equipped$/.test(t)) return { selfEquipped: true };
     if (/^you(?:'ve)? created a token this turn$/.test(t)) return { tokenTurn: true };
@@ -867,17 +870,17 @@
     [/^return (@t\d+|~) (?:from your graveyard )?to (?:your|its owner's) hand$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'toHand', to: r }] : null; }],
     [/^put them onto the battlefield( tapped)?$/, (m, ctx) => ctx.batchEv ? [{ op: 'reanimate', to: { evBatchAny: true }, tapped: !!m[1], fromGrave: true }] : null],
     [/^return that card to the battlefield under your control( tapped)?$/, (m, ctx) => ctx.attachedEv ? [{ op: 'reanimate', to: { ev: true }, tapped: !!m[1] }] : null],
-    [/^return (@t\d+|~) (?:from your graveyard )?to the battlefield(?: under (?:your|its owner's) control)?( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
+    [/^return (@t\d+|~) (?:from your graveyard )?to the battlefield(?: under (your|its owner's) control)?( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [Object.assign({ op: 'reanimate', to: r, tapped: !!m[3] }, m[2] && m[2] !== 'your' ? { owner: true } : {})] : null; }],
     // Mantle of the Ancients: "return @t0 to the battlefield attached to enchanted creature" (an Aura put on the battlefield this way doesn't target, CR 303.4f)
     [/^return (@t\d+) (?:from your graveyard )?to the battlefield attached to (enchanted creature|equipped creature)$/, (m, ctx) => { const r = readRef(m[1], ctx), a = readRef(m[2], ctx); return r && a ? [{ op: 'reanimate', to: r, tapped: false, attachTo: a }] : null; }],
     // The Darkness Crystal: "put target creature card exiled with ~ onto the battlefield tapped under your control with two additional +1/+1 counters on it" (CR 122.6)
     [/^put (@t\d+) onto the battlefield( tapped)? under your control(?: with (a|an|one|two|three) (?:additional )?([+-]1\/[+-]1) counters? on it)?$/, (m, ctx) => { const r = readRef(m[1], ctx); const n = m[3] ? num(m[3]) : 0; return r ? [{ op: 'reanimate', to: r, tapped: !!m[2], enterCounter: n ? { kind: m[4], n } : null }] : null; }],
     // It That Betrays: "put that card onto the battlefield under your control" (the card the opponent sacrificed)
-    [/^put that card onto the battlefield under your control( tapped)?$/, (m, ctx) => ctx.last === 'ev' ? [{ op: 'reanimate', to: { ev: true }, tapped: !!m[1], fromGrave: true, sacTaken: true }] : null],
+    [/^(you may )?put that card (?:from a graveyard )?onto the battlefield under your control( tapped)?$/, (m, ctx) => ctx.last === 'ev' ? [Object.assign({ op: 'reanimate', to: { ev: true }, tapped: !!m[2], fromGrave: true, sacTaken: true }, m[1] ? { optional: true } : {})] : null],
     [/^put (@t\d+) onto the battlefield under your control( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
     // Ojer Taq: "when ~ dies, return it to the battlefield tapped and transformed under its owner's control" (CR 712.14)
     [/^return (it|~) (?:from your graveyard )?to the battlefield( tapped)?(?: and)? transformed under (your|its owner's) control$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2], transformed: true, owner: m[3] !== 'your' }] : null; }],
-    [/^return (@t\d+|those cards|them|it|the chosen cards?|that card) (?:from your graveyard )?to the battlefield( tapped)?(?: under (?:your|its owner's|their owners?'s?) control)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
+    [/^return (@t\d+|those cards|them|it|the chosen cards?|that card) (?:from your graveyard )?to the battlefield( tapped)?(?: under (your|its owner's|their owners?'s?) control)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [Object.assign({ op: 'reanimate', to: r, tapped: !!m[2] }, m[3] && m[3] !== 'your' ? { owner: true } : {})] : null; }],
     // Persist, Unearth-style returns: "... to the battlefield with a -1/-1 counter on it" (it enters with the counter)
     [/^return (@t\d+|those cards|them|it|that card) (?:from your graveyard )?to the battlefield( tapped)?(?: under (your|its owner's|their owners?'s?) control)? with (a|an|one|two|three) ([+-]1\/[+-]1|[a-z]+) counters? on (?:it|them|each of them)$/, (m, ctx) => { const r = readRef(m[1], ctx); const n = num(m[4]); return r && n ? [{ op: 'reanimate', to: r, tapped: !!m[2], owner: !!m[3] && m[3] !== 'your', withCounter: { kind: m[5], n } }] : null; }],
     [/^exile (@t\d+|each opponent|each player|that player)'s graveyard$|^exile all graveyards$|^exile all cards from (@t\d+)'s graveyard$/, (m, ctx) => { const who = m[1] || m[2] ? readRef(m[1] || m[2], ctx) : { group: { each: 'player' } }; return who ? [{ op: 'exileGy', who }] : null; }],
@@ -1295,6 +1298,10 @@
     [/^pact pay ((?:\{[^}]+\})+)$/, (m) => [{ op: 'delayed', when: 'yourUpkeep', ops: [{ op: 'payOrLose', mana: m[1].toUpperCase() }] }]],
     // bounce lands: "return a land you control to its owner's hand" (no target)
     [/^return (?:a|an) (untapped )?(land|creature|artifact|enchantment|permanent|nonland permanent|plains|island|swamp|mountain|forest) you control to its owner's hand$/, (m) => [Object.assign({ op: 'returnOwn', kind: m[2] }, m[1] ? { untapped: true } : {})]],
+    // Eerie Ultimatum
+    // Malcolm, Alluring Scoundrel: the card discarded by this same ability
+    [/^(?:you may )?cast the discarded card without paying its mana cost$/, () => [{ op: 'castDiscarded', free: true }]],
+    [/^return any number of permanent cards with different names from your graveyard to the battlefield$/, () => [{ op: 'returnDistinct' }]],
     [/^return all permanent cards with mana value (\d+) or less from your graveyard to the battlefield$/, (m) => [{ op: 'massReturn', mvMax: +m[1] }]],
     // the Ring tempts you (CR 701.54): choose a Ring-bearer, and the Ring gains its next ability
     [/^the ring tempts you$/, () => [{ op: 'ringTempts' }]],
@@ -1677,6 +1684,12 @@
     }
     // Emry, Lurker of the Loch: "choose target artifact card in your graveyard. you may cast that card this turn" (CR 601.3)
     {
+      // Goblin Welder: both targets must still be legal, and the swap is simultaneous (CR 608.2b)
+      if (/^choose target artifact a player controls and target artifact card in that player's graveyard\. if both targets are still legal as this ability resolves, that player simultaneously sacrifices the artifact and returns the artifact card to the battlefield$/.test(whole)) {
+        eff.targets.push({ kinds: ['artifact'], ctrl: null, adj: [] }, { kinds: ['card'], ctrl: null, adj: [], cardTypes: ['artifact'], zone: 'graveyard' });
+        eff.ops.push({ op: 'weld', to: { t: 0 }, gy: { t: 1 } });
+        eff.status = 'auto'; return eff;
+      }
       const em = /^choose target (artifact|creature|instant|sorcery|enchantment|permanent|instant or sorcery) card in your graveyard\. you may cast (?:that card|it) this turn$/.exec(whole);
       if (em) {
         eff.targets.push({ kinds: ['card'], ctrl: 'you', adj: [], cardTypes: em[1].split(' or '), zone: 'graveyard' });
@@ -1970,6 +1983,8 @@
       let optional = false;
       // "if you do, X" / "if you don't, X" after a "you may ..." sentence
       let m0;
+      // Phelia, Exuberant Shepherd: the returned card came back under your control (it's yours)
+      { const lo = eff.ops[eff.ops.length - 1], ro = lo && lo.op === 'delayed' && (lo.ops || []).find(o => o.op === 'reanimate'); if (ro && /^if it entered under your control, put a \+1\/\+1 counter on ~$/.test(s)) { lo.ops.push({ op: 'if', cond: { refUnderYou: ro.to }, ops: [{ op: 'counters', to: { self: true }, kind: '+1/+1', amt: { n: 1 } }] }); continue; } }
       // Planar Genesis: "if you don't, put a card from among them into your hand"
       { const lo = eff.ops[eff.ops.length - 1]; if (lo && lo.op === 'dig' && lo.take && lo.take.upTo && !lo.take.orElse && /^if you don't, put a card from among them into your hand$/.test(s)) { lo.take.orElse = { n: 1, dest: 'hand' }; continue; } }
       // "you may discard a card. when you do, X": a reflexive trigger (CR 603.12); its targets are chosen when it triggers
@@ -2401,6 +2416,8 @@
     [/^an opponent plays a land$/, () => ({ event: ['landPlayed'], filter: { opp: true } })],
     [/^a player sacrifices (?:a|another) permanent$/, () => ({ event: ['sacrifice'] })],
     // It That Betrays: "whenever an opponent sacrifices a nontoken permanent"
+    // Tergrid, God of Fright
+    [/^an opponent sacrifices a nontoken permanent or discards a permanent card$/, () => ({ event: ['sacrifice', 'oppDiscard'], filter: { opp: true, nontoken: true, dType: 'permanent' } })],
     [/^an opponent sacrifices a (nontoken )?(permanent|creature|artifact|land|enchantment)$/, (m) => ({ event: ['sacrifice'], filter: Object.assign({ opp: true }, m[1] ? { nontoken: true } : {}, m[2] !== 'permanent' ? { sacKind: m[2] } : {}) })],
     [/^you sacrifice (?:a|another) permanent$/, () => ({ event: ['sacrifice'], filter: { mine: true } })],
     // Reckless Fireweaver, Puresteel Paladin
