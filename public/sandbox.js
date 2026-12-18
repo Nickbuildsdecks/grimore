@@ -838,6 +838,7 @@ const Arena = (() => {
     const fromZone = loc.zone, fromSeat = loc.seat;
     if (toZone !== 'stack') delete c.splitHalf;
     if (fromZone === 'battlefield' && toZone !== 'battlefield') delete c.harnessed;
+    if (fromZone === 'battlefield' && toZone !== 'battlefield' && c.pairedWith) { const pr = cardByUid(c.pairedWith); if (pr && pr.pairedWith === c.uid) delete pr.pairedWith; delete c.pairedWith; }   // soulbond ends (CR 702.95e)
     if (fromZone === 'graveyard' && toZone !== 'graveyard') delete c.fbGrantTurn;   // a new object (CR 400.7): granted flashback ends
     if (toZone !== 'stack' && toZone !== 'battlefield' && c._bestowTl) fxBestow(c, false);
     if (toZone !== 'stack' && toZone !== 'battlefield') delete c.mutOnto;
@@ -4869,13 +4870,20 @@ const Arena = (() => {
     return ps.some(p => p.zones.battlefield.some(x => !x.faceDown && x !== c && MOON_RE.test(String((faceOf(x) || {}).oracle || x.oracle || ''))));
   }
   var fxMimicDepth = 0;
+  // what's attached to each permanent, worked out once per moment
+  let fxAttIdx = null;
+  function fxAttachedTo(uid) {
+    if (!fxAttIdx) { fxAttIdx = new Map(); queueMicrotask(() => { fxAttIdx = null; }); Object.values(state.players).forEach(p => (p.zones.battlefield || []).forEach(v => { if (v.attachedTo) { const l = fxAttIdx.get(v.attachedTo) || []; l.push(v); fxAttIdx.set(v.attachedTo, l); } })); }
+    return fxAttIdx.get(uid) || [];
+  }
+  function fxHasAttached(c) { return fxAttachedTo(c.uid).length > 0; }
   function fxOf(c) {
     if (!FX || !c || c.faceDown || c.isAbility) return null;
     const f = faceOf(c);
     let oracle = f.oracle != null ? f.oracle : c.oracle;
     if (oracle && /\n\/\/\n/.test(oracle)) return null;          // split and adventure cards stay by hand
     const fxBlank = !oracle;                                          // a creature with no text can still gain abilities (Agatha's Soul Cauldron)
-    if (fxBlank && !(c.counters && c.counters['+1/+1'] > 0)) return null;
+    if (fxBlank && !(c.counters && c.counters['+1/+1'] > 0) && !c.pairedWith && !fxHasAttached(c)) return null;
     let tl0 = f.typeLine || c.typeLine || '';
     if (fxMoonedLand(c, tl0)) { oracle = '({T}: Add {R}.)'; tl0 = 'Land — Mountain'; }
     let a;
@@ -4947,6 +4955,25 @@ const Arena = (() => {
         if (extra.length) a = Object.assign({}, a, { activated: a.activated.concat(extra) });
       }
     }
+    // granted activated abilities: 'equipped creature has "{T}: ..."' and soulbond pairs (CR 113.1a, 702.95c): "~" in them is this creature
+    if (a && fxMimicDepth < 1) {
+      const where = findCard(c.uid);
+      if (where && where.zone === 'battlefield') {
+        const extra = [];
+        fxMimicDepth++;
+        try {
+          const pr = c.pairedWith ? fxPartner(c) : null;
+          const srcs = [];
+          fxAttachedTo(c.uid).forEach(v => { if (!v.faceDown && v.attachedTo === c.uid) srcs.push({ v, who: 'attached' }); });
+          if (pr) { srcs.push({ v: c, who: 'paired', self: true }, { v: pr, who: 'paired' }); }
+          srcs.forEach(({ v, who, self }) => {
+            const vf = self ? a : fxOf(v); if (!vf) return;
+            vf.statics.forEach(st => { if (st.status === 'auto' && st.buff && st.buff.who === who && st.buff.acts) st.buff.acts.forEach(ab => extra.push(Object.assign({}, ab, { mimicFrom: faceOf(v).name || v.name }))); });
+          });
+        } finally { fxMimicDepth--; }
+        if (extra.length) a = Object.assign({}, a, { activated: a.activated.concat(extra) });
+      }
+    }
     if (fxBlank && !(a && a.activated.length)) return null;
     // "as long as ...": a conditional static applies only while its condition holds (CR 611.3a)
     if (a && a.statics.some(st => st.cond)) {
@@ -4967,7 +4994,7 @@ const Arena = (() => {
   // Only cards this browser owns get grants here; another player's cards arrive with
   // their totals already applied by their own browser (see wireCard: kw, sb).
   var fxGrantCache = null;
-  function fxDirty() { fxGrantCache = null; }
+  function fxDirty() { fxGrantCache = null; fxAttIdx = null; }
   function fxGrants() {
     if (fxGrantCache) return fxGrantCache;
     const map = new Map();
@@ -5006,6 +5033,8 @@ const Arena = (() => {
         }
         if (st.buff) {
           const b = st.buff;
+          // soulbond: the pair both get it (CR 702.95c)
+          if (b.who === 'paired') { const pr = fxPartner(src); if (pr) [src, pr].forEach(x => addBuff(get(x.uid), { p: b.p, t: b.t, kws: b.kws })); return; }
           if (b.who === 'attached') { if (b.ifLegendary && !/legendary/i.test(String((cardByUid(src.attachedTo) || {}).typeLine || ''))) return; if (src.attachedTo && !isRemoteUid(src.attachedTo)) { const g = get(src.attachedTo); if (b.perColors) { const k = fxColorsAmong(seat); if (k) addBuff(g, Object.assign({}, b, { p: b.p * k, t: b.t * k })); } else addBuff(g, b); if (b.protOutsideCmd) { const id = fxCmdIdentity(seat); const out = ['white', 'blue', 'black', 'red', 'green'].filter((n, i) => !(id && id.has('WUBRG'[i]))); if (out.length) g.kws.add('protection from ' + out.join('&from ')); } if (b.per) { const n = fxPerCount(b.per, seat); g.p += b.per.p * n; g.t += b.per.t * n; } if (b.perAttached) { const n = fxAttachedCount(src.attachedTo, b.perAttached.kinds); g.p += b.perAttached.p * n; g.t += b.perAttached.t * n; } } return; }
           const subT = b.subtype === '@chosen' ? String(src.chosen || '').toLowerCase().replace(/[^a-z]/g, '') : b.subtype;
           if (b.subtype === '@chosen' && !subT) return;
@@ -5107,6 +5136,7 @@ const Arena = (() => {
     if (t.prot) [...new Set(t.prot)].forEach(q => kws.push('prot-' + q));
     if ((c.eotFlags && c.eotFlags.creature) || c.earthbent) kws.push('animated');
     if (c.eotFlags && c.eotFlags.noCombatDmg) kws.push('nocombatdmg');
+    if (fxDmgImmune(c)) kws.push('preventalldamage');
     if (fxGodAsleep(c) || c.notCreature) kws.push('noncreature');
     // landwalk from the card itself, a pump or an equipment, so the defending player's browser can check blocks
     { const lw = new Set(fxTempKws(c).filter(k => /walk$/.test(k))); const fo = fxOf(c); if (fo) fo.keywords.forEach(k => /walk$/.test(k.name) && lw.add(k.name)); const g = FX && !isRemoteUid(c.uid) ? fxGrants().get(c.uid) : null; if (g) g.kws.forEach(k => /walk$/.test(k) && lw.add(k)); lw.forEach(k => kws.push(k)); }
@@ -5692,6 +5722,12 @@ const Arena = (() => {
   // Vigor (CR 615): damage that would be dealt to another creature its controller controls is prevented and becomes +1/+1 counters.
   // Returns how much it prevented; apply false only asks.
   // Iroas: damage to an attacking creature whose controller has the shield is prevented (CR 615)
+  // Caduceus, Staff of Hermes: 'has "prevent all damage that would be dealt to this creature"' (CR 615)
+  function fxDmgImmune(c) {
+    if (!c || !FX || state.fxNoPrevTurn === state.turn) return false;
+    if (isRemoteUid(c.uid)) return !!(c.kwWire && c.kwWire.includes('preventalldamage'));
+    const g = fxGrants().get(c.uid); return !!(g && g.kws.has('preventalldamage') && !g.lose.has('preventalldamage'));
+  }
   function fxGuardAtk(c, seat) {
     if (!c || state.fxNoPrevTurn === state.turn || !fxIsAttacking(c, seat)) return false;
     return fxStaticsWhere(st => st.guardAttackers && st.guardAttackers.all && st.status === 'auto').some(h => String(h.seat) === String(seat));
@@ -5736,7 +5772,7 @@ const Arena = (() => {
       if (!f || f.zone !== 'battlefield') return 0;
       const psrc = ctx && ctx.srcUid ? cardByUid(ctx.srcUid) : null;
       if (psrc && fxProtFrom(f.card, psrc) && state.fxNoPrevTurn !== state.turn) { log(`${n} damage to ${nm(f.card)} was prevented: protection.`); return 0; }   // 702.16e
-      if (fxGuardAtk(f.card, f.seat)) { log(`${n} damage to ${nm(f.card)} was prevented.`); return 0; }
+      if (fxGuardAtk(f.card, f.seat) || fxDmgImmune(f.card)) { log(`${n} damage to ${nm(f.card)} was prevented.`); return 0; }
       if (fxDmgToCounters(f.card, n, true)) return 0;
       if (!isLocalSeat(f.seat)) fxRemote(o, 'damage', { n, dt: dt ? 1 : 0, inf: infect || wither ? 1 : 0 });
       else {
@@ -6764,6 +6800,24 @@ const Arena = (() => {
         if (!op.who) ctx.created = made;
         return;
       }
+      case 'soulbond': {
+        // CR 702.95a: "you may pair this creature with another unpaired creature you control"
+        const sf = findCard(ctx.srcUid); if (!sf || sf.zone !== 'battlefield' || !isLocalSeat(sf.seat) || fxPartner(sf.card)) return;
+        let mate = null;
+        if (op.with === 'ev') {
+          const ef = ctx.evUid && findCard(ctx.evUid); if (!ef || ef.zone !== 'battlefield' || ef.seat !== sf.seat || fxPartner(ef.card)) return;
+          if (fxHuman(sf.seat) && !(await confirmDialog(nm(sf.card).replace(/<[^>]*>/g, ''), `Pair ${sf.card.name} with ${ef.card.name}?`, 'Pair'))) return;
+          mate = ef.card;
+        } else {
+          const cands = fxSoulbondMates(sf.card, sf.seat); if (!cands.length) return;
+          if (!fxHuman(sf.seat)) mate = cands.slice().sort((x, y) => ((effectivePT(y) || {}).power || 0) - ((effectivePT(x) || {}).power || 0))[0];
+          else { const got = await fxPick({ title: `${sf.card.name}: pair it with another creature you control?`, cards: cands.map(c => ({ card: c })), min: 0, max: 1, ok: 'Pair' }); if (!got || !got.length) return; mate = cands.find(c => c.uid === got[0]); }
+        }
+        if (!mate) return;
+        sf.card.pairedWith = mate.uid; mate.pairedWith = sf.card.uid;
+        fxDirty(); log(`${nm(sf.card)} is paired with ${nm(mate)}.`); requestRender();
+        return;
+      }
       case 'roll': {
         // CR 706.2: a fair roll on the controller's table, shown in the log
         const sides = [4, 6, 8, 10, 12, 20].includes(op.sides) ? op.sides : 20;
@@ -7449,6 +7503,7 @@ const Arena = (() => {
           const f = faceOf(src);
           let tl = 'Token ' + String(f.typeLine || src.typeLine || '').replace(/^Token\s+/i, '');
           if (op.notLegendary) tl = tl.replace(/\bLegendary\s+/i, '');
+          if (op.legendary && !/\blegendary\b/i.test(tl)) tl = tl.replace(/^Token\s+/i, 'Token Legendary ');   // Adagia: "except it's legendary" (CR 707.9b)
           const def = { name: f.name || src.name, sid: src.sid, img: src.flipped ? null : src.img, faces: src.faces, typeLine: tl, oracle: f.oracle, power: f.power, toughness: f.toughness, loyalty: f.loyalty, colors: src.colors, manaCost: f.manaCost || src.manaCost, cmc: src.cmc };
           // "except it has flying": the copy has that keyword for as long as it exists (CR 707.9b), so it goes into its rules text
           if (op.addKws && op.addKws.length) {
@@ -9681,6 +9736,17 @@ const Arena = (() => {
   function fxManaCount(cost) { let n = 0; String(cost || '').replace(/\{([^}]+)\}/g, (_, s) => { n += /^\d+$/.test(s) ? +s : /^X$/i.test(s) ? 0 : 1; return ''; }); return n; }
   function fxCanPayAI(seat, n) { return P(seat).zones.battlefield.filter(c => !c.tapped && typesOf(c).isLand).length >= n; }
   // a condition in rules text, checked as the effect resolves
+  // soulbond (CR 702.95e): paired while both stay creatures on the battlefield under the same player's control
+  function fxPartner(c) {
+    if (!c || !c.pairedWith) return null;
+    const a = findCard(c.uid), b = findCard(c.pairedWith);
+    if (!a || !b || a.zone !== 'battlefield' || b.zone !== 'battlefield' || a.seat !== b.seat || b.card.pairedWith !== c.uid) return null;
+    const cr = (x) => /creature/i.test(faceOf(x).typeLine || x.typeLine || '') || !!(x.eotFlags && x.eotFlags.creature);
+    return cr(a.card) && cr(b.card) ? b.card : null;
+  }
+  function fxSoulbondMates(src, seat) {
+    return (P(seat) ? P(seat).zones.battlefield : []).filter(x => x.uid !== src.uid && !x.faceDown && !fxPartner(x) && /creature/i.test(faceOf(x).typeLine || x.typeLine || ''));
+  }
   function fxCond(cond, ctx) {
     if (!cond) return true;
     const p = P(ctx.controller);
@@ -9692,6 +9758,11 @@ const Arena = (() => {
     }
     if (cond.selfSaddled != null) { const c = cardByUid(ctx.srcUid); if (!c || !!(c.eotFlags && c.eotFlags.saddled) !== cond.selfSaddled) return false; }
     if (cond.selfTapped != null) { const c = cardByUid(ctx.srcUid); if (!c || !!c.tapped !== cond.selfTapped) return false; }
+    if (cond.soulbond) {
+      const sf = findCard(ctx.srcUid); if (!sf || sf.zone !== 'battlefield' || fxPartner(sf.card)) return false;
+      if (cond.soulbond === 'self' && !fxSoulbondMates(sf.card, sf.seat).length) return false;
+      if (cond.soulbond === 'ev') { const ef = ctx.evUid && findCard(ctx.evUid); if (!ef || ef.zone !== 'battlefield' || ef.seat !== sf.seat || fxPartner(ef.card)) return false; }
+    }
     if (cond.evWasCreature && !ctx.evWasCreature) return false;
     if (cond.evNoMana && !ctx.evNoMana) return false;
     if (cond.dealtPlayer && !ctx.dealtPlayer) return false;
@@ -10839,6 +10910,8 @@ const Arena = (() => {
         af.statics.forEach(st => { if (st.buff && st.buff.who === 'attached' && st.buff.trigs) out.push(...st.buff.trigs); });
       });
     });
+    // soulbond: 'each of those creatures has "whenever ..."' (CR 702.95c)
+    { const pr = fxPartner(perm); if (pr) [perm, pr].forEach(src => { const sf = fxOf(src); if (sf) sf.statics.forEach(st => { if (st.buff && st.buff.who === 'paired' && st.buff.trigs && st.status === 'auto') out.push(...st.buff.trigs); }); }); }
     if (perm.eotTrigs && perm.eotTrigs.turn === state.turn) out.push(...perm.eotTrigs.list);   // granted until end of turn (Herd Heirloom)
     return out;
   }
@@ -10926,6 +10999,12 @@ const Arena = (() => {
     let n = 0;
     // Echoes of Eternity: a colorless spell you control, or another colorless permanent you control
     fxStaticsWhere(st => !!(st.trigDouble && st.trigDouble.colorless)).filter(h => h.seat === seat).forEach(({ card: src }) => { if (!["W", "U", "B", "R", "G"].some(l => fxHasColor(perm, l)) && (onStack || perm.uid !== src.uid)) n++; });
+    // Cloud, Midgar Mercenary: while equipped, its triggers and those of Equipment attached to it
+    if (!onStack) fxStaticsWhere(st => !!(st.trigDouble && st.trigDouble.selfEquip)).filter(h => h.seat === seat).forEach(({ card: src }) => {
+      const isEq = (e) => /equipment/i.test(fxTypeLine(e));
+      if (!Object.values(state.players).some(p => (p.zones.battlefield || []).some(e => e.attachedTo === src.uid && isEq(e)))) return;
+      if (perm.uid === src.uid || (perm.attachedTo === src.uid && isEq(perm))) n++;
+    });
     if (onStack || !typesOf(perm).isCreature) return n;
     P(seat).zones.battlefield.forEach(t => {
       if (!t.chosen || t.faceDown) return;
@@ -10933,7 +11012,7 @@ const Arena = (() => {
       if (fxMatches(perm, String(t.chosen))) n++;
     });
     // Annie Joins Up (legendary creatures), Harmonic Prodigy (Shamans, and Wizards other than itself)
-    fxStaticsWhere(st => !!st.trigDouble && !st.trigDouble.colorless).filter(h => h.seat === seat).forEach(({ card: src, st }) => {
+    fxStaticsWhere(st => !!st.trigDouble && !st.trigDouble.colorless && !st.trigDouble.selfEquip).filter(h => h.seat === seat).forEach(({ card: src, st }) => {
       const d = st.trigDouble, tl = fxTypeLine(perm).toLowerCase();
       if (d.legendary && typesOf(perm).isLegendary) n++;
       else if (d.powMax != null) { const pt = effectivePT(perm); if (pt && pt.power <= d.powMax) n++; }   // Delney: power 2 or less
@@ -11972,6 +12051,7 @@ const Arena = (() => {
     switch (d.op) {
       case 'damage': {
         let n = int(d.n, 0, 999); if (!n) return;
+        if (fxDmgImmune(card)) { log(`${n} damage to ${nm(card)} was prevented.`); requestRender(); return; }
         { const pv = fxShield(card, n, true); if (pv) { n -= pv; log(`${pv} damage to ${nm(card)} was prevented.`); if (!n) { requestRender(); return; } } }
         if (fxDmgToCounters(card, n, true)) { requestRender(); return; }
         const t = typesOf(card);
@@ -12540,8 +12620,8 @@ const Arena = (() => {
       if (isLocalSeat(seatOfC(victim))) { n -= fxShield(victim, n, apply); if (n <= 0) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; } }
       // Dolmen Gate: combat damage to the attacking player's attacking creatures is prevented
       if (state.fxNoPrevTurn !== state.turn && String(seatOfC(victim)) === String(attSeat) && fxStaticsWhere(st => st.guardAttackers && st.status === 'auto').some(h => String(h.seat) === String(attSeat))) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; }
-      if (!noCD(src) && !noCD(victim) && !fxProtFrom(victim, src) && fxDmgToCounters(victim, n, apply)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented and becomes +1/+1 counters`); return false; }
-      if (noCD(src) || noCD(victim)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; }
+      if (!noCD(src) && !noCD(victim) && !fxDmgImmune(victim) && !fxProtFrom(victim, src) && fxDmgToCounters(victim, n, apply)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented and becomes +1/+1 counters`); return false; }
+      if (noCD(src) || noCD(victim) || fxDmgImmune(victim)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; }
       if (fxProtFrom(victim, src)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented by protection`); return false; }
       const s = simOf(victim);
       if (k.inf || k.wit) s.minus += n; else { s.dmg += n; if (k.dt) s.dt = true; }

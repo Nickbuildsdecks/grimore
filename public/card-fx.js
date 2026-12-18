@@ -45,7 +45,7 @@
     spectacle: 'none', surge: 'none', prowl: 'none', emerge: 'assist', foretell: 'auto',
     plot: 'auto', warp: 'auto', disturb: 'manual', blitz: 'manual', casualty: 'manual', squad: 'manual', encore: 'manual',
     miracle: 'manual', 'more than meets the eye': 'manual', prototype: 'manual', 'for mirrodin!': 'auto', 'living metal': 'manual',
-    myriad: 'manual', melee: 'manual', provoke: 'manual', rebound: 'manual', haunt: 'manual', soulbond: 'manual',
+    myriad: 'manual', melee: 'manual', provoke: 'manual', rebound: 'manual', haunt: 'manual', soulbond: 'auto',
     extort: 'manual', dethrone: 'manual', renown: 'manual', outlast: 'assist', scavenge: 'manual',
     transmute: 'manual', forecast: 'manual', transfigure: 'manual', echo: 'assist', cumulative: 'manual',
     vanishing: 'manual', fading: 'manual', devour: 'manual', amplify: 'manual', modular: 'manual', graft: 'manual',
@@ -922,6 +922,7 @@
     // Wan Shi Tong, Librarian: "draw half x cards, rounded down"
     [/^(?:you )?draw half x cards, rounded (down|up)$/, (m, ctx) => { ctx.x = true; return [{ op: 'draw', who: { you: true }, amt: { x: true, half: m[1] } }]; }],
     [new RegExp(`^(@t\\d+|each player|each opponent|an opponent|that player|its controller) (?:may )?draws? up to ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: w, amt: amount(m[2], ctx), upTo: true }] : null; }],
+    [/^(?:you )?draw cards equal to the result$/, (m, ctx) => ctx.rolled ? [{ op: 'draw', who: { you: true }, amt: { roll: true } }] : null],
     [/^(?:you )?draw cards equal to (.+)$/, (m, ctx) => { const a = readCount(m[1], ctx); return a ? [{ op: 'draw', who: { you: true }, amt: a }] : null; }],
     [new RegExp(`^(@t\\d+|each player|each opponent|an opponent|that player|its controller) draws? ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: w, amt: amount(m[2], ctx) }] : null; }],
     [new RegExp(`^(?:you )?draws? ${NUM} cards?, then discards? ${NUM} cards?$`), (m, ctx) => [{ op: 'draw', who: { you: true }, amt: amount(m[1], ctx) }, { op: 'discard', who: { you: true }, amt: amount(m[2], ctx) }]],
@@ -1100,7 +1101,7 @@
     // "exile the top card of your library. [if it's a nonland card,] you may cast that card without paying its mana cost": now, as this resolves (CR 608.2g); a land stays in exile
     [/^(?:if it's a nonland card, )?(?:you may )?cast (?:that card|it|the exiled card) without paying its mana cost$/, (m, ctx) => ctx.last === 'exiled' ? [{ op: 'castExiledFree', one: true }] : null],
     [/^draw cards equal to the number of cards in your hand plus (one|two|\d+)$/, (m) => [{ op: 'drawHandPlus', plus: num(m[1]) }]],
-    [/^you have no maximum hand size for the rest of the game$/, () => [{ op: 'noMaxHandGame' }]],
+    [/^you (?:have no|don't have a) maximum hand size for the rest of the game$/, () => [{ op: 'noMaxHandGame' }]],
     [/^braids$/, () => [{ op: 'braids', life: 2 }]],
     [/^punish x (\d+)$/, (m, ctx) => { ctx.x = true; return [{ op: 'punish', who: { group: { each: 'opponent' } }, life: +m[1], times: { x: true } }]; }],
     [new RegExp(`^twister (you|each) ${NUM}$`), (m) => { const n = num(m[2]); if (n == null) return null; return [{ op: 'twister', who: m[1] === 'you' ? { you: true } : { group: { each: 'player' } }, n }]; }],
@@ -1349,7 +1350,7 @@
     [/^for each (token|creature token|artifact token) you control that entered(?: the battlefield)? this turn, create a token that's a copy of (?:it|that token)$/, (m, ctx) => { ctx.last = 'created'; return [{ op: 'copyToken', to: { group: { each: m[1] === 'creature token' ? 'creature' : m[1] === 'artifact token' ? 'artifact' : 'permanent', adj: ['token'], ctrl: 'you', enteredTurn: true } }, amt: { n: 1 } }]; }],
     // Second Harvest: "for each token you control, create a token that's a copy of that permanent"
     [/^for each (?:token|creature token|artifact token) you control, create a token that's a copy of that (?:permanent|token|creature)$/, (m, ctx) => { const adj = ['token']; const each = /creature token/.test(m[0]) ? 'creature' : /artifact token/.test(m[0]) ? 'artifact' : 'permanent'; ctx.last = 'created'; return [{ op: 'copyToken', to: { group: { each, adj, ctrl: 'you' } }, amt: { n: 1 } }]; }],
-    [new RegExp(`^create (?:${NUM}) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (@t\\d+|~|it|that creature|equipped creature|enchanted creature|enchanted artifact|enchanted permanent)(?:, except (?:it|they|the tokens?) (?:has|have) ((?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible)(?:(?:,|,? and) (?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible))*)(?: and (?:it isn't|they aren't) legendary)?|, except (?:it isn't|they aren't) legendary(?: and (?:has|have) haste)?| that's tapped and attacking)?$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: amount(m[1], ctx) }; if (m[3]) op.addKws = m[3].split(/,? and |, /).map(k => k.trim()).filter(Boolean); else if (/haste/.test(m[0])) op.haste = true; if (/(?:isn't|aren't) legendary/.test(m[0])) op.notLegendary = true; ctx.last = 'created'; return [op]; }],
+    [new RegExp(`^create (?:${NUM}) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (@t\\d+|~|it|that creature|equipped creature|enchanted creature|enchanted artifact|enchanted permanent)(?:, except (?:it|they|the tokens?) (?:has|have) ((?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible)(?:(?:,|,? and) (?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible))*)(?: and (?:it isn't|they aren't) legendary)?|, except (?:it isn't|they aren't) legendary(?: and (?:has|have) haste)?|, except (?:it's|they're) legendary| that's tapped and attacking)?$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: amount(m[1], ctx) }; if (/except (?:it's|they're) legendary$/.test(m[0])) op.legendary = true; if (m[3]) op.addKws = m[3].split(/,? and |, /).map(k => k.trim()).filter(Boolean); else if (/haste/.test(m[0])) op.haste = true; if (/(?:isn't|aren't) legendary/.test(m[0])) op.notLegendary = true; ctx.last = 'created'; return [op]; }],
     [/^sacrifice (it|them|that token|those tokens|the token|the tokens|the creature|that creature)$/, (m, ctx) => { const r = readRef(m[1], ctx); if (!r) return null; return r.self ? [{ op: 'sacSelf' }] : [{ op: 'sacRef', to: r }]; }],
     // Ephemerate, Cloudshift, Restoration Angel: blink (exile, then back right away)
     [/^flicker (@t\d+|~)(?: and (@t\d+))? under (your|owner)( tapped)?$/, (m, ctx) => { const ops = [m[1], m[2]].filter(Boolean).map(r => readRef(r, ctx)); if (ops.some(x => !x)) return null; return ops.map(to => ({ op: 'flicker', to, tapped: !!m[4], yours: m[3] === 'your' })); }],
@@ -2642,6 +2643,27 @@
     }
     return parseStatic0(line);
   }
+  // "gets +1/+1 and has flying", 'has "whenever this creature ..."', 'has "{1}{U}: exile this creature ..."' (CR 113.1a)
+  function grantedBuff(rest, who) {
+    const KWS = 'flying|reach|deathtouch|lifelink|vigilance|haste|first strike|double strike|trample|indestructible|menace|hexproof|shroud';
+    const m = /^(?:gets ([+-]\d+)\/([+-]\d+)(?: and has (.+)|$)|has (.+))$/.exec(rest);
+    if (!m) return null;
+    const p = m[1] ? +m[1] : 0, t = m[2] ? +m[2] : 0;
+    const has = m[3] || m[4] || '';
+    if (!has) return { who, p, t, kws: [] };
+    const q = /^(?:(.+?),? and )?"([^"]+?)\.?"$/.exec(has);
+    if (q) {
+      const kws = q[1] ? kwSplit(q[1]) : [];
+      if (q[1] && !kws.length) return null;
+      const qa = analyze({ name: 'Granted', typeLine: 'Creature', oracle: q[2] + '.' });
+      if (!qa || qa.statics.length || qa.keywords.length) return null;
+      if (qa.triggers.length === 1 && !qa.activated.length && qa.triggers[0].status === 'auto') return { who, p, t, kws, trigs: [qa.triggers[0]] };
+      if (qa.activated.length === 1 && !qa.triggers.length && qa.activated[0].status === 'auto') return { who, p, t, kws, acts: [qa.activated[0]] };
+      return null;
+    }
+    if (!new RegExp(`^(?:${KWS})(?:(?:, | and |, and )(?:${KWS}))*$`).test(has)) return null;
+    return { who, p, t, kws: kwSplit(has) };
+  }
   function parseStatic0(line) {
     let m;
     // deck-building rules only, nothing happens at the table (CR 702.124, 702.124j)
@@ -2811,6 +2833,8 @@
     if (/^the first spell you cast each turn that mana from a treasure was spent to cast has cascade$/.test(line)) return { kind: 'static', text: line, treasureCascade: true, status: 'auto' };
     // Echoes of Eternity: "of a colorless spell you control or another colorless permanent you control"
     if (/^if a triggered ability of a colorless spell you control or another colorless permanent you control triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { colorless: true }, status: 'auto' };
+    // Cloud, Midgar Mercenary: its own triggers and its Equipment's trigger twice while it's equipped
+    if (/^as long as ~ is equipped, if a triggered ability of ~ or an equipment attached to it triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { selfEquip: true }, status: 'auto' };
     if (/^if a triggered ability of a legendary creature you control triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { legendary: true }, status: 'auto' };
     // Veyran, Voice of Duality and Ancient Greenwarden: triggers caused by one kind of event happen twice (CR 603.2d)
     if (/^if a creature attacking causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDoubleEv: { attack: true }, status: 'auto' };
@@ -2939,6 +2963,10 @@
     // Aven Mindcensor
     if ((m = /^if an opponent would search a library, that player searches the top (\w+) cards of that library instead$/.exec(line)) && num(m[1])) return { kind: 'static', text: line, searchTopN: num(m[1]), status: 'auto' };
     if (/^while an opponent is searching their library, they exile each card they find\. you may play those cards for as long as they remain exiled, and you may spend mana as though it were mana of any color to cast them$/.test(line)) return { kind: 'static', text: line, oppAgentExile: true, status: 'auto' };
+    // Caduceus, Staff of Hermes: 'equipped creature gets +5/+5 and has indestructible and "prevent all damage that would be dealt to this creature."' (CR 615)
+    { const KWS = 'flying|reach|deathtouch|lifelink|vigilance|haste|first strike|double strike|trample|indestructible|menace|hexproof';
+      const pm = new RegExp(`^(equipped|enchanted) creature (?:gets ([+-]\\d+)\\/([+-]\\d+) and )?has ((?:(?:${KWS})(?:, | and |, and ))*)"prevent all damage that would be dealt to ~\\.?"$`).exec(line);
+      if (pm) { const kws = (pm[4] || '').split(/, and |, | and /).map(x => x.trim()).filter(Boolean); kws.push('preventalldamage'); return { kind: 'static', text: line, buff: { who: 'attached', p: pm[2] ? +pm[2] : 0, t: pm[3] ? +pm[3] : 0, kws }, status: 'auto' }; } }
     // Brotherhood Regalia: "equipped creature has ward {2} and can't be blocked"
     if ((m = /^(enchanted|equipped) creature has (.+?), is an? ([a-z]+) in addition to its other types, and can't be blocked$/.exec(line))) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws, addSub: m[3][0].toUpperCase() + m[3].slice(1) }, restrict: { who: 'attached', unblockable: true }, status: 'auto' }; }
     if ((m = /^(enchanted|equipped) creature has (.+) and can't be blocked$/.exec(line))) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws }, restrict: { who: 'attached', unblockable: true }, status: 'auto' }; }
@@ -2960,14 +2988,12 @@
     // Blade of Selves: "equipped creature has myriad" grants the myriad trigger (CR 702.116)
     if (/^(?:enchanted|equipped) creature has myriad$/.test(line)) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws: [], trigs: [MYRIAD_TRIG()] }, status: 'auto' };
     // equipment and auras that grant a quoted triggered ability: "equipped creature has \"whenever this creature ...\"" (CR 113.1a)
-    if ((m = /^(enchanted|equipped) creature (?:gets ([+-]\d+)\/([+-]\d+) and )?has (.+)$/.exec(line))) {
-      const q = /^(?:(.+?),? and )?"((?:when|whenever|at) [^"]+?)\.?"$/.exec(m[4]);
-      if (q) {
-        const qa = analyze({ name: 'Granted', typeLine: 'Creature', oracle: q[2] + '.' });
-        const tr = qa && qa.triggers.length === 1 && qa.triggers[0].status === 'auto' ? qa.triggers[0] : null;
-        const kws = q[1] ? kwSplit(q[1]) : [];
-        if (tr && (!q[1] || kws.length)) return { kind: 'static', text: line, buff: { who: 'attached', p: m[2] ? +m[2] : 0, t: m[3] ? +m[3] : 0, kws, trigs: [tr] }, status: 'auto' };
-      }
+    // soulbond (CR 702.95c): "as long as ~ is paired with another creature, each of those creatures (both creatures) get(s) ..., has ..."
+    { const pm = /^as long as ~ is paired with another creature, (?:each of those creatures|both creatures) (.+)$/.exec(line);
+      if (pm) { const g = grantedBuff(pm[1].replace(/^get /, 'gets ').replace(/^have /, 'has '), 'paired'); if (g) return { kind: 'static', text: line, buff: g, status: 'auto' }; } }
+    if ((m = /^(enchanted|equipped) creature ((?:gets [+-]\d+\/[+-]\d+ and )?has .+)$/.exec(line))) {
+      const g = grantedBuff(m[2], 'attached');
+      if (g && (g.trigs || g.acts)) return { kind: 'static', text: line, buff: g, status: 'auto' };
     }
     // Colossus Hammer: "equipped creature gets +10/+10 and loses flying"
     if ((m = /^(enchanted|equipped) creature (?:gets ([+-]\d+)\/([+-]\d+) and )?loses (flying|reach|trample|haste|vigilance|lifelink|deathtouch|menace|first strike|double strike|hexproof|indestructible)$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'attached', p: m[2] ? +m[2] : 0, t: m[3] ? +m[3] : 0, kws: [], lose: [m[4]] }, status: 'auto' };
@@ -3411,6 +3437,11 @@
             if (k.name === 'mobilize' && /^\d+$/.test(k.param)) { const n = +k.param; if (kw('mobilize ' + n, ['attack'], `create ${N[n] || n} 1/1 red warrior creature token${n === 1 ? ' that\'s' : 's that are'} tapped and attacking. sacrifice ${n === 1 ? 'it' : 'them'} at the beginning of the next end step`)) k.status = 'auto'; }
             if (k.name === 'battle cry') { if (kw('battle cry', ['attack'], 'each other attacking creature gets +1/+0 until end of turn')) k.status = 'auto'; }
             if (k.name === 'afflict' && /^\d+$/.test(k.param)) { if (kw('afflict ' + k.param, ['blocked'], `defending player loses ${k.param} life`)) k.status = 'auto'; }
+          }
+          // soulbond (CR 702.95a): when it or another creature you control enters, and both are unpaired, you may pair them
+          if (k.name === 'soulbond') {
+            out.triggers.push({ kind: 'trigger', text: 'soulbond', event: ['etb'], ifCond: { soulbond: 'self' }, effect: { targets: [], ops: [{ op: 'soulbond', with: 'choose' }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
+            out.triggers.push({ kind: 'trigger', text: 'soulbond', event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', other: true }, ifCond: { soulbond: 'ev' }, effect: { targets: [], ops: [{ op: 'soulbond', with: 'ev' }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           }
           if (k.name === 'evolve') out.triggers.push({ kind: 'trigger', text: 'evolve', event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', other: true, evolve: true }, effect: { targets: [], ops: [{ op: 'counters', to: { self: true }, kind: '+1/+1', amt: { n: 1 } }], unparsed: [], status: 'auto' }, status: 'auto', keyword: true });
           // graft N (CR 702.58): it enters with N +1/+1 counters; whenever another creature enters, you may move one of them onto it
