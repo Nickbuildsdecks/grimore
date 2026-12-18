@@ -401,6 +401,12 @@
       if (mm[2]) grp.other = true; if (wc) grp.withCounter = wc; if (woc) grp.withoutCounter = woc; if (et) grp.enteredTurn = true;
       return grp;
     }
+    // Insidious Roots: "each Plant you control" names one creature type in the singular
+    if (!sub && (mm = /^each (other )?([a-z]+) (you control|your opponents control|an opponent controls)$/.exec(g)) && !/s$/.test(mm[2]) && !GROUP_NOT_SUB.has(mm[2]) && !/^non/.test(mm[2]) && !/^(?:creature|land|artifact|enchantment|planeswalker|permanent|token|battle|card|player|opponent|spell|nontoken|basic|snow)$/.test(mm[2])) {
+      const grp = { each: 'permanent', adj: [], ctrl: mm[3] === 'you control' ? 'you' : 'opp', subtype: mm[2] };
+      if (mm[1]) grp.other = true; if (wc) grp.withCounter = wc; if (woc) grp.withoutCounter = woc; if (et) grp.enteredTurn = true;
+      return grp;
+    }
     const grp0 = readGroup0(g);
     if (grp0 && typeof grp0 === 'object' && grp0.adj) { if (ne) grp0.notEnchanted = true; if (sub) grp0.subtype = sub; if (nsub) grp0.notSubtype = nsub; if (wc) grp0.withCounter = wc; if (woc) grp0.withoutCounter = woc; if (et) grp0.enteredTurn = true; }
     else if ((sub || nsub || wc || woc || et || ne) && grp0) return null;
@@ -720,6 +726,8 @@
     if (/^instead /.test(t)) t = t.slice(8) + ' instead';
     const instead = / instead$/.test(t);
     if (instead) t = t.replace(/ instead$/, '');
+    // Return to Dust: "you may exile up to one other target ..." is a choice the targets already make (choosing none)
+    t = t.replace(/^you may (exile|destroy|return|tap|untap) (up to (?:one|two|three) )/, '$1 $2');
     // "if it was cast from a graveyard, you may copy it": the choice is made as it resolves
     const may = /^you may /.test(t) && !/^you may (?:pay|sacrifice|discard|exile|return|tap|remove|put)\b/.test(t);
     if (may) t = t.replace(/^you may /, '');
@@ -886,6 +894,8 @@
     // Balefire Dragon: "it deals that much damage to each creature that player controls"
     [/^(?:it|~) deals that much damage to each creature that player controls$/, () => [{ op: 'damage', amt: { evAmt: true }, to: { damagedCreatures: true } }]],
     // Steel Hellkite: "destroy each nonland permanent with mana value x whose controller was dealt combat damage by ~ this turn"
+    // Blast Zone: "destroy each nonland permanent with mana value equal to the number of charge counters on ~"
+    [/^destroy each nonland permanent with mana value equal to the number of ([a-z+\-\/0-9]+) counters on ~$/, (m) => [{ op: 'destroy', to: { mvEqSelfCounters: m[1] } }]],
     [/^destroy each nonland permanent with mana value x whose controller was dealt combat damage by ~ this turn$/, () => [{ op: 'destroy', to: { hellkiteX: true } }]],
     // Azorius Charm: "on top or bottom of its owner's library" (the caster picks)
     [/^put (@t\d+) on (?:the )?top or (?:the )?bottom of (?:its|their) owner's library$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'tuck', to: r, choose: true }] : null; }],
@@ -1056,6 +1066,12 @@
       if (!r1 || !r2 || typeof r1.amt !== 'number' || typeof r2.amt !== 'number' || r1.ptX || r2.ptX) return null;
       ctx.last = 'created';
       return [Object.assign({ op: 'tokens' }, r1, { amt: { n: r1.amt } }), Object.assign({ op: 'tokens' }, r2, { amt: { n: r2.amt } })];
+    }],
+    // Kher Keep: "create a 0/1 red kobold creature token named kobolds of ~" ("~" stays the source's name)
+    [/^create (an? .+?) token named ([a-z][a-z' ~-]*)$/, (m, ctx) => {
+      const r = readTokens(m[1]); if (!r || !r.def || r.amt !== 1 || r.ptX) return null;
+      ctx.last = 'created';
+      return [Object.assign({ op: 'tokens' }, r, { amt: { n: 1 }, def: Object.assign({}, r.def, { name: m[2].replace(/\b\w+/g, (w, i) => i && /^(of|the|a|an|and|in|on)$/.test(w) ? w : w[0].toUpperCase() + w.slice(1)), nameSelf: /~/.test(m[2]) || undefined }) })];
     }],
     // tokens
     [/^(?:(its controller|that creature's controller|that permanent's controller|that spell's controller|that land's controller|that player|@t\d+|each opponent|each player|each other player) )?creates? (.+?) tokens?(?: with (.+?))?(?: that(?:'s| are| is) (?:tapped and )?attacking)?$/, (m, ctx) => {
@@ -1416,7 +1432,9 @@
     [/^(@t\d+|that player|you|each player|each opponent) loses? half (?:their|your) life, rounded up$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'loseLife', who: w, amt: { halfLife: true } }] : null; }],
     // Splendid Reclamation, Living Death-style mass returns from your own graveyard (CR 400.7)
     [/^return all (land|creature|artifact|enchantment|permanent) cards from your graveyard to the battlefield( tapped)?$/, (m) => [{ op: 'gyAllToBf', kind: m[1], tapped: !!m[2] }]],
-    [/^transform ~$/, () => [{ op: 'transform' }]],
+    [/^transform ~$/, (m, ctx) => { ctx.last = 'self'; return [{ op: 'transform' }]; }],
+    // Westvale Abbey: "transform ~, then untap it"
+    [/^transform ~, then untap (?:it|~)$/, () => [{ op: 'transform' }, { op: 'untap', to: { self: true } }]],
     // Fable of the Mirror-Breaker: "exile this saga, then return it to the battlefield transformed" (CR 712.14)
     [/^flicker-transform ~$/, () => [{ op: 'flickerTransform' }]],
     [/^return ~ to its owner's hand$/, () => [{ op: 'bounce', to: { self: true } }]],
@@ -2328,6 +2346,12 @@
     [/^a creature (?:you control )?with (flying|haste|trample|deathtouch|lifelink|vigilance|reach|menace|defender) (?:you control )?enters(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: { kind: 'creature', ctrl: 'you', kw: m[1] } })],
     // "whenever a Dragon you control enters" (a subtype; types have their own patterns above)
     [/^(?:a|an|another) (nontoken )?(?!creature\b|land\b|artifact\b|enchantment\b|planeswalker\b|permanent\b|token\b)([a-z]+) you control enters(?: the battlefield)?$/, (m) => ({ event: ['etbOther'], filter: { kind: m[2], nontoken: !!m[1], ctrl: 'you', other: /^another/.test(m[0]) } })],
+    // Elvish Warmaster: "whenever one or more other elves you control enter": once for the batch
+    [/^one or more (other )?(?!creatures\b|lands\b|artifacts\b|enchantments\b|planeswalkers\b|permanents\b|tokens\b)([a-z]+) you control enter(?: the battlefield)?$/, (m) => {
+      const pl = m[2]; const sg = { elves: 'elf', dwarves: 'dwarf', wolves: 'wolf', werewolves: 'werewolf', thieves: 'thief', merfolk: 'merfolk', sphinxes: 'sphinx', foxes: 'fox' }[pl] || (/s$/.test(pl) ? pl.slice(0, -1) : null);
+      if (!sg) return null;
+      return { event: ['etbOther'], filter: { kind: sg, ctrl: 'you', other: !!m[1] }, batch: true };
+    }],
     [/^you draw a card$/, () => ({ event: ['draw'] })],
     [/^you draw your (second|third) card each turn$/, (m) => ({ event: ['draw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
     [/^a player draws a card$/, () => ({ event: ['draw', 'oppDraw'] })],

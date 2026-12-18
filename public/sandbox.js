@@ -5523,6 +5523,13 @@ const Arena = (() => {
     if (r.evBatchAny) return (ctx.evBatch || (ctx.evUid ? [ctx.evUid] : [])).map(u => findCard(u)).filter(Boolean).map(f => ({ kind: 'card', uid: f.card.uid, seat: f.seat, zone: f.zone }));
     if (r.evBatch) return (ctx.evBatch || (ctx.evUid ? [ctx.evUid] : [])).map(u => findCard(u)).filter(f => f && f.zone === 'battlefield').map(f => ({ kind: 'card', uid: f.card.uid, seat: f.seat, zone: 'battlefield' }));
     if (r.convoked) { const sc = cardByUid(ctx.srcUid); return ((sc && sc._convoked) || []).map(u => findCard(u)).filter(f => f && f.zone === 'battlefield').map(f => ({ kind: 'card', uid: f.card.uid, seat: f.seat, zone: 'battlefield' })); }
+    // Blast Zone: each nonland permanent whose mana value equals the counters the source had as it left (CR 608.2h)
+    if (r.mvEqSelfCounters) {
+      const n = fxAmount({ countersOn: r.mvEqSelfCounters }, ctx);
+      const out = [];
+      state.seats.forEach(s => { if (!P(s) || P(s).eliminated) return; P(s).zones.battlefield.forEach(c => { if (c.isAbility || typesOf(c).isLand) return; const mv = c.faceDown ? 0 : (c.cmc || 0); if (mv === n) out.push({ kind: 'card', uid: c.uid, seat: s, zone: 'battlefield' }); }); });
+      return out;
+    }
     if (r.hellkiteX) {
       const H = state.fxCombatHits && state.fxCombatHits.turn === state.turn ? (state.fxCombatHits.by[ctx.srcUid] || []) : [];
       const out = [];
@@ -6633,6 +6640,8 @@ const Arena = (() => {
         const n = fxAmount(op.amt, ctx);
         if (n <= 0) return;
         const def = op.named ? FX_NAMED_TOKEN(op.named) : Object.assign({}, op.def);
+        // Kher Keep: "a token named Kobolds of ~" takes the source's name
+        if (def.nameSelf) { const sc = cardByUid(ctx.srcUid) || (ctx.lki && ctx.lki[ctx.srcUid] && ctx.lki[ctx.srcUid].card); def.name = String(def.name).replace(/~/g, (sc && faceOf(sc).name) || ctx.srcName || 'it'); delete def.nameSelf; }
         if (op.ptX) { const v = Math.max(0, fxAmount(op.ptX, ctx)); def.power = v; def.toughness = v; }
         const seats = op.who ? fxPlayersOf(fxRef(op.who, ctx)).map(o => o.seat) : [ctx.controller];
         const made = [];
@@ -11152,7 +11161,8 @@ const Arena = (() => {
     discards.forEach(u => moveCard(u, seat, 'graveyard', { silent: true }));
     fxDiscarded(seat, discards);
     const lk = effectivePT(c);
-    if (cost.sacSelf) { sacPower = lk ? Math.max(0, lk.power) : 0; sacMv = c.cmc || 0; moveCard(c.uid, c.owner || seat, 'graveyard', { silent: true }); log(`${pname(seat)} sacrificed ${nm(c)}.`); fxSacrificed(seat, c); }
+    let sacCounters = null;
+    if (cost.sacSelf) { sacPower = lk ? Math.max(0, lk.power) : 0; sacMv = c.cmc || 0; sacCounters = Object.assign({}, c.counters || {}); moveCard(c.uid, c.owner || seat, 'graveyard', { silent: true }); log(`${pname(seat)} sacrificed ${nm(c)}.`); fxSacrificed(seat, c); }
     if (cost.exileSelf) moveCard(c.uid, c.owner || seat, 'exile', { silent: true });
     // Forge Anew: "you may pay {0} rather than pay the equip cost of the first equip ability you activate during each of your turns"
     let equipFree = false;
@@ -11162,7 +11172,7 @@ const Arena = (() => {
     }
     if (equipFree) log(`${nm(c)}: paid {0} instead of ${escapeHtml(String(cost.mana || '').toUpperCase())} for the first equip ability this turn.`);
     else if (cost.mana) log(`${nm(c)}: pay ${escapeHtml(cost.mana.toUpperCase())} (tap your mana).`);
-    const item = fxPushAbility(c, seat, abEff, tg, { x, sacPower, sacMv, kindLabel: ab.kind === 'loyalty' ? 'loyalty ability' : 'ability' });
+    const item = fxPushAbility(c, seat, abEff, tg, { x, sacPower, sacMv, evCounters: sacCounters || undefined, kindLabel: ab.kind === 'loyalty' ? 'loyalty ability' : 'ability' });
     if (item) fxEvent('activate', { seat, uid: item.card.uid, srcUid: c.uid, loyalty: ab.kind === 'loyalty' });   // Rings of Brighthearth (CR 602.2)
     if (ab.status === 'assist' || ab.status === 'manual' || (ab.effect.unparsed || []).length) advise(`${escapeHtml(name)}: part of this ability is done by hand.`, 'info');
     runSBA();
