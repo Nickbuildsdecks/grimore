@@ -507,6 +507,7 @@
     { const dm = new RegExp(`^there are ${NUM} or more card types among cards in your graveyard$`).exec(t); if (dm) return { gyTypesMin: num(dm[1]) }; }
     // Morbid (Tragic Slip): any creature, on any side, died this turn
     if (/^(?:a|another) creature died this turn$/.test(t)) return { diedTurn: true };
+    if (/^a creature died under your control this turn$/.test(t)) return { diedYours: true };
     // addendum: the spell resolves in the main phase it was cast in, so checking the phase now is the same test
     if (/^you cast (?:~|this spell) during your main phase$/.test(t)) return { castMain: true };
     if (/^you control (?:your commander|a commander)$/.test(t)) return { ctrlCommander: true };
@@ -700,6 +701,11 @@
       const pw = m[2] === "that creature's" && (!m[1] || m[1] === '~') ? readRef('that creature', ctx) : m[2] === "~'s" ? { self: true } : src;
       const to = readRef(m[3], ctx); if (!to || !src || !pw) return null;
       return [{ op: 'damage', amt: { powerOf: pw }, to, src }];
+    }],
+    // Frontier Siege: "you may have it fight target creature you don't control"
+    [/^have (@t\d+|~|it|that creature) fight (@t\d+)$/, (m, ctx) => {
+      const a = readRef(m[1], ctx), b = readRef(m[2], ctx); if (!a || !b) return null;
+      return [{ op: 'fight', a, b }];
     }],
     [/^(@t\d+|~|it) fights? (@t\d+|~|another target creature|up to one target creature)$/, (m, ctx) => {
       const a = readRef(m[1], ctx), b = readRef(m[2], ctx); if (!a || !b) return null;
@@ -1274,6 +1280,7 @@
     // Kardur: "until your next turn, creatures your opponents control attack each combat if able and attack a player other than you if able" is goad (CR 701.15)
     s = s.replace(/^until your next turn, creatures your opponents control attack each combat if able and attack a player other than you if able$/, 'goad all creatures you don\'t control');
     s = s.replace(/^(you may )?have (that player|@t\d+|each opponent|its controller) (lose|gain|draw|discard|mill) /, (q, may, w, v) => `${may || ''}${w} ${v}s `);
+    s = s.replace(/^draw an additional card(?=$|, then )/, 'draw a card');   // Monastery Siege: the draw step's extra card
     s = s.replace(/^(that player|you|each player) draws? an additional card$/, (q, w) => `${w} draw${w === 'you' ? '' : 's'} a card`).replace(/^(that player|you|each player) draws? (two|three) additional cards$/, (q, w, n) => `${w} draw${w === 'you' ? '' : 's'} ${n} cards`);
     // Windfall, Wheel of Fortune: discard and draw are one act (the draw count depends on the discard)
     s = s.replace(/^each player discards their hand, then draws (?:cards equal to the greatest number of cards a player discarded this way|(seven|\d+) cards)$/, (q, n) => `wheel ${n ? num(n) : 'greatest'}`);
@@ -1784,6 +1791,8 @@
     // Evolution Witness: "one or more +1/+1 counters are put on ~"
     [/^one or more ([a-z+\-/0-9]+) counters are put on ~$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[1], any: true } })],
     [/^you put one or more ([a-z+\-/0-9]+) counters on ~$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[1], any: true } })],
+    // Hollowmurk Siege: any kind of counter on a creature you control
+    [/^an? counter is put on an? creature you control$/, () => ({ event: ['counterAdded'], filter: { mine: true, creature: true, anyKind: true } })],
     [/^you put one or more \+1\/\+1 counters on a creature you control$/, () => ({ event: ['counterAdded'], filter: { kind: '+1/+1', mine: true, creature: true } })],
     [/^(another |~ or another |an? )?(nontoken )?(creature or artifact|artifact or creature|artifact|enchantment|permanent|nonland permanent) you control is put into a graveyard from the battlefield$/, (m) => ({ event: ['permToGy'], filter: { kind: { 'creature or artifact': '(?:creature|artifact)', 'artifact or creature': '(?:creature|artifact)', 'nonland permanent': '(?:creature|artifact|enchantment|planeswalker|battle)' }[m[3]] || (m[3] === 'permanent' ? null : m[3]), other: m[1] === 'another ', nontoken: !!m[2], ctrl: 'you' } })],
     [/^~ enters(?: the battlefield)? untapped$/, () => ({ event: ['etb'], ifCond: { selfTapped: false } })],
@@ -1952,6 +1961,8 @@
     // "the end step" with no owner means every turn's end step (Hellspark Elemental)
     [/^the beginning of each end step$|^the beginning of the end step$/, () => ({ event: ['endStep'], each: true })],
     [/^the beginning of combat on your turn$/, () => ({ event: ['beginCombat'] })],
+    [/^the beginning of combat on each opponent's turn$/, () => ({ event: ['beginCombat'], oppOnly: true, active: true })],
+    [/^the beginning of each of your main phases$/, () => ({ event: ['main1', 'main2'] })],
     [/^the beginning of your precombat main phase$|^the beginning of your first main phase$/, () => ({ event: ['main1'] })],
     [/^the beginning of your draw step$/, () => ({ event: ['drawStep'] })],
   ];
@@ -1985,6 +1996,8 @@
     if (trig.event.includes('attachedDies')) effHint = Object.assign({}, effHint || {}, { attachedEv: true });
     if (trig.event.includes('cast') || trig.event.includes('oppCast')) effHint = Object.assign({}, effHint || {}, { castEv: true });   // "copy that spell": the spell that was cast
     const eff = parseEffect(body, null, effHint);
+    // a triggered "add {G}{G}": the table keeps no mana pool, so the trigger tells its controller what to add (CR 605.5b)
+    if (eff.status === 'none' && eff.manaOnly && /^add (?:\{[^}]+\})+$/.test(body)) { eff.ops = [{ op: 'manaNote', text: body }]; eff.status = 'auto'; }
     if (doOnce) { eff.doOnce = true; if (eff.ops.length && eff.ops.every(o => o.optional)) { eff.ops.forEach(o => { delete o.optional; delete o.og; }); eff.optional = true; eff.text = body.replace(/^you may /, ''); } }
     // "if X, do A. otherwise, do B" is one conditional effect, not an intervening "if" (Tribute to the World Tree)
     if (ifClause && eff.unparsed.length === 1 && /^otherwise, /.test(eff.unparsed[0])) {
@@ -2255,6 +2268,7 @@
     if ((m = /^creatures you control with power (\d+) or less can't be blocked by creatures with power (\d+) or greater$/.exec(line))) return { kind: 'static', text: line, evadeBigBlockers: { max: +m[1], min: +m[2] }, status: 'auto' };
     if (/^if a triggered ability of a legendary creature you control triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { legendary: true }, status: 'auto' };
     // Veyran, Voice of Duality and Ancient Greenwarden: triggers caused by one kind of event happen twice (CR 603.2d)
+    if (/^if a creature attacking causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDoubleEv: { attack: true }, status: 'auto' };
     if (/^if you casting or copying an instant or sorcery spell causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDoubleEv: { spell: true }, status: 'auto' };
     if (/^if a land entering(?: the battlefield)? (?:under your control )?causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDoubleEv: { land: true }, status: 'auto' };
     if (/^if (?:an|a triggered) ability of a shaman or another wizard you control triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { types: ['shaman', 'wizard'], otherOf: 'wizard' }, status: 'auto' };
@@ -2556,9 +2570,20 @@
     let classLv = 1; const classMarks = []; let backup = null; const lvMarks = [];
     // max speed (CR 702.178): "max speed — <ability>" works only while its controller's speed is 4
     let maxOpen = null;
+    let sgOpen = null;
+    const sgMark = () => { for (const [arr, k] of [[out.triggers, 't'], [out.activated, 'a'], [out.statics, 's'], [out.keywords, 'k']]) for (let j = sgOpen[k]; j < arr.length; j++) arr[j].siege = sgOpen.name; };
     const maxMark = () => { for (const [arr, k] of [[out.triggers, 't'], [out.activated, 'a'], [out.statics, 's'], [out.keywords, 'k']]) for (let j = maxOpen[k]; j < arr.length; j++) arr[j].maxSpeed = true; out.maxSpeed = true; maxOpen = null; };
     for (let i = 0; i < lines.length; i++) {
       if (maxOpen) maxMark();
+      if (sgOpen) { sgMark(); sgOpen = null; }
+      // Sieges and the like: "as ~ enters, choose A or B." then "• A — ability" lines; only the chosen line works
+      { const sc = /^as ~ enters(?: the battlefield)?, choose ([a-z]+) or ([a-z]+)\.?$/.exec(lines[i]);
+        if (sc && lines.slice(i + 1).some(l => l.startsWith('• ' + sc[1] + ' — ')) && lines.slice(i + 1).some(l => l.startsWith('• ' + sc[2] + ' — '))) {
+          out.siegeModes = [sc[1], sc[2]];
+          const n = { kind: 'static', text: lines[i].replace(/\.$/, ''), chooseOnEnter: 'mode', modes: [sc[1], sc[2]], status: 'auto' }; out.statics.push(n); out.nodes.push(n); continue;
+        }
+        const sb = out.siegeModes && /^•\s*([a-z]+) — (.+)$/.exec(lines[i]);
+        if (sb && out.siegeModes.includes(sb[1])) { lines[i] = sb[2]; sgOpen = { name: sb[1], t: out.triggers.length, a: out.activated.length, s: out.statics.length, k: out.keywords.length }; } }
       { const ms = /^max speed\s*[—-]+\s*(.+)$/.exec(lines[i]); if (ms) { lines[i] = ms[1]; maxOpen = { t: out.triggers.length, a: out.activated.length, s: out.statics.length, k: out.keywords.length }; } }
       // start your engines! (CR 702.179): its controller's speed starts at 1
       if (/^start your engines!?\.?$/.test(lines[i])) { out.engines = true; const kn = { name: 'start your engines', param: '', status: 'auto' }; out.keywords.push(kn); out.nodes.push({ kind: 'keyword', text: 'start your engines!', keyword: kn, status: 'auto' }); continue; }
@@ -2879,6 +2904,7 @@
       out.statics.push(n); out.nodes.push(n);
     }
     if (maxOpen) maxMark();
+    if (sgOpen) sgMark();
     if (lvMarks.length) {
       lvMarks.forEach((m, k) => {
         const nx = lvMarks[k + 1] || { t: out.triggers.length, a: out.activated.length, s: out.statics.length, k: out.keywords.length };
