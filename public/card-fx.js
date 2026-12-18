@@ -464,6 +464,8 @@
     if (/^that spell's mana value$/.test(t)) return { evMv: true };
     if ((m = /^the number of ([+-]1\/[+-]1|\w+) counters on ~$/.exec(t))) return { countersOn: m[1] };
     if (/^the number of opponents you have$/.test(t)) return { opponents: true };
+    // Spymaster's Vault: creatures that died this turn, on any side (CR 700.4)
+    if (/^the number of creatures that died this turn$/.test(t)) return { diedN: true };
     if (/^the number of creatures attacking you$/.test(t)) return { attackingYou: true };   // Arachnogenesis
     if (/^the number of (?:creatures|permanents|nonland permanents) destroyed this way$/.test(t)) return { destroyedN: true };
     if (/^the number of basic land types among lands you control$/.test(t)) return { domain: true };
@@ -586,6 +588,8 @@
     if ((m = /^you attacked with (two|three|four) or more creatures this turn$/.exec(t))) return { attackedMin: num(m[1]) };
     if (/^you attacked this turn$/.test(t)) return { attackedMin: 1 };
     if (/^(?:~|this creature) attacked this turn$/.test(t)) return { selfAttacked: true };
+    // Sephiroth, Fabled SOLDIER: "if this is the fourth time this ability has resolved this turn"
+    if ((m = /^this is the (second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth) time this ability has resolved this turn$/.exec(t))) return { resolvedNth: ['second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'].indexOf(m[1]) + 2 };
     if (/^it had (?:one or more )?counters on it$/.test(t)) return { evHadCounters: true };
     if (/^it wasn't put onto the battlefield with this ability$/.test(t)) return { notPutByThis: true };
     if (/^~ has (?:one or more )?counters on it$/.test(t)) return { selfHasCounters: true };
@@ -1143,6 +1147,8 @@
     // explore (CR 701.44): reveal the top card; a land goes to hand, otherwise a +1/+1 counter and the card may go to the graveyard
     [/^(~|it|that creature|@t\d+) explores(?:, then (?:it|~) explores again| twice| again)?$/, (m, ctx) => { const r = m[1] === '~' || (m[1] === 'it' && !ctx.last) ? { self: true } : readRef(m[1], ctx); if (!r) return null; const o = { op: 'explore', to: r }; return /then|twice/.test(m[0]) ? [o, Object.assign({}, o)] : [o]; }],
     // connive (CR 701.50): draw, then discard; a nonland discard puts a +1/+1 counter on it
+    // connive N (CR 701.50e): Spymaster's Vault
+    [new RegExp(`^(~|it|@t\\d+|target creature you control) connives ${NUM}$`), (m, ctx) => { const r = m[1] === '~' || m[1] === 'it' ? { self: true } : readRef(m[1], ctx); const a = amount(m[2], ctx); return r && a ? [{ op: 'connive', to: r, amt: a }] : null; }],
     [/^(?:(~|it|target creature you control) )?connives?$/, (m, ctx) => { const r = !m[1] || m[1] === '~' || m[1] === 'it' ? { self: true } : readRef(m[1], ctx); return r ? [{ op: 'connive', to: r }] : null; }],
     [/^permanents your opponents control lose hexproof and indestructible until end of turn$/, () => [{ op: 'shadowspear' }]],
     // Arcane Lighthouse
@@ -1478,6 +1484,11 @@
         eff.ops.push({ op: 'exile', to: { t: 0 } }, { op: 'ifType', to: { t: 0 }, type: cd[1], then: [{ op: 'gainLife', who: { you: true }, amt: { n: +cd[2] } }], otherwise: [{ op: 'draw', who: { you: true }, amt: { n: 1 } }] });
         eff.status = 'auto'; return eff;
       }
+    }
+    // Sephiroth, One-Winged Angel: "you may sacrifice any number of other creatures. if you do, draw that many cards"
+    {
+      const sa = /^you may sacrifice any number of other (creatures|artifacts|permanents)\. if you do, draw that many cards$/.exec(whole);
+      if (sa) { eff.ops.push({ op: 'sacAnyDraw', kind: sa[1].replace(/s$/, ''), other: true }); eff.status = 'auto'; return eff; }
     }
     // Fable of the Mirror-Breaker chapter II: discard up to N, then draw that many (one act: the draw counts the discard)
     {
@@ -2100,7 +2111,7 @@
     if (!trig) { const em = /^~ enters(?: the battlefield)? and whenever (.+)$/.exec(cond); if (em) { let t2 = null; for (const [re, fn] of TRIGGERS) { const mm = re.exec(em[1]); if (mm) { t2 = fn(mm); if (t2) break; } } if (t2 && t2.event && !t2.event.includes('etb')) trig = Object.assign({}, t2, { event: ['etb'].concat(t2.event) }); } }
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); if (trig) break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
-    const hint = trig.event.includes('oppUnblockedYou') ? { thatPlayer: 'caster' } : trig.event.includes('untapped') && !(trig.filter && trig.filter.self) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') || (trig.event.length === 1 && trig.event[0] === 'targeted') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
+    const hint = trig.event.includes('oppUnblockedYou') ? { thatPlayer: 'caster' } : trig.event.includes('untapped') && !(trig.filter && trig.filter.self) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') || (trig.event.length === 1 && trig.event[0] === 'targeted') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? Object.assign({ thatPlayer: 'damagedPlayer', defending: true, evAmt: true }, trig.anyMine && !trig.batch ? { last: 'ev' } : {}) : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "do this only once each turn": the choice is checked as it resolves, so a turn's first yes uses it up
@@ -2608,6 +2619,11 @@
     if (/^if an opponent would begin an extra turn, that player skips that turn instead$/.test(line)) return { kind: 'static', text: line, oppSkipExtra: true, status: 'auto' };
     if (/^the "legend rule" doesn't apply to (?:permanents|creatures) you control$/.test(line)) return { kind: 'static', text: line, noLegendRule: true, status: 'auto' };
     if (/^creatures you control can boast twice during each of your turns rather than once$/.test(line)) return { kind: 'static', text: line, boastTwice: true, status: 'auto' };
+    // Sephiroth, One-Winged Angel: "as this creature transforms into ~, you get an emblem with ..." (CR 712.8, 614.1e)
+    if ((m = /^as (?:~|this creature|this permanent) transforms into ~, you get an emblem with "(.+?)\.?"$/.exec(line))) {
+      const a = analyze({ name: 'Emblem', typeLine: 'Emblem', oracle: m[1] });
+      return { kind: 'static', text: line, transformEmblem: m[1], status: a && a.coverage === 'full' ? 'auto' : 'manual' };
+    }
     // Tekuthal, Inquiry Dominus (CR 614.1a: a replacement for your proliferating)
     if (/^if you would proliferate, proliferate twice instead$/.test(line)) return { kind: 'static', text: line, prolifTwice: true, status: 'auto' };
     if (/^creatures you control can boast twice$/.test(line)) return { kind: 'static', text: line, boastTwice: true, status: 'auto' };

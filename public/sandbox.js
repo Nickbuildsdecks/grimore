@@ -1350,6 +1350,8 @@ const Arena = (() => {
     c.flipped = !c.flipped;
     const f = faceOf(c);
     log(`${escapeHtml(c.name)} transformed to <strong>${escapeHtml(f.name || 'its back face')}</strong>.`);
+    // Sephiroth, One-Winged Angel: "as this creature transforms into ~, you get an emblem with ..." (CR 712.8)
+    if (fxOn()) { const fo = fxOf(c); const seat = fxCtrlOf(c.uid); const te = fo && fo.statics.find(st => st.transformEmblem && st.status === 'auto'); if (te && isLocalSeat(seat)) { const p = P(seat); p.emblems = (p.emblems || []).concat([{ uid: 'emblem' + Math.floor(Math.random() * 1e9), name: (f.name || c.name) + ' emblem', typeLine: 'Emblem', oracle: te.transformEmblem, colors: '' }]); log(`${pname(seat)} got an emblem: "${escapeHtml(te.transformEmblem)}".`); fxDirty(); } }
     playAudioSound('spell_cast');
     requestRender();
   }
@@ -5313,6 +5315,7 @@ const Arena = (() => {
     }
     if (a.handOf) { const pl = fxRef(a.handOf, ctx).find(o => o.kind === 'player'); const q = pl && P(pl.seat); return q ? (q.isRemote ? q.handCount || 0 : q.zones.hand.length) : 0; }
     if (a.opponents) return fxOppsOf(ctx.controller).length;
+    if (a.diedN) return fxDiedThisTurn();
     if (a.domain) { const seen = new Set(); (me ? me.zones.battlefield : []).forEach(c => { if (!typesOf(c).isLand) return; const tl = String(faceOf(c).typeLine || c.typeLine || ''); ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'].forEach(b => { if (new RegExp('\\b' + b + '\\b').test(tl)) seen.add(b); }); }); return seen.size; }
     if (a.devotion) { let n = 0; (me ? me.zones.battlefield : []).forEach(c => { if (c.faceDown) return; String(faceOf(c).manaCost || c.manaCost || '').replace(/\{([^}]+)\}/g, (_, s) => { if ([...a.devotion].some(col => s.toUpperCase().includes(col))) n++; return ''; }); }); return n; }
     if (a.topMv) return ctx.topMv || 0;
@@ -6216,14 +6219,30 @@ const Arena = (() => {
         // CR 701.50: draw a card, then discard a card; if a nonland card was discarded, put a +1/+1 counter on the conniving permanent
         const who = fxCardsOf(fxRef(op.to, ctx))[0];
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
-        drawCard(seat, 1, { noCheckpoint: true });
-        const hand = P(seat).zones.hand.slice(); if (!hand.length) return;
-        const uids = await fxPlayerChooses(seat, hand, 1, `${ctx.srcName} connives: discard a card`, (a, b) => (typesOf(b).isLand ? 1 : 0) - (typesOf(a).isLand ? 1 : 0) || (a.cmc || 0) - (b.cmc || 0));
-        const u = uids && uids[0]; const dc = u ? cardByUid(u) : null; if (!dc) return;
-        const nonland = !typesOf(dc).isLand;
-        moveCard(u, seat, 'graveyard', { silent: true }); fxDiscarded(seat, [u]); pulsePile(seat, 'graveyard');
-        log(`${escapeHtml(ctx.srcName)} connived: ${pname(seat)} drew and discarded ${nm(dc)}.`);
-        if (nonland && who) { const f = findCard(who.uid); if (f && f.zone === 'battlefield' && isLocalSeat(f.seat)) fxCountersLocal(f.card, '+1/+1', 1); }
+        // connive N (CR 701.50e): draw N, discard N, a +1/+1 counter for each nonland card discarded; connive 0 still "connives"
+        const cn = op.amt ? Math.max(0, fxAmount(op.amt, ctx) || 0) : 1;
+        if (cn) drawCard(seat, cn, { noCheckpoint: true });
+        const hand = P(seat).zones.hand.slice(); if (!hand.length || !cn) { if (!cn) log(`${escapeHtml(ctx.srcName)} connived 0.`); return; }
+        const uids = await fxPlayerChooses(seat, hand, Math.min(cn, hand.length), `${ctx.srcName} connives: discard ${cn === 1 ? 'a card' : cn + ' cards'}`, (a, b) => (typesOf(b).isLand ? 1 : 0) - (typesOf(a).isLand ? 1 : 0) || (a.cmc || 0) - (b.cmc || 0));
+        const dcs = (uids || []).map(u => cardByUid(u)).filter(Boolean); if (!dcs.length) return;
+        const nonland = dcs.filter(dc => !typesOf(dc).isLand).length;
+        dcs.forEach(dc => moveCard(dc.uid, seat, 'graveyard', { silent: true })); fxDiscarded(seat, dcs.map(dc => dc.uid)); pulsePile(seat, 'graveyard');
+        log(`${escapeHtml(ctx.srcName)} connived${cn > 1 ? ' ' + cn : ''}: ${pname(seat)} drew and discarded ${dcs.map(dc => nm(dc)).join(', ')}.`);
+        if (nonland && who) { const f = findCard(who.uid); if (f && f.zone === 'battlefield' && isLocalSeat(f.seat)) fxCountersLocal(f.card, '+1/+1', nonland); }
+        return;
+      }
+      case 'sacAnyDraw': {
+        // Sephiroth, One-Winged Angel: sacrifice any number of other creatures, then draw that many
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const pool = P(seat).zones.battlefield.filter(o => (!op.other || o.uid !== ctx.srcUid) && fxMatches(o, op.kind || 'creature'));
+        if (!pool.length) { log(`${pname(seat)} had nothing to sacrifice to ${escapeHtml(ctx.srcName)}.`); return; }
+        let pick;
+        if (fxHuman(seat)) pick = await fxPick({ title: `${ctx.srcName}: sacrifice any number of other ${op.kind || 'creature'}s, then draw that many cards`, cards: pool.map(card => ({ card })), min: 0, max: pool.length, ok: 'Sacrifice and draw' }) || [];
+        else pick = pool.filter(o => o.isToken && ((effectivePT(o) || {}).power || 0) <= 1).map(o => o.uid);
+        let k = 0;
+        pick.forEach(u => { const o = cardByUid(u); const f = o && findCard(u); if (!o || !f || f.zone !== 'battlefield' || f.seat !== seat) return; moveCard(u, o.owner || seat, 'graveyard', { silent: true }); fxSacrificed(seat, o); log(`${pname(seat)} sacrificed ${nm(o)}.`); k++; });
+        if (k) drawCard(seat, k, { noCheckpoint: true });
+        runSBA();
         return;
       }
       case 'rummage': {
@@ -8988,6 +9007,11 @@ const Arena = (() => {
     if (!cond) return true;
     const p = P(ctx.controller);
     if (cond.count) { const n = cond.count.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).filter(o => !(cond.exceptEv && ctx.evUid && o.uid === ctx.evUid)).length, 0); if (cond.min != null && n < cond.min) return false; if (cond.max != null && n > cond.max) return false; }
+    // Sephiroth: "if this is the fourth time this ability has resolved this turn" (counted once as each copy of it resolves)
+    if (cond.resolvedNth) {
+      if (ctx._resN == null) { if (!state.fxResN || state.fxResN.turn !== state.turn) state.fxResN = { turn: state.turn, by: {} }; const k = ctx.srcUid; ctx._resN = state.fxResN.by[k] = (state.fxResN.by[k] || 0) + 1; }
+      if (ctx._resN !== cond.resolvedNth) return false;
+    }
     if (cond.selfSaddled != null) { const c = cardByUid(ctx.srcUid); if (!c || !!(c.eotFlags && c.eotFlags.saddled) !== cond.selfSaddled) return false; }
     if (cond.selfTapped != null) { const c = cardByUid(ctx.srcUid); if (!c || !!c.tapped !== cond.selfTapped) return false; }
     if (cond.evWasCreature && !ctx.evWasCreature) return false;
