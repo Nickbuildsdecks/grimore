@@ -105,7 +105,8 @@
     t = t.toLowerCase().replace(/\bnon-human\b/g, 'nonhuman');
     // Wan Shi Tong: "put x +1/+1 counters on him" means the card itself
     t = t.replace(/^(when ~ enters[^.]*?, put (?:a|an|one|two|three|x) [^.]*?counters? on )(?:him|her)\b/gm, '$1~');
-    t = t.replace(/\b(discards?) a noncreature, nonland card\b/g, '$1 a noncreature nonland card');   // Waste Not: keep the trigger's condition whole
+    t = t.replace(/\b(discards?) a noncreature, nonland card\b/g, '$1 a noncreature nonland card');
+    t = t.replace(/\bsacrifice a (food|treasure|clue|blood|map) token\b/g, 'sacrifice a $1');   // The Cabbage Merchant: a Food token is a Food   // Waste Not: keep the trigger's condition whole
     t = t.replace(/\bsacrifice (~|this enchantment|this artifact|this creature), (search your library)\b/g, 'sacrifice $1. $2');
     t = t.replace(/ and (after this phase, there is an additional combat phase)\b/g, ', then $1');
     // Grenzo, Gonti: mana of any color may pay for the exiled card; this table doesn't restrict mana colors, so the permission changes nothing here
@@ -2579,6 +2580,8 @@
     [/^~ attacks(?: or blocks)?$/, (m) => ({ event: /blocks/.test(m[0]) ? ['attack', 'block'] : ['attack'] })],
     // a saddled Mount (CR 702.171)
     [/^~ attacks while saddled$/, () => ({ event: ['attack'], ifCond: { selfSaddled: true } })],
+    // Ruby, Daring Tracker: "whenever ~ attacks while you control a creature with power 4 or greater": part of the trigger event, checked only when it attacks (CR 603.2), not again on resolution
+    [/^~ attacks while (?!saddled$)(.+)$/, (m) => { const c = parseCond(m[1]); return c ? ({ event: ['attack'], ifCond: c, whileOnly: true }) : null; }],
     [/^~ blocks$/, () => ({ event: ['block'] })],
     [/^~ attacks and isn't blocked$/, () => ({ event: ['unblocked'] })],
     // Coveted Jewel: once per combat, when an opponent's creatures attack you and some aren't blocked
@@ -2742,6 +2745,14 @@
     [/^an opponent commits a crime$/, () => ({ event: ['crime'] })],
     // Magda, the Hoardmaster: "whenever you commit a crime"
     [/^you commit a crime$/, () => ({ event: ['crime'], filter: { you: true } })],
+    // Prosper, Tome-Bound: "whenever you play a card from exile" (a land played or a spell cast from exile)
+    [/^you play a card from exile$/, () => ({ event: ['playedFromExile'], filter: { you: true } })],
+    // General Kreat: "whenever one or more goblins you control attack"
+    [/^one or more ([a-z]+?)s you control attack$/, (m) => m[1] === 'creature' ? ({ event: ['youAttack'], filter: {} }) : /^(?:other creature|token|nontoken creature)$/.test(m[1]) ? null : ({ event: ['youAttack'], filter: { withSub: m[1] } })],
+    // Grinding Station: "whenever an artifact enters" (anyone's)
+    [/^an? (artifact|enchantment|land|planeswalker) enters$/, (m) => ({ event: ['etbOther'], filter: { kind: m[1], other: false, ctrl: null } })],
+    // The Cabbage Merchant: "whenever a creature deals combat damage to you"
+    [/^an? creature deals combat damage to you$/, () => ({ event: ['dmgPlayer'], filter: { cbToYou: true } })],
     // Bone Miser: "whenever you discard a creature card" / "a noncreature, nonland card"
     [/^you discard (?:a|an) (creature|land|artifact|enchantment|instant|sorcery|nonland|noncreature|noncreature nonland|instant or sorcery) card$/, (m) => ({ event: ['discard'], filter: { dKind: m[1] } })],
     // Tome of Legends: "whenever your commander enters or attacks"
