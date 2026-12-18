@@ -2283,6 +2283,8 @@
     if ((m = /^~ escapes with (a|an|one|two|three|four|five|\d+) \+1\/\+1 counters? on it$/.exec(line)) && num(m[1] === 'an' ? 'a' : m[1]) != null) return { kind: 'static', text: line, escapeCounters: num(m[1] === 'an' ? 'a' : m[1]), status: 'auto' };
     if ((m = /^each nonland card in your graveyard has escape\. the escape cost is equal to the card's mana cost plus exile (\w+) other cards from your graveyard$/.exec(line)) && num(m[1]) != null) return { kind: 'static', text: line, breachEscape: num(m[1]), status: 'auto' };
     if (/^you may play lands from your graveyard$/.test(line)) return { kind: 'static', text: line, playLandsGy: true, status: 'auto' };
+    // Muldrotha: once each turn per permanent type, from your graveyard (CR 601.3, 305.1)
+    if (/^during each of your turns, you may play a land and cast a permanent spell of each permanent type from your graveyard$/.test(line)) return { kind: 'static', text: line, muldrotha: true, status: 'auto' };
     // Intangible Virtue, Caretaker's Talent
     if ((m = /^creature tokens you control get ([+-]\d+)\/([+-]\d+)(?: and have (.+))?$/.exec(line))) { const kws = m[3] ? kwSplit(m[3]) : []; return { kind: 'static', text: line, buff: { who: 'mine', token: true, p: +m[1], t: +m[2], kws }, status: m[3] && !kws.length ? 'assist' : 'auto' }; }
     if (/^~ doesn't untap during your untap step$/.test(line)) return { kind: 'static', text: line, self: { noUntap: true }, status: 'auto' };

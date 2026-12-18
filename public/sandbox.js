@@ -10145,7 +10145,26 @@ const Arena = (() => {
     log(`${pname(seat)} chose ${escapeHtml(v)} for ${nm(x)}.`);
     requestRender();
   }
-  function fxGraveItems(c, seat) {
+  function fxMuldItems(c, seat) {
+    // Muldrotha: during your turn, a land and one permanent spell of each permanent type from your graveyard
+    if (seat === 'me' && fxOn() && isMyTurn() && fxStaticsWhere(st => !!st.muldrotha).some(x => x.seat === 'me')) {
+      const p = me(); if (!p.muld || p.muld.turn !== state.turn) p.muld = { turn: state.turn, used: [] };
+      const t = typesOf(c); const out = [];
+      if (t.isLand && !p.muld.used.includes('land')) out.push({ label: 'Play this land (Muldrotha)', fn: () => {
+        if (!rulesGate(MAIN_PHASES.includes(state.phase) && state.stack.length === 0, 'Lands are played during your main phase with an empty stack.', '305.2')) return;
+        if (!rulesGate(p.landsThisTurn < 1, "You've already played a land this turn.", '305.2')) return;
+        checkpoint(`Play ${c.name}`); p.landsThisTurn++; p.muld.used.push('land'); moveCard(c.uid, 'me', 'battlefield');
+      } });
+      [['artifact', 'isArtifact'], ['creature', 'isCreature'], ['enchantment', 'isEnchantment'], ['planeswalker', 'isPlaneswalker'], ['battle', 'isBattle']].forEach(([ty, k]) => {
+        if (!t[k] || t.isLand || p.muld.used.includes(ty)) return;
+        out.push({ label: `Cast from your graveyard as your ${ty} (Muldrotha)`, fn: async () => { await fxCastFrom(c, 'graveyard', {}); const f = findCard(c.uid); if (!f || f.zone !== 'graveyard') { p.muld.used.push(ty); log(`You cast ${nm(c)} from your graveyard as your ${ty} for the turn.`); } } });
+      });
+      return out;
+    }
+    return [];
+  }
+  function fxGraveItems(c, seat) { return fxMuldItems(c, seat).concat(fxGraveItems0(c, seat)); }
+  function fxGraveItems0(c, seat) {
     // aftermath (CR 702.127): the second half is cast only from your graveyard, then exiled
     { const hs = seat === 'me' && fxOn() ? splitHalves(c) : null;
       if (hs && hs.layout === 'aftermath') return [{ label: `Cast ${hs.halves[1].name} (aftermath${hs.halves[1].manaCost ? ', ' + hs.halves[1].manaCost : ''})`, fn: () => { c.splitHalf = 1; fxCastFrom(c, 'graveyard', { flashback: true }).then(() => { const f = findCard(c.uid); if (f && f.zone === 'graveyard') delete c.splitHalf; }); } }]; }
