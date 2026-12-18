@@ -387,6 +387,10 @@
         return grp;
       }
     }
+    // Carpet of Flowers: "the number of islands target opponent controls"
+    if (!sub && (mm = /^((?:each|all) )?([a-z]+) (@t\d+) controls$/.exec(g)) && (/^(?:plains|islands|swamps|mountains|forests)$/.test(mm[2]) || (/s$/.test(mm[2]) && !GROUP_NOT_SUB.has(mm[2]) && !/^non/.test(mm[2]) && !TYPE_PLURALS.test(mm[2])))) {
+      return { each: 'permanent', adj: [], subtype: mm[2] === 'plains' ? 'plains' : singular(mm[2]), ofT: +mm[3].slice(2) };
+    }
     if (!sub && (mm = /^((?:each|all) )?(other )?([a-z]+) (you control|your opponents control|an opponent controls)$/.exec(g)) && /s$/.test(mm[3]) && !GROUP_NOT_SUB.has(mm[3]) && !/^non/.test(mm[3]) && !TYPE_PLURALS.test(mm[3])) {
       const grp = { each: 'permanent', adj: [], ctrl: mm[4] === 'you control' ? 'you' : 'opp', subtype: singular(mm[3]) };
       if (mm[2]) grp.other = true; if (wc) grp.withCounter = wc; if (woc) grp.withoutCounter = woc; if (et) grp.enteredTurn = true;
@@ -629,6 +633,8 @@
     if (/^the (?:\{[^}]+\})+ cost was paid$/.test(t)) return { altPaid: true };   // Baleful Mastery
     if (/^(?:~|it) was evoked$/.test(t)) return { evoked: true };
     if (/^(?:~|it|this spell) was cast from (?:a|your) graveyard$/.test(t)) return { castFrom: 'graveyard' };
+    if (/^(?:~|it|this spell) was cast from exile$/.test(t)) return { castFrom: 'exile' };
+    if (/^you haven't added mana with this ability this turn$/.test(t)) return { srcManaNotTurn: true };
     if (/^you cast it$/.test(t)) return { castIt: true };
     if ((m = /^creatures you control have total power (\d+) or greater$/.exec(t))) return { totalPowerMin: +m[1] };
     if (/^a library has twenty or fewer cards in it$/.test(t)) return { libMax: 20 };
@@ -1176,6 +1182,7 @@
     }],
     [/^pact dig$/, () => [{ op: 'pactDig' }]],
     [/^agadeem return$/, (m, ctx) => { ctx.x = true; return [{ op: 'distinctMvReturn', kind: 'creature' }]; }],
+    [/^secret number wheel$/, () => [{ op: 'secretWheel', n: 7 }]],
     [/^approach sun (\d+)$/, (m) => [{ op: 'if', cond: { castFrom: 'hand', castNamedBefore: true }, ops: [{ op: 'winGame' }], orElse: [{ op: 'selfToLibrary', index: 6 }, { op: 'gainLife', who: { you: true }, amt: { n: +m[1] } }] }]],
     // "you may play that card this turn", "until the end of your next turn, you may play those cards" (CR 611.2)
     [/^(?:play|cast) (?:that card|those cards|them|it|the exiled cards?)( without paying (?:its|their) mana costs?)? (?:this turn|until (?:the )?end of (your next )?turn|(until your next end step))( without paying (?:its|their) mana costs?)?$/, (m, ctx) => ctx.last === 'exiled' ? [Object.assign(m[3] ? { op: 'playExiled', endStep: true } : { op: 'playExiled', next: !!m[2] }, /\bcast\b/.test(m[0]) ? { castOnly: true } : {}, m[1] || m[4] ? { free: true } : {})] : null],
@@ -1708,6 +1715,8 @@
     if (/^look at the top three cards of your library\. put one of them into your hand, put one of them on the bottom of your library, and exile one of them(\.|$)/.test(whole)) sents.splice(0, 2, 'split dig 3');
     if (/^exile the top card of your library\. you may put that card into your hand unless it has the same name as another card exiled this way\. repeat this process until you put a card into your hand or you exile two cards with the same name, whichever comes first$/.test(whole)) sents.splice(0, sents.length, 'pact dig');
     if (/^if (?:~|this spell) was cast from your hand and you've cast another spell named ~ this game, you win the game\. otherwise, put ~ into its owner's library seventh from the top and you gain (\d+) life$/.test(whole)) sents.splice(0, sents.length, 'approach sun ' + /gain (\d+) life$/.exec(whole)[1]);
+    // Wheel of Misfortune: each player secretly chooses a number; the highest take that much damage, all but the lowest wheel
+    if (/^each player secretly chooses a number 0 or greater, then all players reveal those numbers simultaneously and determine the highest and lowest numbers revealed this way\. ~ deals damage equal to the highest number to each player who chose that number\. each player who didn't choose the lowest number discards their hand, then draws seven cards$/.test(whole)) sents.splice(0, sents.length, 'secret number wheel');
     // Decimate: "choose target A, target B ... destroy the chosen permanents" is one destroy of each target
     { const dm = /^choose ((?:target [a-z]+, )+(?:and )?target [a-z]+|target [a-z]+ and target [a-z]+)\. destroy the chosen permanents$/.exec(whole); if (dm) sents.splice(0, sents.length, 'destroy ' + dm[1]); }
     if (/^each player exiles all creature cards from their graveyard, then sacrifices all creatures they control, then puts all cards they exiled this way onto the battlefield$/.test(whole)) sents.splice(0, sents.length, 'living death');
@@ -1928,6 +1937,12 @@
       // "where x is ..."
       let xIs = null;
       ctx._xBefore = ctx.x;
+      // Carpet of Flowers: "you may add x mana of any one color, where x is the number of islands target opponent controls"
+      { const cf = /^(you may )?add x mana of any one color, where x is (.+)$/.exec(s);
+        if (cf) { const at = extractTargets(cf[2], eff.targets); const am = readCount(at, ctx); if (am) { eff.ops.push(Object.assign({ op: 'manaAmt', amt: am, anyOne: true }, cf[1] ? { may: true } : {})); continue; } } }
+      // Palantir of Orthanc: "if that player doesn't, you mill x cards, where x is the number of influence counters on ~, and that player loses life equal to the total mana value of those cards"
+      { const px = eff._gh && /^if (?:the player|that player|they) do(?:es)?n't, you mill x cards, where x is the number of ([a-z]+) counters on ~, and that player loses life equal to the total mana value of those cards$/.exec(s);
+        if (px) { eff._gh.millAmt = { countersOn: px[1] }; eff._gh.loseLife = true; eff.ops.push(eff._gh); delete eff._gh; continue; } }
       if ((m0 = /, where x is (.+)$/.exec(s))) {
         // "target creature gets +x/+x, where x is its power" / "that creature's power": the one target of this same sentence (Xenagos)
         const head = s.slice(0, m0.index), ts = head.match(/@t\d+/g), tw = head.match(/\btarget\b/g);

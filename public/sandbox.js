@@ -6643,6 +6643,25 @@ const Arena = (() => {
         log(`${pname(ctx.controller)} may play ${op.n > 1 ? op.n : 'an'} additional land${op.n > 1 ? 's' : ''} this turn.`);
         return;
       }
+      case 'secretWheel': {
+        // Wheel of Misfortune: every player picks a number in secret, then all are revealed together
+        const seats = state.seats.filter(s => P(s) && !P(s).eliminated);
+        const text = `Choose a number, 0 or greater. The highest number deals that much damage to each player who chose it. Everyone who didn't choose the lowest number discards their hand and draws seven.`;
+        const picks = {};
+        for (const s of seats) {
+          const v = await fxDecide(s, { kind: 'number', src: ctx.srcName, text },
+            () => { const pl = P(s); const hand = pl.zones.hand.length; return hand >= 4 || pl.life <= 5 ? 0 : Math.min(3, Math.max(0, pl.life - 6)); },
+            () => ask({ title: `${ctx.srcName}: choose a number`, message: `${escapeHtml(pname(s))}, ${text} Nobody sees your number until everyone has chosen.`, fields: [{ key: 'n', type: 'number', label: 'Your number', value: 0, min: 0, max: 999 }] }).then(v => v ? v.n : 0));
+          picks[s] = Math.max(0, Math.floor(+v || 0));
+        }
+        const vals = seats.map(s => picks[s]), hi = Math.max(...vals), lo = Math.min(...vals);
+        log(`${ctx.srcName}: ${seats.map(s => `${pname(s)} chose ${picks[s]}`).join(', ')}.`);
+        if (hi > 0) for (const s of seats) if (picks[s] === hi) fxDamage({ kind: 'player', seat: s }, hi, ctx, null);
+        const wheelers = seats.filter(s => picks[s] !== lo);
+        if (wheelers.length) await fxRunOp0({ op: 'wheel', n: op.n || 7, seatsOnly: wheelers }, ctx);
+        else log(`${ctx.srcName}: everyone chose the lowest number, so nobody discards.`);
+        return;
+      }
       case 'wheel': {
         // each player discards their hand, then draws (Windfall: the greatest number discarded)
         const seats = state.seats.filter(s => P(s) && !P(s).eliminated && (!op.seatsOnly || op.seatsOnly.includes(s)));
@@ -6652,7 +6671,7 @@ const Arena = (() => {
           if (!isLocalSeat(s)) { fxRemote({ kind: 'player', seat: s }, 'wheel', op.n === 'same' ? { same: 1, delta: op.delta || 0 } : { n }); continue; }
           const hand = P(s).zones.hand.slice();
           hand.forEach(c => moveCard(c.uid, s, 'graveyard', { silent: true }));
-          if (hand.length) log(`${pname(s)} discarded their hand (${hand.length}).`);
+          if (hand.length) log(`${pname(s)} discarded ${s === 'me' ? 'your' : 'their'} hand (${hand.length}).`);
           // Dark Deal: each player draws as many as they discarded, minus one
           const dn = op.n === 'same' ? Math.max(0, hand.length + (op.delta || 0)) : n;
           if (dn) drawCard(s, dn, { noCheckpoint: true });
@@ -7158,17 +7177,19 @@ const Arena = (() => {
         // Combustible Gearhulk: the opponent chooses; a "no" mills the caster and burns the opponent for the total mana value
         const o = fxPlayersOf(fxRef(op.who, ctx))[0]; if (!o || !P(o.seat)) return;
         const me0 = ctx.controller, opSeat = o.seat;
-        const text = `Let ${pname(me0)} draw ${op.n} cards? If you don't, they mill ${op.millBurn} and ${ctx.srcName} deals damage to you equal to the total mana value of those cards.`;
+        const millN = op.millAmt ? fxAmount(op.millAmt, ctx) : op.millBurn;
+        const cardsW = op.n === 1 ? 'a card' : `${op.n} cards`;
+        const text = `Let ${pname(me0)} draw ${cardsW}? If you don't, they mill ${millN} and ${op.loseLife ? 'you lose life' : `${ctx.srcName} deals damage to you`} equal to the total mana value of those cards.`;
         const yes = await fxDecide(opSeat, { kind: 'yesno', src: ctx.srcName, text: plainText(text), yes: `Let them draw ${op.n}` },
           () => (P(opSeat).life || 0) <= 12,
           () => confirmDialog(ctx.srcName, `${pname(opSeat)}: ${text}`, `Let them draw ${op.n}`));
-        log(`${pname(opSeat)} chose to ${yes ? `let ${pname(me0)} draw ${op.n}` : 'take the damage'}.`);
+        log(`${pname(opSeat)} chose to ${yes ? `let ${pname(me0)} draw ${cardsW}` : (op.loseLife ? 'have them mill' : 'take the damage')}.`);
         if (yes) { await fxRunOp0({ op: 'draw', who: { you: true }, amt: { n: op.n } }, ctx); return; }
         if (!isLocalSeat(me0)) return;
-        const milled = fxMillLocal(me0, op.millBurn);
+        const milled = fxMillLocal(me0, millN);
         const total = milled.reduce((t, u) => { const c = cardByUid(u); return t + (c ? (c.cmc || 0) : 0); }, 0);
-        if (total > 0) await fxRunOp0({ op: 'damage', to: op.who, amt: { n: total } }, ctx);
-        else log(`${ctx.srcName} dealt no damage: the milled cards had a total mana value of 0.`);
+        if (total > 0) await fxRunOp0(op.loseLife ? { op: 'loseLife', who: op.who, amt: { n: total } } : { op: 'damage', to: op.who, amt: { n: total } }, ctx);
+        else log(`${ctx.srcName}: the milled cards had a total mana value of 0, so ${op.loseLife ? 'no life was lost' : 'it dealt no damage'}.`);
         return;
       }
       case 'dig': await fxDigLocal(op, ctx); return;
@@ -8390,6 +8411,16 @@ const Arena = (() => {
         return;
       }
       case 'note': advise(escapeHtml(op.text || ''), 'info'); return;
+      case 'manaAmt': {
+        // Carpet of Flowers: "you may add x mana of any one color", once a turn; the table keeps no mana pool, so the amount is told to the player
+        const n = fxAmount(op.amt, ctx), src = cardByUid(ctx.srcUid), seat = ctx.controller;
+        if (!(n > 0)) { log(`${ctx.srcName}: X is 0, so no mana was added.`); return; }
+        if (op.may && fxHuman(seat) && !(await confirmDialog(ctx.srcName, `Add ${n} mana of any one color now? You can do this once each turn.`, `Add ${n} mana`))) { log(`${pname(seat)} chose not to add mana with ${ctx.srcName} this phase.`); return; }
+        if (src) src._manaTurn = state.turn;
+        log(`${pname(seat)} ${seat === 'me' ? 'add' : 'adds'} ${n} mana of one color (${escapeHtml(ctx.srcName)}).`);
+        if (fxHuman(seat)) toast(`Add ${n} mana of any one color to your mana for this phase.`);
+        return;
+      }
       case 'mana': if (!op.text) return;          // mana is paid by tapping lands at this table; a fixed amount is told to the player
       // falls through
       case 'manaNote': {                            // Frontier Siege: the table keeps no mana pool, so say what to add
@@ -9528,6 +9559,7 @@ const Arena = (() => {
     if (cond.altPaid && !ctx.altPaid) return false;
     if (cond.notRenowned) { const c = cardByUid(ctx.srcUid); if (c && c.renowned) return false; }
     if (cond.castFrom && ctx.fromZone !== cond.castFrom) return false;
+    if (cond.srcManaNotTurn) { const c = cardByUid(ctx.srcUid); if (c && c._manaTurn === state.turn) return false; }
     if (cond.notPutByThis) { const c = cardByUid(ctx.evUid); if (c && c._putBy === ctx.srcUid) return false; }
     if (cond.evHadCounters && !(ctx.evCounters && Object.values(ctx.evCounters).some(v => v > 0))) return false;
     if (cond.echoDue) { const c = cardByUid(ctx.srcUid); if (!c || c.echoDone) return false; }
@@ -12497,6 +12529,10 @@ const Arena = (() => {
       reply((got || []).map(u => cards.findIndex(c => c.uid === u)).filter(i => i >= 0));
     } else if (d.kind === 'yesno') {
       reply(!!(await confirmDialog(src, escapeHtml(str(d.text, 300)), plainText(str(d.yes, 40) || 'Yes'))));
+    } else if (d.kind === 'number') {
+      // Wheel of Misfortune: a secret number for another player's spell
+      const v = await ask({ title: `${src}: choose a number`, message: `${escapeHtml(str(d.text, 300))} Nobody sees your number until everyone has chosen.`, fields: [{ key: 'n', type: 'number', label: 'Your number', value: 0, min: 0, max: 999 }] });
+      reply(Math.max(0, Math.min(999, Math.floor(+(v && v.n) || 0))));
     } else reply(null);
   }
   // who decides: a person at another computer is asked over the network, a person here is asked here, the AI decides for itself
