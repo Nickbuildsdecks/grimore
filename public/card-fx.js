@@ -105,7 +105,7 @@
     t = t.toLowerCase().replace(/\bnon-human\b/g, 'nonhuman');
     // Wan Shi Tong: "put x +1/+1 counters on him" means the card itself
     t = t.replace(/^(when ~ enters[^.]*?, put (?:a|an|one|two|three|x) [^.]*?counters? on )(?:him|her)\b/gm, '$1~');
-    t = t.replace(/\bdiscards a noncreature, nonland card\b/g, 'discards a noncreature nonland card');   // Waste Not: keep the trigger's condition whole
+    t = t.replace(/\b(discards?) a noncreature, nonland card\b/g, '$1 a noncreature nonland card');   // Waste Not: keep the trigger's condition whole
     t = t.replace(/\bsacrifice (~|this enchantment|this artifact|this creature), (search your library)\b/g, 'sacrifice $1. $2');
     t = t.replace(/ and (after this phase, there is an additional combat phase)\b/g, ', then $1');
     // Grenzo, Gonti: mana of any color may pay for the exiled card; this table doesn't restrict mana colors, so the permission changes nothing here
@@ -2731,6 +2731,12 @@
     // Rosie Cotton: "whenever you create a token" triggers once for each token; "one or more" triggers once for the batch
     // Patrolling Peacemaker: "whenever an opponent commits a crime" (CR 700.13)
     [/^an opponent commits a crime$/, () => ({ event: ['crime'] })],
+    // Magda, the Hoardmaster: "whenever you commit a crime"
+    [/^you commit a crime$/, () => ({ event: ['crime'], filter: { you: true } })],
+    // Bone Miser: "whenever you discard a creature card" / "a noncreature, nonland card"
+    [/^you discard (?:a|an) (creature|land|artifact|enchantment|instant|sorcery|nonland|noncreature|noncreature nonland|instant or sorcery) card$/, (m) => ({ event: ['discard'], filter: { dKind: m[1] } })],
+    // Tome of Legends: "whenever your commander enters or attacks"
+    [/^your commander (enters or attacks|enters|attacks)$/, (m) => ({ event: (/enters/.test(m[1]) ? ['etbOther'] : []).concat(/attacks/.test(m[1]) ? ['attackOther'] : []), filter: { ctrl: 'you', commander: true } })],
     // Junk Winder: "whenever a token you control enters"
     [/^a token you control enters(?: the battlefield)?$|^a token enters(?: the battlefield)? under your control$/, () => ({ event: ['etbOther'], filter: { ctrl: 'you', token: true } })],
     [/^you create a (creature |artifact |nontoken )?token$/, (m) => ({ event: ['etbOther'], filter: Object.assign({ ctrl: 'you', token: true }, m[1] ? { kind: m[1].trim() } : {}) })],
@@ -2825,6 +2831,8 @@
     [/^(?:a|an|another) (?!creature\b)([a-z]+) you control attacks$/, (m) => ({ event: ['attackOther'], filter: { other: /^another/.test(m[0]), kind: m[1] } })],
     // Kindred Discovery: "whenever a creature you control of the chosen type enters or attacks"
     [/^a creature you control( of the chosen type)? (enters or attacks|enters|attacks)$/, (m) => ({ event: (/enters/.test(m[2]) ? ['etbOther'] : []).concat(/attacks/.test(m[2]) ? ['attackOther'] : []), filter: { kind: 'creature', ctrl: 'you', chosen: !!m[1] } })],
+    // Bloodline Pretender: "whenever another creature you control of the chosen type enters"
+    [/^another creature you control of the chosen type (enters|attacks)$/, (m) => ({ event: m[1] === 'enters' ? ['etbOther'] : ['attackOther'], filter: { kind: 'creature', ctrl: 'you', chosen: true, other: true } })],
     // Goldspan Dragon: "whenever ~ attacks or becomes the target of a spell"
     [/^~ attacks or becomes the target of a spell$/, () => ({ event: ['attack', 'targeted'] })],
     // valiant (Bloomburrow): "whenever ~ becomes the target of a spell or ability you control for the first time each turn"

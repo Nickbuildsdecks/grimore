@@ -11633,6 +11633,7 @@ const Arena = (() => {
         if (ev.uid === perm.uid && (f.other || ev.name === 'diesOther' || ev.name === 'ltbOther')) return false;
         if (f.chosen && !fxIsChosenType(ev.typeLine, perm, ev.uid)) return false;
         if (f.ctrl === 'you' && ev.seat !== seat) return false;
+        if (f.commander) { const c = cardByUid(ev.uid); if (!c || !c.isCommander) return false; }   // Tome of Legends
         if (f.ctrl === 'opp' && ev.seat === seat) return false;
         if (f.nontoken && ev.isToken) return false;
         if (f.token && !ev.isToken) return false;
@@ -11657,7 +11658,7 @@ const Arena = (() => {
         return true;
       }
       // Patrolling Peacemaker: "whenever an opponent commits a crime" (CR 700.13)
-      case 'crime': return ev.seat !== seat && fxOppsOf(seat).includes(ev.seat);
+      case 'crime': if (f.you) return ev.seat === seat; return ev.seat !== seat && fxOppsOf(seat).includes(ev.seat);
       case 'cast': case 'oppCast': {
         if (ev.name === 'cast' && ev.seat !== seat) return false;
         if (ev.name === 'oppCast' && ev.seat === seat) return false;
@@ -11679,7 +11680,7 @@ const Arena = (() => {
         if (f.nthIS != null && ev.nIS !== f.nthIS) return false;   // Double Vision
         return true;
       }
-      case 'attackOther': { if (f.oppAttacker) return fxOppsOf(seat).includes(ev.seat) && (!f.defYou || ev.defending === seat); if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.kind) { const c = cardByUid(ev.uid); if (!c || !new RegExp(`\\b${f.kind}s?\\b`).test(String(faceOf(c).typeLine || c.typeLine || '').toLowerCase())) return false; } if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } if (f.token || f.powMin != null) { const c = cardByUid(ev.uid); if (!c) return false; if (f.token && !c.isToken) return false; if (f.powMin != null) { const pt = effectivePT(c); if (!pt || pt.power < f.powMin) return false; } } return true; }
+      case 'attackOther': { if (f.oppAttacker) return fxOppsOf(seat).includes(ev.seat) && (!f.defYou || ev.defending === seat); if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.commander) { const c = cardByUid(ev.uid); if (!c || !c.isCommander) return false; } if (f.kind) { const c = cardByUid(ev.uid); if (!c || !new RegExp(`\\b${f.kind}s?\\b`).test(String(faceOf(c).typeLine || c.typeLine || '').toLowerCase())) return false; } if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } if (f.token || f.powMin != null) { const c = cardByUid(ev.uid); if (!c) return false; if (f.token && !c.isToken) return false; if (f.powMin != null) { const pt = effectivePT(c); if (!pt || pt.power < f.powMin) return false; } } return true; }
       case 'targeted': {
         if (!(ev.uid === perm.uid && (f.ability || ev.spell) && (!f.opp || ev.seat !== seat) && (!f.you || ev.seat === seat))) return false;
         // valiant: only the first time each turn one of your spells or abilities targets it
@@ -11689,7 +11690,15 @@ const Arena = (() => {
       case 'youAttack': if (f.anyone) return true; if (f.anyWithMin) return (ev.uids || []).length >= f.anyWithMin; if (f.otherNotYou) return ev.seat !== seat && (ev.uids || []).length >= (f.withMin || 1) && !((ev.atSeat || {})[seat] > 0); if (f.cursed) return !!perm.enchantedPlayer && ((ev.atSeat || {})[perm.enchantedPlayer] || 0) > 0; if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; if (f.selfOrCmd && !(ev.uids || []).some(u => u === perm.uid || (cardByUid(u) || {}).isCommander)) return false; if (f.player && !(ev.atPlayer ? ev.atPlayer.length : Object.keys(ev.atSeat || {}).length)) return false; if (f.nonSub && !(ev.uids || []).some(u => { const x = cardByUid(u); return x && !new RegExp(`\\b${f.nonSub}s?\\b`, 'i').test(fxTypeLine(x)); })) return false; if (f.withMin && (ev.uids || []).length < f.withMin) return false; return ev.seat === seat;
       case 'draw': if (f.nth != null && ev.nth !== f.nth) return false; return ev.seat === seat;
       case 'activate': if (f.attachedSrc) return !!perm.attachedTo && ev.srcUid === perm.attachedTo; return ev.seat === seat;
-      case 'lifeGain': case 'discard': case 'cycle': case 'ringBearer': case 'ringTempts': case 'dungeonDone': case 'initiativeTaken': case 'manifestDread': return ev.seat === seat;
+      case 'discard': {
+        if (ev.seat !== seat) return false;
+        // Bone Miser: only cards of the named kind
+        if (f.dKind) { const c = cardByUid(ev.uid); const t = c ? typesOf(c) : {}; const k = f.dKind;
+          const ok = k === 'nonland' ? !t.isLand : k === 'noncreature' ? !t.isCreature : k === 'noncreature nonland' ? !t.isCreature && !t.isLand : k === 'instant or sorcery' ? (t.isInstant || t.isSorcery) : !!t['is' + k[0].toUpperCase() + k.slice(1)];
+          if (!ok) return false; }
+        return true;
+      }
+      case 'lifeGain': case 'cycle': case 'ringBearer': case 'ringTempts': case 'dungeonDone': case 'initiativeTaken': case 'manifestDread': return ev.seat === seat;
       case 'lifeLoss': return f.opp ? ev.seat !== seat : ev.seat === seat;
       case 'landPlayed': if (f.anyP) return true; return f.opp ? ev.seat !== seat : (ev.seat === seat && !(f.other && ev.uid === perm.uid));
       case 'sacrifice': if (f.token && !ev.isToken) return false; if (f.nontoken && ev.isToken) return false; if (f.opp && (ev.seat === seat || !fxOppsOf(seat).includes(ev.seat))) return false; if (f.sacKind && f.sacKind !== 'permanent' && !new RegExp('\\b' + f.sacKind + '\\b').test(ev.sk || '')) return false; return f.mine ? ev.seat === seat : true;
