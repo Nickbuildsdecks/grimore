@@ -188,6 +188,8 @@
     ['creature or enchantment', ['creature', 'enchantment']],
     ['creature or vehicle', ['creature', 'vehicle']],
     ['creature or land', ['creature', 'land']],
+    ['artifact, creature, enchantment, or land', ['artifact', 'creature', 'enchantment', 'land']],
+    ['opponent, creature an opponent controls, or planeswalker an opponent controls', ['player', 'creature', 'planeswalker'], 'opp'],
     ['artifact or land', ['artifact', 'land']],
     ['permanent card', ['card'], null, { cardTypes: ['permanent'] }],
     ['creature card', ['card'], null, { cardTypes: ['creature'] }],
@@ -470,6 +472,8 @@
     if ((m = /^twice (.+)$/.exec(t))) { const c = readCount(m[1], ctx); return c ? Object.assign({}, c, { mul: (c.mul != null ? c.mul : 1) * 2 }) : null; }
     if (/^(?:~'s|its) power$/.test(t)) return { powerOf: t[0] === '~' || !ctx.last ? { self: true } : ctx.last === 'self' ? { self: true } : { t: +ctx.last.slice(1) } };
     if (/^the number of cards in your hand$/.test(t)) return { hand: true };
+    // The Water Crystal: "the number of cards in your graveyard"
+    if ((m = /^the number of (?:(creature|land|artifact|enchantment|instant|sorcery|permanent|instant and sorcery|instant and\/or sorcery|instant or sorcery) )?cards in your graveyard$/.exec(t))) return { gyCards: m[1] ? m[1].split(/ and\/or | and | or /) : true };
     if ((m = /^the number of cards in (their|that player's|target player's|@t\d+'s) hand$/.exec(t))) { const r = m[1] === 'their' || m[1] === "that player's" ? readRef('that player', ctx) : readRef(m[1].replace(/'s$/, ''), ctx); return r ? { handOf: r } : null; }
     if (/^that spell's mana value$/.test(t)) return { evMv: true };
     if ((m = /^the number of ([+-]1\/[+-]1|\w+) counters on ~$/.exec(t))) return { countersOn: m[1] };
@@ -495,6 +499,7 @@
     let m;
     if ((m = /^([+-]1\/[+-]1|\w+) counters? on ~$/.exec(t))) return { countersOn: m[1] };
     if (/^card in your hand$/.test(t)) return { hand: true };
+    if ((m = /^(?:(creature|land|artifact|enchantment|instant|sorcery|permanent|instant and sorcery|instant and\/or sorcery|instant or sorcery) )?card in your graveyard$/.exec(t))) return { gyCards: m[1] ? m[1].split(/ and\/or | and | or /) : true };
     if (/^opponent you have$/.test(t)) return { opponents: true };
     // Chromatic Orrery: "draw a card for each color among permanents you control"
     if (/^color among permanents you control$/.test(t)) return { colorsAmong: true };
@@ -555,6 +560,8 @@
     if ((m = new RegExp(`^there are ${NUM} or more (creatures|artifacts|lands|permanents) on the battlefield$`).exec(t))) return { count: [{ each: m[2].replace(/s$/, ''), adj: [] }], min: num(m[1]) };
     if ((m = new RegExp(`^you control ${NUM} or more lands with different names$`).exec(t))) return { landNamesMin: num(m[1]) };
     if (/^that player controls more lands than you$/.test(t)) return { evCtrlMoreLands: true };
+    // Keeper of the Accord: "at the beginning of each opponent's end step, if that player controls more creatures than you"
+    if ((m = /^that player controls more (creatures|artifacts|enchantments) than you$/.exec(t))) return { thatMore: m[1].replace(/s$/, '') };
     if (/^no mana was spent to cast (?:it|that spell)$/.test(t)) return { evNoMana: true };
     if ((m = /^(?:its|that creature's) power is (\d+) or (greater|less)$/.exec(t))) return m[2] === 'greater' ? { evPowMin: +m[1] } : { evPowMax: +m[1] };
     if ((m = /^(?:its|that creature's) toughness is (\d+) or (greater|less)$/.exec(t))) return m[2] === 'greater' ? { evTouMin: +m[1] } : { evTouMax: +m[1] };
@@ -955,6 +962,8 @@
     [/^(@t\d+) deals damage equal to its power to each other creature( and each opponent)?$/, (m, ctx) => { const t = +m[1].slice(2); const ops = [{ op: 'damage', amt: { powerOf: { t } }, to: { group: { each: 'creature', adj: [], notT: t } }, src: { t } }]; if (m[2]) ops.push({ op: 'damage', amt: { powerOf: { t } }, to: { group: { each: 'opponent' } }, src: { t } }); return ops; }],
     // Green Sun's Zenith, the Beacons
     [/^shuffle ~ into its owner's library$/, () => [{ op: 'shuffleSelfIn' }]],
+    // Gleaming Splendor, Priest of Forgotten Gods: "two target players each draw a card", "any number of target players each lose 2 life and sacrifice a creature"
+    [/^(@t\d+) each (.+)$/, (m, ctx) => subOps(m[1] + ' ' + m[2].replace(/ and (?=(?:lose|draw|sacrifice|discard|gain|mill)s?\b)/g, ' and ' + m[1] + ' '), ctx)],
     [/^shuffle (?:it|~) into its owner's library$/, (m, ctx) => ctx.selfGy ? [{ op: 'shuffleSelfIn', from: 'graveyard' }] : null],
     [/^you gain life equal to the (?:total )?life lost this way$/, (m, ctx) => [{ op: 'gainLife', who: { you: true }, amt: { lifeLost: true } }]],
     // counters
@@ -1209,6 +1218,8 @@
     [/^(?:if you do, )?(?:you may )?cast the copy without paying its mana cost$/, () => []],
     [/^exile an? ([a-z, ]+?) card from your hand$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileFromHand', filter: m[1].replace(/,/g, '') }]; }],
     [/^cast a spell with mana value (\d+) or less from your hand without paying its mana cost$/, (m) => [{ op: 'freeCast', mvMax: +m[1] }]],
+    // Electrodominance: "you may cast a spell with mana value x or less from your hand without paying its mana cost"
+    [/^(?:you may )?cast a spell with mana value x or less from your hand without paying its mana cost$/, (m) => [{ op: 'freeCast', mvAmt: { n: 'X' }, may: /^you may/.test(m[0]) }]],
     // "you may cast an instant or sorcery spell with mana value 3 or less from your hand without paying its mana cost"
     [/^(?:you may )?cast (?:a|an) ((?:artifact|creature|enchantment|instant|sorcery|planeswalker|battle|noncreature|historic)(?:,? (?:or|and\/or) (?:artifact|creature|enchantment|instant|sorcery|planeswalker|battle))?) spell with mana value (\d+) or less from your hand without paying its mana cost$/, (m) => [{ op: 'freeCast', mvMax: +m[2], types: m[1].split(/,? (?:or|and\/or) /), may: true }]],
     [/^play the exiled card without paying its mana cost(?: if (.+))?$/, (m) => { const c = m[1] ? parseCond(m[1]) : null; return [{ op: 'playHideaway', cond: c, condText: m[1] && !c ? m[1] : null }]; }],
@@ -1541,6 +1552,14 @@
     {
       const rm = /^(?:you may )?discard (up to (one|two|three|four)|any number of) cards?(?:, then|\. if you do,) draw that many cards$/.exec(whole);
       if (rm) { eff.ops.push({ op: 'rummage', max: rm[2] ? num(rm[2]) : 99 }); eff.status = 'auto'; return eff; }
+    }
+    // Brass's Bounty: "for each land you control, create a treasure token"; Crime Novelist: "put a +1/+1 counter on ~ and add {r}"
+    for (let i = 0; i < sents.length; i++) {
+      sents[i] = sents[i].replace(/^for each ([^,]+), (create .+? tokens?)$/, '$2 for each $1');
+      const am = /^(.+) and (add (?:\{[^}]+\})+)$/.exec(sents[i]);
+      if (am && !/^add /.test(am[1])) sents.splice(i, 1, am[1], am[2]);
+      const ya = /^you add ((?:\{[^}]+\})+) and (.+)$/.exec(sents[i]);   // Priest of Forgotten Gods: "you add {b}{b} and draw a card"
+      if (ya) sents.splice(i, 1, 'add ' + ya[1], ya[2]);
     }
     // Eldritch Evolution, Birthing Pod, Neoform: the found card goes onto the battlefield in the next sentence, and its
     // mana value is counted from the sacrificed creature ("where x is 2 plus ...", "equal to 1 plus ...")
@@ -2030,6 +2049,8 @@
     [/^konrad-event$/, () => ({ event: ['diesOther', 'toGyOther', 'leftGy'], filter: { kind: 'creature', gyMine: true } })],
     // Desecrated Tomb
     // Murktide Regent: "whenever an instant or sorcery card leaves your graveyard"
+    [/^a spell or ability you control counters a spell$/, () => ({ event: ['countered'] })],
+    [/^one or more cards are put into exile from your library and\/or your graveyard$/, () => ({ event: ['exiledLibGy'], batch: true })],
     [/^an instant or sorcery card leaves your graveyard$/, () => ({ event: ['leftGy'], filter: { kind: '(?:instant|sorcery)', gyMine: true } })],
     [/^(?:one or more creature cards leave|a creature card leaves) your graveyard$/, (m) => ({ event: ['leftGy'], filter: { kind: 'creature', gyMine: true }, batch: /one or more/.test(m[0]) })],
     [/^you cast a spell$/, () => ({ event: ['cast'], filter: {} })],
@@ -2039,6 +2060,8 @@
     [/^you cast your (first|second) (noncreature )?spell each turn$/, (m) => ({ event: ['cast'], filter: Object.assign({ nth: m[1] === 'first' ? 1 : 2 }, m[2] ? { not: 'creature' } : {}) })],
     [/^a player casts their (first|second) spell each turn$/, (m) => ({ event: ['cast', 'oppCast'], filter: { nth: m[1] === 'first' ? 1 : 2 } })],
     [/^an opponent casts a noncreature spell$/, () => ({ event: ['oppCast'], filter: { not: 'creature' } })],
+    // Pollywog Prodigy: "with mana value less than ~'s power" (read when the spell is cast)
+    [/^an opponent casts a noncreature spell with mana value less than ~'s power$/, () => ({ event: ['oppCast'], filter: { not: 'creature', mvLtPower: true } })],
     // Up the Beanstalk: "whenever you cast a spell with mana value 5 or greater"
     [/^(you cast|an opponent casts) a spell with mana value (\d+) or (greater|less)$/, (m) => ({ event: [m[1] === 'you cast' ? 'cast' : 'oppCast'], filter: m[3] === 'greater' ? { mvMin: +m[2] } : { mvMax: +m[2] } })],
     [/^a player casts a spell with mana value (\d+) or less$/, (m) => ({ event: ['cast', 'oppCast'], filter: { mvMax: +m[1] } })],
@@ -2462,6 +2485,10 @@
       if (m[1]) alt.cond = /not your turn/.test(m[1]) ? { notYourTurn: true } : { control: /an? (\w+)$/.exec(m[1])[1] };
       return { kind: 'static', text: line, altCost: alt, status: 'auto' };
     }
+    // Sephara: "you may pay {w} and tap four untapped creatures you control with flying rather than pay this spell's mana cost"
+    if ((m = new RegExp(`^you may pay ((?:\\{[^}]+\\})+) and tap ${NUM} untapped (artifacts?|creatures?)(?: you control)?(?: with (flying|defender|haste|vigilance|reach|lifelink|deathtouch|trample))? rather than pay (?:~'s|this spell's) mana cost$`).exec(line))) {
+      return { kind: 'static', text: line, altCost: { mana: m[1], tap: { n: num(m[2]), what: m[3].replace(/s$/, ''), withKw: m[4] || null } }, status: 'auto' };
+    }
     // Blasphemous Edict: "you may pay {b} rather than pay ~'s mana cost if there are thirteen or more creatures on the battlefield"
     if ((m = /^if (.+?), you may pay ((?:\{[^}]+\})+) rather than pay (?:~'s|this spell's) mana cost$/.exec(line))) { const c = parseCond(m[1]); return { kind: 'static', text: line, altCost: { mana: m[2], condFx: c }, status: c ? 'auto' : 'assist' }; }
     if ((m = /^you may pay ((?:\{[^}]+\})+) rather than pay (?:~'s|this spell's) mana cost if (.+)$/.exec(line))) { const c = parseCond(m[2]); return { kind: 'static', text: line, altCost: { mana: m[1], condFx: c }, status: c ? 'auto' : 'assist' }; }
@@ -2508,6 +2535,10 @@
     // Blightsteel Colossus, Darksteel Colossus, Progenitus: the card shuffles into its owner's library instead (CR 614.1a)
     // Ulamog's Crusher-style self replacement: "if ~ would be put into a graveyard from anywhere, exile it instead" (CR 614.1a)
     // Vigor: damage to your other creatures becomes +1/+1 counters (CR 615, prevention)
+    // The Water Crystal: "if an opponent would mill one or more cards, they mill that many cards plus four instead" (CR 614)
+    if ((m = new RegExp(`^if an opponent would mill one or more cards, they mill that many cards plus ${NUM} instead$`).exec(line))) return { kind: 'static', text: line, millPlus: num(m[1]), status: 'auto' };
+    // Dolmen Gate (CR 615)
+    if (line === 'prevent all combat damage that would be dealt to attacking creatures you control') return { kind: 'static', text: line, guardAttackers: true, status: 'auto' };
     if (/^if damage would be dealt to another creature you control, prevent that damage\. put a \+1\/\+1 counter on that creature for each 1 damage prevented this way$/.test(line)) return { kind: 'static', text: line, dmgToCounters: { other: true }, status: 'auto' };
     if (/^if ~ would be put into a graveyard from anywhere, exile it instead$/.test(line)) return { kind: 'static', text: line, selfExile: true, status: 'auto' };
     if (/^if ~ would be put into a graveyard from anywhere, (?:reveal ~ and )?shuffle it into its owner's library instead$/.test(line)) return { kind: 'static', text: line, selfShuffle: true, status: 'auto' };
@@ -2690,6 +2721,8 @@
     // Avacyn, Angel of Hope: "other permanents you control have indestructible"
     if ((m = /^(other )?(?:nonland )?permanents you control have (.+)$/.exec(line)) && !/nonland/.test(line)) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws, perms: true }, status: 'auto' }; }
     if ((m = /^(other )?(artifacts|enchantments|lands) you control have (.+)$/.exec(line)) && !/"/.test(line)) { const kws = kwSplit(m[3]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws, perms: true, subtype: m[2].replace(/s$/, '') }, status: 'auto' }; }
+    // Sephara: "other creatures you control with flying have indestructible"; "creatures you control with flying get +1/+1"
+    if ((m = /^(other )?creatures you control with (flying|defender|deathtouch|lifelink|trample|haste|vigilance|reach|menace|first strike) (?:get ([+-]\d+)\/([+-]\d+)(?: and have (.+))?|have (.+))$/.exec(line))) { const kws = kwSplit(m[5] || m[6] || ''); if (m[3] || kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: m[3] ? +m[3] : 0, t: m[4] ? +m[4] : 0, kws, withKw: m[2] }, status: 'auto' }; }
     if ((m = /^(other )?creatures you control have (.+)$/.exec(line))) { const kws = kwSplit(m[2]); return kws.length ? { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws }, status: 'auto' } : null; }
     // Kodama of the West Tree: modified means it has a counter, an Equipment, or your Aura (CR 700.9)
     if ((m = /^(other )?modified creatures you control have (.+)$/.exec(line))) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], modified: true, p: 0, t: 0, kws }, status: 'auto' }; }
