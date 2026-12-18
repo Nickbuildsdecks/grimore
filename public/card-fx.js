@@ -559,6 +559,7 @@
     if (/^the number of basic land types among lands you control$/.test(t)) return { domain: true };
     if ((m = /^your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))?$/.exec(t))) return { devotion: COLORS[m[1]] + (m[2] ? COLORS[m[2]] : '') };
     if (/^the sacrificed creature's power$/.test(t)) return { sacrificedPower: true };
+    if (/^the sacrificed creature's toughness$/.test(t)) return { sacrificedTough: true };
     // Eldritch Evolution, Birthing Pod: "2 plus the sacrificed creature's mana value"
     if ((m = /^(?:(\d+) plus )?the sacrificed (?:creature|permanent|artifact)'s mana value(?: plus (\d+))?$/.exec(t))) { const r = { sacrificedMv: true }; const k = +(m[1] || m[2] || 0); if (k) r.plus = k; return r; }
     // Summon: Bahamut: "the total mana value of other permanents you control"
@@ -1148,6 +1149,8 @@
     [/^(@t\d+) deals damage equal to its power to each other creature( and each opponent)?$/, (m, ctx) => { const t = +m[1].slice(2); const ops = [{ op: 'damage', amt: { powerOf: { t } }, to: { group: { each: 'creature', adj: [], notT: t } }, src: { t } }]; if (m[2]) ops.push({ op: 'damage', amt: { powerOf: { t } }, to: { group: { each: 'opponent' } }, src: { t } }); return ops; }],
     // Green Sun's Zenith, the Beacons
     [/^shuffle ~ into its owner's library$/, () => [{ op: 'shuffleSelfIn' }]],
+    // Wall of Stolen Identity style: "~ can attack this turn as though it didn't have defender" (CR 702.3b)
+    [/^(~|it|@t\d+) can attack this turn as though it didn't have defender$/, (m, ctx) => { const r = readRef(m[1] === 'it' && !ctx.last ? '~' : m[1], ctx); return r ? [{ op: 'flagEOT', to: r, flag: 'attackDefender' }] : null; }],
     // Perpetual Timepiece: "shuffle any number of target cards from your graveyard into your library"
     [/^shuffle (@t\d+) into your library$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'tuck', to: r }, { op: 'shuffle' }] : null; }],
     // Elixir of Immortality: it goes to its owner's library, your graveyard to yours, each shuffled (CR 701.24)
@@ -2665,6 +2668,9 @@
     // Mikaeus, the Unhallowed: "whenever a Human deals damage to you"
     [/^an? ([a-z]+) deals damage to you$/, (m) => /^(?:source|player|permanent|spell|opponent)$/.test(m[1]) ? null : ({ event: ['dmgPlayer'], filter: { toYou: true, srcSub: m[1] } })],
     [/^~ deals damage to (a player|an opponent)$/, (m) => ({ event: ['dmgPlayer'], filter: { opp: m[1] === 'an opponent' } })],
+    // Spirit Link style: "whenever ~ deals damage" to anything (CR 510.2: combat damage to all its recipients is one event)
+    [/^~ deals damage$/, () => ({ event: ['srcDmg'] })],
+    [/^(?:equipped|enchanted) creature deals damage$/, () => ({ event: ['srcDmg'], attached: true })],
     [/^(?:equipped|enchanted) creature dies$/, () => ({ event: ['attachedDies'] })],
     [/^(?:equipped|enchanted) (?:creature|creature or planeswalker|permanent) dies or is put into exile$/, () => ({ event: ['attachedDies', 'attachedExiled'] })],
     [/^the beginning of each opponent's upkeep$/, () => ({ event: ['upkeep'], oppOnly: true, active: true })],
@@ -2825,7 +2831,7 @@
     if (!trig) { const em = /^~ enters(?: the battlefield)? and whenever (.+)$/.exec(cond); if (em) { let t2 = null; for (const [re, fn] of TRIGGERS) { const mm = re.exec(em[1]); if (mm) { t2 = fn(mm); if (t2) break; } } if (t2 && t2.event && !t2.event.includes('etb')) trig = Object.assign({}, t2, { event: ['etb'].concat(t2.event) }); } }
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); if (trig) break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
-    const hint = trig.filter && trig.filter.oppAttacker ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('oppUnblockedYou') || (trig.filter && trig.filter.otherNotYou) ? { thatPlayer: 'caster' } : trig.event.includes('untapped') && !(trig.filter && trig.filter.self) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') || (trig.event.length === 1 && trig.event[0] === 'targeted') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? Object.assign({ thatPlayer: 'damagedPlayer', defending: true, evAmt: true }, trig.anyMine && !trig.batch ? { last: 'ev' } : {}) : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
+    const hint = trig.filter && trig.filter.oppAttacker ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('oppUnblockedYou') || (trig.filter && trig.filter.otherNotYou) ? { thatPlayer: 'caster' } : trig.event.includes('untapped') && !(trig.filter && trig.filter.self) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') || (trig.event.length === 1 && trig.event[0] === 'targeted') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('srcDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? Object.assign({ thatPlayer: 'damagedPlayer', defending: true, evAmt: true }, trig.anyMine && !trig.batch ? { last: 'ev' } : {}) : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "do this only once each turn": the choice is checked as it resolves, so a turn's first yes uses it up
@@ -3180,6 +3186,8 @@
     // Baleful Mastery: an unconditional alternative mana cost (CR 118.9)
     if ((m = /^you may pay ((?:\{[^}]+\})+) rather than pay (?:~'s|this spell's) mana cost$/.exec(line))) return { kind: 'static', text: line, altCost: { mana: m[1] }, status: 'auto' };
     if ((m = /^you may pay ((?:\{[^}]+\})+) rather than pay (?:~'s|this spell's) mana cost if (.+)$/.exec(line))) { const c = parseCond(m[2]); return { kind: 'static', text: line, altCost: { mana: m[1], condFx: c }, status: c ? 'auto' : 'assist' }; }
+    // the Innistrad Crimson Vow / Kaldheim style land: "tapped unless a player has 13 or less life"
+    if ((m = /^~ enters(?: the battlefield)? tapped unless a player has (\d+) or less life$/.exec(line))) return { kind: 'static', text: line, entersTapped: { anyLifeMax: +m[1] }, status: 'auto' };
     if (/^~ enters(?: the battlefield)? tapped unless you control a basic land$/.test(line)) return { kind: 'static', text: line, entersTapped: { basicMin: 1 }, status: 'auto' };
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control an? (\w+)(?: or an? (\w+))?$/.exec(line))) return { kind: 'static', text: line, entersTapped: { unless: [m[1], m[2]].filter(Boolean) }, status: 'auto' };
     if ((m = /^~ enters(?: the battlefield)? tapped unless you control (two|three) or more basic lands$/.exec(line))) return { kind: 'static', text: line, entersTapped: { basicMin: num(m[1]) }, status: 'auto' };
@@ -3618,6 +3626,8 @@
     if (/^~ attacks each (?:combat|turn) if able$/.test(line)) return { kind: 'static', text: line, status: 'assist', reminder: true };
     if (/^(?:other )?(?:nontoken )?creatures you control have riot$/.test(line)) return { kind: 'static', text: line, grantRiot: { nontoken: /nontoken/.test(line), other: /^other/.test(line) }, status: 'auto' };
     if (/^~ can block only creatures with flying$/.test(line)) return { kind: 'static', text: line, self: { blockOnlyFlyers: true }, status: 'auto' };
+    // Charging Rhino style: "creatures with power less than ~'s power can't block it"
+    if (/^creatures with power less than ~'s power can't block it$/.test(line)) return { kind: 'static', text: line, self: { evadeLessPow: true }, status: 'auto' };
     if ((m = /^~ can't be blocked by creatures with power (\d+) or (less|greater)$/.exec(line))) return { kind: 'static', text: line, self: m[2] === 'less' ? { evadePowMax: +m[1] } : { evadePowMin: +m[1] }, status: 'auto' };
     if ((m = /^~ can't be blocked by (artifact|black|white|blue|red|green|legendary|nontoken) creatures$/.exec(line))) return { kind: 'static', text: line, self: { evadeKind: m[1] }, status: 'auto' };
     if (/^if you tap a permanent for mana, it produces (?:twice|three times) as much of that mana instead$|^for each \{[wubrg]\} in a cost, you may pay 2 life rather than pay that mana$|^(?:nonartifact |noncreature |creature |artifact )?spells you cast have (?:improvise|convoke|delve|affinity for artifacts)$|^activated abilities of (?:creatures|artifacts|lands|permanents|planeswalkers|[a-z]+s) you control cost \{\d+\} less to activate(?:\. this effect can't reduce the mana in that cost to less than one mana)?$/.test(line)) return { kind: 'static', text: line, status: 'none' };
