@@ -276,6 +276,11 @@
         noun = { kinds: ['card'], len: sc[0].length };
       }
     }
+    // Mantle of the Ancients: "target aura and/or equipment cards" are cards with either subtype
+    if (!noun) {
+      const ae = /^(aura|equipment|vehicle|saga) (?:and\/or|or) (aura|equipment|vehicle|saga) cards?\b/.exec(rest);
+      if (ae) { spec.subtype = ae[1] + '|' + ae[2]; noun = { kinds: ['card'], len: ae[0].length }; }
+    }
     if (!noun) {
       const sub = /^([a-z]+) (creature|permanent)s?\b/.exec(rest);
       if (sub && !ADJ.has(sub[1])) { spec.subtype = sub[1]; noun = { kinds: [sub[2]], len: sub[0].length }; }
@@ -848,6 +853,8 @@
     [/^put them onto the battlefield( tapped)?$/, (m, ctx) => ctx.batchEv ? [{ op: 'reanimate', to: { evBatchAny: true }, tapped: !!m[1], fromGrave: true }] : null],
     [/^return that card to the battlefield under your control( tapped)?$/, (m, ctx) => ctx.attachedEv ? [{ op: 'reanimate', to: { ev: true }, tapped: !!m[1] }] : null],
     [/^return (@t\d+|~) (?:from your graveyard )?to the battlefield(?: under (?:your|its owner's) control)?( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
+    // Mantle of the Ancients: "return @t0 to the battlefield attached to enchanted creature" (an Aura put on the battlefield this way doesn't target, CR 303.4f)
+    [/^return (@t\d+) (?:from your graveyard )?to the battlefield attached to (enchanted creature|equipped creature)$/, (m, ctx) => { const r = readRef(m[1], ctx), a = readRef(m[2], ctx); return r && a ? [{ op: 'reanimate', to: r, tapped: false, attachTo: a }] : null; }],
     // The Darkness Crystal: "put target creature card exiled with ~ onto the battlefield tapped under your control with two additional +1/+1 counters on it" (CR 122.6)
     [/^put (@t\d+) onto the battlefield( tapped)? under your control(?: with (a|an|one|two|three) (?:additional )?([+-]1\/[+-]1) counters? on it)?$/, (m, ctx) => { const r = readRef(m[1], ctx); const n = m[3] ? num(m[3]) : 0; return r ? [{ op: 'reanimate', to: r, tapped: !!m[2], enterCounter: n ? { kind: m[4], n } : null }] : null; }],
     [/^put (@t\d+) onto the battlefield under your control( tapped)?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'reanimate', to: r, tapped: !!m[2] }] : null; }],
@@ -915,6 +922,8 @@
     [new RegExp(`^you and (@t\\d+) each draw ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx); return w && a ? [{ op: 'draw', who: { you: true }, amt: a }, { op: 'draw', who: w, amt: a }] : null; }],
     // Reconnaissance, Maze of Ith-style: "remove target attacking creature you control from combat and untap it" (CR 506.4)
     [new RegExp(`^remove (up to )?${NUM} counters? from (@t\\d+|it|that creature|~)$`), (m, ctx) => { const to = readRef(m[3], ctx); return to ? [{ op: 'removeCounters', to, amt: amount(m[2], ctx), upTo: !!m[1] }] : null; }],
+    // Dark Depths: "remove an ice counter from ~" names the kind
+    [new RegExp(`^remove (up to )?${NUM} ([+\\-]1\\/[+\\-]1|[a-z]+) counters? from (@t\\d+|it|that creature|~)$`), (m, ctx) => { if (/^(?:more|of|all)$/.test(m[3])) return null; const to = readRef(m[4], ctx); return to ? [{ op: 'removeCounters', to, amt: amount(m[2], ctx), upTo: !!m[1], kind: m[3] }] : null; }],
     [/^remove (@t\d+|it|that creature) from combat(?: and untap (?:it|that creature))?$/, (m, ctx) => { const to = readRef(m[1], ctx); if (!to) return null; const out = [{ op: 'removeFromCombat', to }]; if (/ and untap /.test(m[0])) out.push({ op: 'untap', to }); return out; }],
     // Liquimetal Torque, Liquimetal Coating: "target nonland permanent becomes an artifact in addition to its other types until end of turn"
     [/^(it|that creature|that permanent|@t\d+) becomes? an? (artifact|enchantment|creature|land) in addition to its other types( until end of turn)?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'addType', to, type: m[2][0].toUpperCase() + m[2].slice(1), eot: !!m[3] }] : null; }],
@@ -1458,6 +1467,9 @@
   ];
   const TOKEN_NAMED = ['treasure', 'food', 'clue', 'blood', 'map', 'powerstone', 'gold', 'shard', 'incubator', 'junk', 'lander'];
   function readTokens(s, withText) {
+    // a named token (Dark Depths): "marit lage, a legendary 20/20 black avatar creature" is one token with that name
+    { const nmT = /^([a-z][a-z' -]*[a-z]), (a legendary .+)$/.exec(s);
+      if (nmT) { const r = readTokens(nmT[2], withText); if (r && r.def && r.amt === 1) { r.def.name = nmT[1].replace(/\b\w/g, ch => ch.toUpperCase()); return r; } return null; } }
     // "two 1/1 white soldier creature tokens", "a treasure token", "a 2/2 black zombie creature token tapped"
     let m = new RegExp(`^${NUM} (tapped )?(?:(legendary) )?(?:(\\d+|x)/(\\d+|x) )?((?:white|blue|black|red|green|colorless)(?:(?:,| and|, and) (?:white|blue|black|red|green))*)? ?((?:[a-z]+ )*?)(artifact creature|enchantment creature|creature|artifact|enchantment)$`).exec(s.replace(/ tokens?$/, ''));
     if (m) {
@@ -2726,6 +2738,10 @@
     // Annie Joins Up, Harmonic Prodigy: triggers of some of your creatures trigger an additional time (CR 603.2d)
     if ((m = /^if (?:an|a triggered) ability of a creature you control with power (\d+) or less triggers, that ability triggers an additional time$/.exec(line))) return { kind: 'static', text: line, trigDouble: { powMax: +m[1] }, status: 'auto' };
     if ((m = /^creatures you control with power (\d+) or less can't be blocked by creatures with power (\d+) or greater$/.exec(line))) return { kind: 'static', text: line, evadeBigBlockers: { max: +m[1], min: +m[2] }, status: 'auto' };
+    // Rain of Riches: the first spell each turn that Treasure mana paid for has cascade (the player says whether it did, as mana is paid by hand)
+    if (/^the first spell you cast each turn that mana from a treasure was spent to cast has cascade$/.test(line)) return { kind: 'static', text: line, treasureCascade: true, status: 'auto' };
+    // Echoes of Eternity: "of a colorless spell you control or another colorless permanent you control"
+    if (/^if a triggered ability of a colorless spell you control or another colorless permanent you control triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { colorless: true }, status: 'auto' };
     if (/^if a triggered ability of a legendary creature you control triggers, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDouble: { legendary: true }, status: 'auto' };
     // Veyran, Voice of Duality and Ancient Greenwarden: triggers caused by one kind of event happen twice (CR 603.2d)
     if (/^if a creature attacking causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDoubleEv: { attack: true }, status: 'auto' };
@@ -2998,6 +3014,8 @@
     if ((m = /^(enchanted|equipped) creature can't be blocked(?: and has (.+))?$/.exec(line))) { const kws = m[2] ? kwSplit(m[2]) : []; return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws }, restrict: { who: 'attached', unblockable: true }, status: m[2] && !kws.length ? 'assist' : 'auto' }; }
     // Ethereal Armor: "... for each enchantment you control and has first strike"
     if ((m = /^(?:equipped|enchanted) creature gets \+(\d+)\/\+(\d+) for each (land|artifact|creature|enchantment|artifact and\/or enchantment|artifact and enchantment) you control and has (.+)$/.exec(line))) { const kws = kwSplit(m[4]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws, per: { kind: / and/.test(m[3]) ? 'artifact|enchantment' : m[3], p: +m[1], t: +m[2] } }, status: 'auto' }; }
+    // Mantle of the Ancients: "+1/+1 for each aura and equipment attached to it" (itself included)
+    if ((m = /^(?:equipped|enchanted) creature gets \+(\d+)\/\+(\d+) for each (aura and equipment|aura|equipment|aura and\/or equipment) attached to it$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws: [], perAttached: { kinds: m[3].split(/ and(?:\/or)? /), p: +m[1], t: +m[2] } }, status: 'auto' };
     if ((m = /^(?:equipped|enchanted) creature gets \+(\d+)\/\+(\d+) for each (land|artifact|creature|enchantment|artifact and\/or enchantment|artifact and enchantment) you control$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws: [], per: { kind: / and/.test(m[3]) ? 'artifact|enchantment' : m[3], p: +m[1], t: +m[2] } }, status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, choose artifact, creature, enchantment, instant, or sorcery$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: 'card type', status: 'auto' };
     if ((m = /^as long as ~ is in your graveyard and you control an? (mountain|forest|plains|island|swamp), creatures you control have ([a-z ]+)$/.exec(line)) && kwSplit(m[2]).length) return { kind: 'static', text: line, graveHaste: m[1], graveKws: kwSplit(m[2]), status: 'auto' };
@@ -3426,6 +3444,9 @@
       // Utopia Sprawl, Wild Growth: extra mana when a land is tapped; players tap mana by hand
       if (/^whenever enchanted (?:land|forest|plains|island|swamp|mountain) is tapped for mana, its controller adds an (?:additional|extra) /.test(body)) { const n = { kind: 'static', text: body, manaExtra: true, status: 'none' }; out.statics.push(n); out.nodes.push(n); continue; }
       // a state trigger (CR 603.8): "when you control no islands, sacrifice ~" checks all the time, and fires once until it resolves
+      // Dark Depths: "when ~ has no ice counters on it, sacrifice it and create ..." checks the counters all the time
+      { const nc = /^when ~ has no ([a-z+\-\/0-9]+) counters on it, (.+)$/.exec(body);
+        if (nc) { const eff = parseEffect(nc[2].replace(/^sacrifice it\b/, 'sacrifice ~')); if (eff && eff.status === 'auto') { const n = { kind: 'static', text: body, stateNoCounters: nc[1], effect: eff, status: 'auto' }; out.statics.push(n); out.nodes.push(n); continue; } } }
       { const sn = /^when you control no (\w+?)s?, sacrifice ~$/.exec(body);
         if (sn) { const n = { kind: 'static', text: body, sacIfNone: sn[1], status: 'auto' }; out.statics.push(n); out.nodes.push(n); continue; } }
       // ∞ (CR 702.183, harness): the ability works only while the permanent is harnessed
