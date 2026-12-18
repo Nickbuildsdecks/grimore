@@ -564,6 +564,8 @@
     if (/^it wasn't put onto the battlefield with this ability$/.test(t)) return { notPutByThis: true };
     if (/^~ has (?:one or more )?counters on it$/.test(t)) return { selfHasCounters: true };
     if (/^an opponent controls more lands than you$/.test(t)) return { oppMoreLands: true };
+    // coven: three or more creatures you control with different powers
+    if (/^you control three or more creatures with different powers$/.test(t)) return { coven: true };
     // Defense of the Heart: "if an opponent controls three or more creatures": one opponent alone has them
     if ((m = new RegExp(`^an opponent controls (a|an|${NUM} or more) ([a-z ]+?)$`).exec(t))) {
       const g = readGroup(m[3] + ' you control');
@@ -1201,6 +1203,8 @@
     [/^predation (create .+)$/, (m) => { const sub = parseEffect(m[1], null, {}); const tk = sub && sub.ops.length === 1 && !sub.unparsed.length && sub.ops[0].op === 'tokens' && sub.ops[0].amt && sub.ops[0].amt.n === 1 ? sub.ops[0] : null; return tk ? [{ op: 'predation', def: tk.def }] : null; }],
     [/^prevent all combat damage that would be dealt to you this turn$/, () => [{ op: 'fogYou' }]],
     // Snapcaster Mage: "@t gains flashback until end of turn. the flashback cost is equal to its mana cost"
+    // Past in Flames: every instant and sorcery card in the graveyard when it resolves (CR 611.2c)
+    [/^each instant and sorcery card in your graveyard gains flashback until end of turn$/, () => [{ op: 'grantFlashbackAll', kinds: ['instant', 'sorcery'] }]],
     [/^(@t\d+) gains flashback until end of turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'grantFlashback', to: r }] : null; }],
     // Stomp, Skullcrack: "damage can't be prevented this turn" (CR 615.12)
     [/^damage can't be prevented this turn$/, () => [{ op: 'noPrevent' }]],
@@ -1579,7 +1583,14 @@
       // "choose target creature card in your graveyard": the target was chosen on cast (CR 601.2c)
       if (/^choose (?:one |two |three )?target [a-z ]+ cards? in (?:your|a) graveyard$/.test(s)) { extractTargets(s, eff.targets); ctx.last = 'T' + (eff.targets.length - 1); continue; }
       // Force of Negation, Dissipate: "if that spell is countered this way, exile it instead of putting it into its owner's graveyard"
-      if (/^the flashback cost is equal to its mana cost$/.test(s) && eff.ops.some(o => o.op === 'grantFlashback')) continue;
+      if (/^the flashback cost is equal to its mana cost$/.test(s) && eff.ops.some(o => o.op === 'grantFlashback' || o.op === 'grantFlashbackAll')) continue;
+      // Twinflame: "for each of them, create a token that's a copy of that creature" (one copy per target)
+      if (/^for each of (?:them|those creatures), create a token that's a copy of (?:that creature|it)$/.test(s)) { const to = readRef('them', ctx); if (to) { eff.ops.push({ op: 'copyToken', to, amt: { n: 1 } }); ctx.last = 'created'; continue; } }
+      // Coveted Jewel: "that player draws three cards and gains control of ~. it untaps."
+      { const gj = new RegExp(`^that player draws (${NUM}) cards? and gains control of ~$`).exec(s); if (gj && ctx.thatPlayer === 'caster') { eff.ops.push({ op: 'draw', who: { caster: true }, amt: amount(gj[1], ctx) }, { op: 'giveControl', to: 'caster' }); ctx.last = 'self'; continue; } }
+      if (/^(?:it|~) untaps$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'giveControl') { eff.ops[eff.ops.length - 1].untap = true; continue; }
+      // Heat Shimmer, Twinflame: "that token gains haste" / "those tokens gain haste" (no duration: it lasts, CR 611.2a)
+      if (/^(?:that token|those tokens|the tokens?) gains? haste$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'copyToken') { eff.ops[eff.ops.length - 1].haste = true; ctx.last = 'created'; continue; }
       // Memory Lapse, Remand-style: "if that spell is countered this way, put it on top of its owner's library instead of into that player's graveyard"
       if (/^if that spell is countered this way, put it on top of its owner's library instead of into (?:that player's|its owner's) graveyard$/.test(s) && eff.ops.some(o => o.op === 'counter')) { eff.ops.forEach(o => { if (o.op === 'counter') o.libTop = true; }); continue; }
       if (/^(?:if that spell is countered this way, )?exile it instead of putting it into its owner's graveyard$/.test(s) && eff.ops.some(o => o.op === 'counter')) { eff.ops.forEach(o => { if (o.op === 'counter') o.exile = true; }); continue; }
@@ -1846,6 +1857,8 @@
     [/^~ attacks while saddled$/, () => ({ event: ['attack'], ifCond: { selfSaddled: true } })],
     [/^~ blocks$/, () => ({ event: ['block'] })],
     [/^~ attacks and isn't blocked$/, () => ({ event: ['unblocked'] })],
+    // Coveted Jewel: once per combat, when an opponent's creatures attack you and some aren't blocked
+    [/^one or more creatures an opponent controls attack you and aren't blocked$/, () => ({ event: ['oppUnblockedYou'] })],
     // Aurelia, the Warleader: only its first attack in a turn counts
     [/^~ attacks for the first time each turn$/, () => ({ event: ['attack'], once: true })],
     [/^the (second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth) ([a-z+\-/0-9]+) counter is put on ~$/, (m) => ({ event: ['counterAdded'], filter: { kind: m[2], nth: ['second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth','eleventh','twelfth'].indexOf(m[1]) + 2 } })],
@@ -2034,7 +2047,7 @@
     if (!trig) { const em = /^~ enters(?: the battlefield)? and whenever (.+)$/.exec(cond); if (em) { let t2 = null; for (const [re, fn] of TRIGGERS) { const mm = re.exec(em[1]); if (mm) { t2 = fn(mm); if (t2) break; } } if (t2 && t2.event && !t2.event.includes('etb')) trig = Object.assign({}, t2, { event: ['etb'].concat(t2.event) }); } }
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); if (trig) break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
-    const hint = trig.event.includes('untapped') && !(trig.filter && trig.filter.self) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') || (trig.event.length === 1 && trig.event[0] === 'targeted') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
+    const hint = trig.event.includes('oppUnblockedYou') ? { thatPlayer: 'caster' } : trig.event.includes('untapped') && !(trig.filter && trig.filter.self) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') || (trig.event.length === 1 && trig.event[0] === 'targeted') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? { thatPlayer: 'damagedPlayer', defending: true, evAmt: true } : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "do this only once each turn": the choice is checked as it resolves, so a turn's first yes uses it up
@@ -2356,6 +2369,8 @@
     // the table leaves mana colors to the players, so this needs nothing from it
     if (/^you (?:can|may) spend mana as though it were mana of any (?:type|color) to cast (?:[a-z ]+ )?spells$/.test(line)) return { kind: 'static', text: line, anyMana: true, status: 'auto' };
     // Realmwalker, Vivien's Arkbow-style: creature spells of the chosen type from the top
+    // Augur of Autumn: "coven — as long as you control three or more creatures with different powers, you may cast ... from the top of your library"
+    if ((m = /^(?:coven — )?as long as you control three or more creatures with different powers, (you may .+ from the top of your library)$/.exec(line))) { const sub = parseStatic(m[1]); if (sub && sub.top && sub.status === 'auto') return Object.assign({}, sub, { text: line, top: Object.assign({}, sub.top, { coven: true }) }); }
     if (/^you may cast creature spells of the chosen type from the top of your library$/.test(line)) return { kind: 'static', text: line, top: { lands: false, spells: ['@chosen'] }, status: 'auto' };
     if ((m = /^you may (play lands|cast ([a-z, ]+?) spells|play lands and cast ([a-z, ]+?)spells|play lands and cast spells|play the top card of your library|cast spells) from the top of your library$/.exec(line)) || (m = /^you may (play the top card) of your library$/.exec(line))) {
       const lands = /play lands|play the top card/.test(m[1]);
@@ -2540,7 +2555,7 @@
       // Sakashima of a Thousand Faces: "except it has ~'s other abilities" (CR 707.9b)
       ex = ex.replace(/(?:,? and )?it has ~'s other abilities/, () => { clone.keepOwn = true; return ''; });
       // Mockingbird: "it's a Bird in addition to its other types and it has flying"
-      ex = ex.replace(/it's an? ([a-z]+) in addition to its other types(?:,? and it has ([a-z ]+))?/, (_, t, k) => { clone.addSub = t[0].toUpperCase() + t.slice(1); if (k) clone.addKws = kwSplit(k); return ''; });
+      ex = ex.replace(/it's an? ([a-z]+(?: [a-z]+)?) in addition to its other types(?:,? and it has ([a-z ]+))?/, (_, t, k) => { clone.addSub = t.split(' ').map(w => w[0].toUpperCase() + w.slice(1)).join(' '); if (k) clone.addKws = kwSplit(k); return ''; });
       if (ex.replace(/[ ,]|and/g, '')) ok = false;
       return { kind: 'static', text: line, clone, status: ok ? 'auto' : 'assist' };
     }

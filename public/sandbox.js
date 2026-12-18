@@ -830,6 +830,7 @@ const Arena = (() => {
     const fromZone = loc.zone, fromSeat = loc.seat;
     if (toZone !== 'stack') delete c.splitHalf;
     if (fromZone === 'battlefield' && toZone !== 'battlefield') delete c.harnessed;
+    if (fromZone === 'graveyard' && toZone !== 'graveyard') delete c.fbGrantTurn;   // a new object (CR 400.7): granted flashback ends
     if (toZone !== 'stack' && toZone !== 'battlefield' && c._bestowTl) fxBestow(c, false);
     if (toZone !== 'stack' && toZone !== 'battlefield') delete c.mutOnto;
     if (fromZone === 'battlefield' && toZone !== 'battlefield' && c.ringBearer) { delete c.ringBearer; if (P(fromSeat) && P(fromSeat).ringBearer === c.uid) P(fromSeat).ringBearer = null; }
@@ -7027,13 +7028,15 @@ const Arena = (() => {
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
         const opps = fxOppsOf(seat).filter(s2 => P(s2) && !P(s2).eliminated);
         if (!opps.length) return;
-        let to = opps[0];
-        if (opps.length > 1 && fxHuman(seat)) { const v = await ask({ title: `${ctx.srcName}: which opponent gains control of it?`, fields: [{ key: 's', type: 'select', label: 'Opponent', options: opps.map(s2 => ({ label: P(s2).name || s2, value: s2 })), value: opps[0] }], ok: 'Give it', allowCancel: false }); if (v && opps.includes(v.s)) to = v.s; }
+        let to = op.to === 'caster' ? (ctx.caster && opps.includes(ctx.caster) ? ctx.caster : null) : opps[0];
+        if (!to) return;
+        if (op.to !== 'caster' && opps.length > 1 && fxHuman(seat)) { const v = await ask({ title: `${ctx.srcName}: which opponent gains control of it?`, fields: [{ key: 's', type: 'select', label: 'Opponent', options: opps.map(s2 => ({ label: P(s2).name || s2, value: s2 })), value: opps[0] }], ok: 'Give it', allowCancel: false }); if (v && opps.includes(v.s)) to = v.s; }
         const loc = findCard(ctx.srcUid);
         if (!loc || loc.zone !== 'battlefield' || loc.seat !== seat) return;
         const c = loc.card;
         P(seat).zones.battlefield.splice(loc.index, 1);
         state.attackers.delete(c.uid); state.blocks.delete(c.uid);
+        if (op.untap) c.tapped = false;
         if (isLocalSeat(to)) { delete c.borrowed; c.sick = true; c.row = defaultRow(c); P(to).zones.battlefield.push(c); }
         else {
           const id = 'g' + (state.nextUid++);
@@ -7687,6 +7690,14 @@ const Arena = (() => {
         Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'groundNoBlock' }); });
         log(`${escapeHtml(ctx.srcName)}: creatures without flying can't block this turn.`);
         return;
+      case 'grantFlashbackAll': {
+        // Past in Flames: the instant and sorcery cards in the graveyard as it resolves gain flashback this turn (CR 611.2c, 702.34)
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const got = P(seat).zones.graveyard.filter(c => { const t = typesOf(c); return (op.kinds || []).some(k => k === 'instant' ? t.isInstant : k === 'sorcery' ? t.isSorcery : false); });
+        got.forEach(c => { c.fbGrantTurn = state.turn; });
+        log(`${escapeHtml(ctx.srcName)}: ${got.length} instant and sorcery card${got.length === 1 ? '' : 's'} in ${pposs(seat)} graveyard ${got.length === 1 ? 'has' : 'have'} flashback until end of turn, each for its own mana cost.`);
+        requestRender(); return;
+      }
       case 'grantFlashback': {
         // Snapcaster Mage: the card has flashback this turn, for its own mana cost (CR 702.34)
         for (const o of fxRef(op.to, ctx)) { const f = o.kind === 'card' ? findCard(o.uid) : null; if (!f || f.zone !== 'graveyard') continue; f.card.fbGrantTurn = state.turn; log(`${nm(f.card)} has flashback until end of turn${faceOf(f.card).manaCost ? ', for ' + escapeHtml(String(faceOf(f.card).manaCost)) : ''}.`); }
@@ -8110,6 +8121,12 @@ const Arena = (() => {
     else fxCountersLocal(x, '+1/+1', 1);
     requestRender();
   }
+  // coven: you control three or more creatures with different powers
+  function fxCoven(seat) {
+    const pw = new Set();
+    (P(seat) ? P(seat).zones.battlefield : []).forEach(c => { if (c.faceDown && !typesOf(c).isCreature) return; if (!typesOf(c).isCreature) return; const e = effectivePT(c); if (e) pw.add(e.power); });
+    return pw.size >= 3;
+  }
   // Courser of Kruphix, Mystic Forge, Bolas's Citadel (CR 401.5, 601.2): what you may do with the top of your library
   function fxTopPlay(seat) {
     const out = { look: false, reveal: false, lands: false, spells: [], payLife: false, srcs: [] };
@@ -8118,6 +8135,7 @@ const Arena = (() => {
       const fx = !p.faceDown && fxOf(p); if (!fx) return;
       fx.statics.forEach(st => {
         const t = st.top; if (!t || st.status !== 'auto') return;
+        if (t.coven && !fxCoven(seat)) return;   // Augur of Autumn: only with three creatures of different powers
         if (t.look) out.look = true;
         if (t.reveal) out.reveal = true;
         if (t.lands) out.lands = true;
@@ -8942,6 +8960,7 @@ const Arena = (() => {
     if (cond.blessing != null) { const sc = cardByUid(ctx.srcUid); const sf = sc && fxOf(sc); fxBlessCheck(ctx.controller, !!(sf && sf.ascend)); if (!!(p && p.blessed) !== cond.blessing) return false; }
     if (cond.oppMonarch && !fxOppsOf(ctx.controller).some(s => P(s) && P(s).monarch)) return false;
     // Defense of the Heart: some one opponent controls enough of them
+    if (cond.coven && !fxCoven(ctx.controller)) return false;
     if (cond.oppCount) { if (!fxOppsOf(ctx.controller).some(o => fxCardsOf(fxGroup(cond.oppCount, Object.assign({}, ctx, { controller: o }))).length >= (cond.min || 1))) return false; }
     if (cond.oppMoreLands) { const lands = (s) => (P(s) ? P(s).zones.battlefield : []).filter(c => typesOf(c).isLand).length; const mine = lands(ctx.controller); if (!fxOppsOf(ctx.controller).some(s => lands(s) > mine)) return false; }
     if (cond.xMin != null && (ctx.x || 0) < cond.xMin) return false;
@@ -9296,7 +9315,7 @@ const Arena = (() => {
     c.faces = null; c.flipped = false;
     if (spec.addType && !new RegExp(`\\b${spec.addType}\\b`, 'i').test(c.typeLine)) c.typeLine = c.typeLine.replace(/^((?:Legendary |Snow |Basic |World )*)/, `$1${spec.addType} `);
     if (spec.notLegendary) c.typeLine = c.typeLine.replace(/\bLegendary /, '');
-    if (spec.addSub && !new RegExp(`\\b${spec.addSub}\\b`, 'i').test(c.typeLine)) c.typeLine = /—/.test(c.typeLine) ? c.typeLine + ' ' + spec.addSub : c.typeLine + ' — ' + spec.addSub;
+    if (spec.addSub) String(spec.addSub).split(' ').filter(Boolean).forEach(sub => { if (!new RegExp(`\\b${sub}\\b`, 'i').test(c.typeLine)) c.typeLine = /—/.test(c.typeLine) ? c.typeLine + ' ' + sub : c.typeLine + ' — ' + sub; });
     if (spec.addKws && spec.addKws.length) c._cloneKws = spec.addKws.slice();
     // Sakashima: it keeps its own other abilities on top of the copied ones (CR 707.9b)
     if (spec.keepOwn) { const own = String(orig.oracle || '').split('\n').filter(l => l.trim() && !/enter(?: the battlefield)?(?: tapped)? as a copy of/i.test(l)); if (own.length) c.oracle = [c.oracle, ...own].filter(Boolean).join('\n'); }
@@ -9847,6 +9866,7 @@ const Arena = (() => {
       case 'etb': case 'dies': case 'ltb': case 'block': case 'blocked': case 'unblocked': case 'tapped': case 'tappedMana': case 'attachedDies': case 'attachedExiled':
         return ev.uid === perm.uid && (!f.attacking || !!ev.wasAttacking);
       case 'untapped': return f.self ? ev.uid === perm.uid : true;
+      case 'oppUnblockedYou': return ev.seat === seat && ev.attSeat && ev.attSeat !== seat;
       case 'youCombatDamage': return ev.seat === seat;
       case 'youArtCombatDamage': return ev.seat === seat;
       case 'dmgPlayer':
@@ -10071,7 +10091,7 @@ const Arena = (() => {
       log(`${nm(perm)} is exerted. It won't untap during its controller's next untap step.`);
       if (!(trig.effect.ops || []).length) return;
     }
-    const extra = { evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evNoMana: !!ev.noMana, x: ev.name === 'etb' && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, evMv: ev.mv || 0, evAmt: ev.amt || ev.n || 0, evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
+    const extra = { evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evNoMana: !!ev.noMana, x: ev.name === 'etb' && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, evMv: ev.mv || 0, evAmt: ev.amt || ev.n || 0, evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: ev.name === 'oppUnblockedYou' ? ev.attSeat || null : trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
     // a modal trigger chooses its modes as it goes on the stack (CR 700.2b)
     if (trig.effect.modal) {
       const picks = await fxChooseModes(trig.effect.modal, perm, seat, name);
@@ -11401,7 +11421,7 @@ const Arena = (() => {
 
   // Blockers are declared (CR 509.1i, 509.3): "whenever ~ blocks", "becomes blocked", "attacks and isn't blocked".
   // Each browser sees the same blocks and fires the ones for its own permanents.
-  function fxOnBlocks(attackerUids, blocks) {
+  function fxOnBlocks(attackerUids, blocks, defMap) {
     if (!fxOn()) return;
     const blocked = new Set();
     blocks.forEach((att, blk) => {
@@ -11418,6 +11438,16 @@ const Arena = (() => {
       let dp = null; blocks.forEach((att, blk) => { if (att === u && !dp) { const fb = findCard(blk); dp = fb ? fb.seat : null; } });
       fxEvent(blocked.has(u) ? 'blocked' : 'unblocked', { uid: u, seat: f ? f.seat : null, defending: dp });
     });
+    // Coveted Jewel: "whenever one or more creatures an opponent controls attack you and aren't blocked" (once per defending player)
+    const unb = new Map();
+    attackerUids.forEach(u => {
+      if (blocked.has(u)) return;
+      const d0 = (defMap && defMap[u]) || state.attackers.get(u);
+      if (!d0 || !P(d0)) return;   // attacking a planeswalker or battle is not attacking the player
+      const f = findCard(u); const as = f ? f.seat : (state.incoming && state.incoming.seat) || null;
+      if (as && as !== d0 && !unb.has(d0)) unb.set(d0, as);
+    });
+    unb.forEach((as, d0) => fxEvent('oppUnblockedYou', { seat: d0, attSeat: as }));
   }
 
   // ── Combat damage (CR 510) ───────────────────────────────
@@ -11745,7 +11775,7 @@ const Arena = (() => {
     await new Promise(r => { blockResolver = r; });
     const blocks = new Map([...state.blocks].filter(([blk, att]) => attackers.includes(att) && cardByUid(blk)));
     state.incoming = null;
-    fxOnBlocks(attackers, blocks);
+    fxOnBlocks(attackers, blocks, targets);
     await fxSettle();
     reply([...blocks].map(([blk, att]) => [blk, att.slice(att.indexOf(':') + 1)]));
     resolveCombat(slot, attackers, targets, blocks, { only: 'def' });
