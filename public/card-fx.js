@@ -819,6 +819,8 @@
     [/^(you|its controller|that player|that creature's controller|that permanent's controller|@t\d+) gains? life equal to (?:its|that creature's|the exiled creature's) (power|toughness)$/, (m, ctx) => { const w = readRef(m[1], ctx); return w && ctx.last ? [{ op: 'gainLife', who: w, amt: { [m[2] + 'Of']: { t: +ctx.last.slice(1) } } }] : null; }],
     // poison counters on players (CR 122.1f): "each opponent gets two poison counters", Etali: "they get that many poison counters"
     [new RegExp(`^(you|@t\\d+|each player|each opponent|that player|defending player|they|its controller) gets? (${NUM}|that many) poison counters?$`), (m, ctx) => { const w = readRef(m[1] === 'they' ? 'that player' : m[1], ctx); const a = m[2] === 'that many' ? (ctx.evAmt ? { evAmt: true } : null) : amount(m[2], ctx); return w && a ? [{ op: 'poison', who: w, amt: a }] : null; }],
+    // Painful Quandary, Torment-style punishers: "loses N life unless they discard a card / sacrifice a ..."
+    [/^(each opponent|each player|@t\d+|that player) loses (\w+) life unless (?:they|that player) (?:(sacrifices? an? (nonland permanent|creature|permanent|artifact|enchantment|land)(?: of their choice)?)(?: or )?)?(discards? a card)?$/, (m, ctx) => { if (!m[3] && !m[5]) return null; const w = readRef(m[1], ctx); const a = amount(m[2], ctx); return w && a && typeof a.n === 'number' ? [{ op: 'punish', who: w, life: a.n, sacKind: m[4] || null, discard: !!m[5] }] : null; }],
     [/^(each opponent|@t\d+|that player) loses (\w+) life and you gain (\w+) life$/, (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx), b = amount(m[3], ctx); return w && a && b ? [{ op: 'loseLife', who: w, amt: a }, { op: 'gainLife', who: { you: true }, amt: b }] : null; }],
     [/^(?:~ )?deals damage equal to the sacrificed creature's power to (.+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'damage', amt: { sacrificedPower: true }, to, src: { self: true } }] : null; }],
     [/^(you|its controller|@t\d+|that player) (gains?|loses?) life equal to (?:its|that permanent's|that card's|that creature's|the exiled card's|the exiled permanent's|the destroyed creature's|that spell's|the sacrificed creature's) mana value$/, (m, ctx) => { const w = readRef(m[1], ctx); const of = ctx.last && ctx.last !== 'self' && ctx.last[0] === 'T' ? { t: +ctx.last.slice(1) } : null; return w && of ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: { mvOf: of } }] : null; }],
@@ -1177,6 +1179,8 @@
     [/^venture into the dungeon$/, () => [{ op: 'venture' }]],
     [/^venture into undercity$/, () => [{ op: 'venture', undercity: true }]],
     [/^(?:you )?take the initiative$/, () => [{ op: 'initiative' }]],
+    // Deflecting Palm, Circles of Protection: a one-time shield against one source the player picks (CR 615.7)
+    [/^the next time an? (?:(white|blue|black|red|green|artifact) )?source of your choice would deal damage to you this turn, prevent that damage$/, (m) => [{ op: 'palmShield', color: m[1] || null }]],
     [/^prevent all combat damage that would be dealt this turn$/, () => [{ op: 'fog' }]],
     [/^prevent all combat damage that would be dealt to you this turn$/, () => [{ op: 'fogYou' }]],
     // Snapcaster Mage: "@t gains flashback until end of turn. the flashback cost is equal to its mana cost"
@@ -1677,6 +1681,8 @@
       // Entish Restoration: "if you control a creature with power 4 or greater, instead search your library for up to three ..."
       // Delver of Secrets: "you may reveal that card. if an instant or sorcery card is revealed this way, transform ~"
       if (/^you may reveal (?:that card|it)$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'topCard') { eff.ops[eff.ops.length - 1].mayReveal = true; continue; }
+      // Deflecting Palm: the damage it stopped is dealt back to the source's controller
+      if (/^if damage is prevented this way, ~ deals that much damage to that source's controller$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'palmShield') { eff.ops[eff.ops.length - 1].reflect = true; continue; }
       // Inkshield: "for each 1 damage prevented this way, create a 2/1 ... token" after a fog that covers only you
       { const lo = eff.ops[eff.ops.length - 1]; const ik = lo && lo.op === 'fogYou' && /^for each 1 damage prevented this way, (create .+)$/.exec(s);
         if (ik) { const sub = parseEffect(ik[1], null, {}); const tk = sub && sub.ops.length === 1 && !sub.unparsed.length && sub.ops[0].op === 'tokens' && sub.ops[0].amt && sub.ops[0].amt.n === 1 ? sub.ops[0] : null; if (tk) { lo.each = tk.def; continue; } } }
@@ -2303,6 +2309,8 @@
     if (/^each other creature you control of the chosen type enters with an additional \+1\/\+1 counter on it$/.test(line)) return { kind: 'static', text: line, otherEntersPlus: { chosen: true }, status: 'auto' };
     if (/^each other (non-human )?creature you control enters with an additional \+1\/\+1 counter on it$/.test(line)) return { kind: 'static', text: line, otherEntersPlus: { nonHuman: /non-human/.test(line) }, status: 'auto' };
     if (/^if you would create one or more treasure tokens, instead create those tokens plus an additional treasure token$/.test(line)) return { kind: 'static', text: line, repl: { treasurePlus: 1 }, status: 'auto' };
+    // Notion Thief: an opponent's draws, except the first in their own draw step, become this player's (CR 614.1a)
+    if (/^if an opponent would draw a card except the first one they draw in each of their draw steps, instead that player skips that draw and you draw a card$/.test(line)) return { kind: 'static', text: line, notionThief: true, status: 'auto' };
     if (/^each opponent can't draw more than one card each turn$/.test(line)) return { kind: 'static', text: line, drawCapOpp: 1, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on a creature you control, twice that many \+1\/\+1 counters are put on (?:it|that creature) instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneMult: 2 }, status: 'auto' };
     // Courser of Kruphix, Mystic Forge, Bolas's Citadel, Future Sight (CR 401.5): the top of your library
@@ -2467,6 +2475,8 @@
     // Familiar Ground, Charging Rhino: "~ can't be blocked by more than one creature" (CR 509.1c)
     // a blocking requirement (CR 509.1c): the defending player has to block it with at least one creature that can
     if (line === '~ must be blocked if able') return { kind: 'static', text: line, mustBeBlocked: true, status: 'auto' };
+    // Silent Arbiter, Caverns of Despair, Crawlspace: a cap on how many creatures attack or block each combat (CR 508.1c, 509.1c)
+    if ((m = /^no more than (one|two|three) creatures? can (attack|block)( you)? each combat$/.exec(line))) return { kind: 'static', text: line, combatLimit: { kind: m[2], n: num(m[1]), you: !!m[3] }, status: 'auto' };
     if ((m = /^~ can't be blocked by more than (one|two|three) creatures?$/.exec(line))) return { kind: 'static', text: line, maxBlockers: num(m[1]), status: 'auto' };
     // Rubinia Soulsinger: "you may choose not to untap ~ during your untap step". The card's "Doesn't untap" switch is that choice (CR 502.3)
     if (/^you may choose not to untap ~ during your untap step$/.test(line)) return { kind: 'static', text: line, mayNoUntap: true, status: 'auto' };
