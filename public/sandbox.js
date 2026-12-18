@@ -868,6 +868,7 @@ const Arena = (() => {
     delete c.proto;
     // a choice made as it entered belongs to that object only (CR 400.7)
     if (c.chosen) { if (c.note) c.note = String(c.note).replace(/\s*Chosen: [^]*$/, '').trim() || undefined; delete c.chosen; }
+    delete c.chosenSeat;
     delete c.notCreature; delete c.selfOv; delete c._so; delete c.renowned; delete c.warped; delete c.vowNoAtk; delete c._skipUntap; delete c._exertedTurn; delete c.earthbent; delete c.animLands; delete c.monstrous; delete c._wasAtk; delete c.exileOnLeave; delete c.evoked; delete c.dashed; delete c.blitzed; delete c.escaped; delete c.giftTo; c.kicked = 0;
     c.tapped = false; c.counters = {}; c.ptMod = { p: 0, t: 0 }; c.damage = 0;
     c.attachedTo = null; c.sick = false; c.faceDown = false; c.flipped = false; c.row = null; c.doesntUntap = false; c._fdChars = false; delete c._fdKind; delete c._permKws; delete c.enchantedPlayer;
@@ -1309,7 +1310,7 @@ const Arena = (() => {
     }
     cards.forEach(c => setTapped(c, target, true));
     // A player tapping a land, or a permanent whose ability adds mana, is tapping it for mana (CR 106.12)
-    if (target && typeof fxEvent === 'function') cards.forEach(c => { const f = findCard(c.uid); const o = String(faceOf(c).oracle || c.oracle || '').toLowerCase(); if (f && isLocalSeat(f.seat) && (typesOf(c).isLand || /\{t\}[^:]*: add /.test(o) || fxGrantsMana(c, f.seat))) { fxManaRider(c); fxEvent('tappedMana', { uid: c.uid, seat: f.seat }); fxEvent('tappedManaAny', { uid: c.uid, seat: f.seat, typeLine: faceOf(c).typeLine || c.typeLine }); if (state.mode === 'mp' && f.seat === 'me' && fxOn() && /artifact/i.test(faceOf(c).typeLine || c.typeLine || '')) mpSend('fx', { op: 'manaTapped', u: c.uid, tl: String(faceOf(c).typeLine || c.typeLine || '').slice(0, 80) }); } });
+    if (target && typeof fxEvent === 'function') cards.forEach(c => { const f = findCard(c.uid); const o = String(faceOf(c).oracle || c.oracle || '').toLowerCase(); if (f && isLocalSeat(f.seat) && (typesOf(c).isLand || /\{t\}[^:]*: add /.test(o) || fxGrantsMana(c, f.seat))) { fxManaRider(c); fxEvent('tappedMana', { uid: c.uid, seat: f.seat }); fxEvent('tappedManaAny', { uid: c.uid, seat: f.seat, typeLine: faceOf(c).typeLine || c.typeLine }); if (state.mode === 'mp' && f.seat === 'me' && fxOn() && /artifact|land/i.test(faceOf(c).typeLine || c.typeLine || '')) mpSend('fx', { op: 'manaTapped', u: c.uid, tl: String(faceOf(c).typeLine || c.typeLine || '').slice(0, 80) }); } });
     playAudioSound(target ? 'tap' : 'untap');
     log(`${target ? 'Tapped' : 'Untapped'} ${cards.length === 1 ? nm(cards[0]) : cards.length + ' permanents'}.`);
     requestRender();
@@ -3403,6 +3404,12 @@ const Arena = (() => {
   }
   // "you gain protection from everything" (The One Ring): no damage, no targeting (CR 702.16)
   function fxProtected(seat) { return !!(P(seat) && P(seat).prot); }
+  // Riot Control for the turn, or Glacial Chasm while it's out: all damage to this player is prevented (CR 615)
+  function fxPlayerNoDmg(seat) {
+    const p = P(seat); if (!p || !fxOn() || state.fxNoPrevTurn === state.turn) return false;
+    if (p.isRemote) return !!p.noDmgLive;
+    return p.noDmgTurn === state.turn || fxStaticsOn(seat, 'preventYou').length > 0;
+  }
   // a chosen card type as a protection quality: "Creature" -> creatures (CR 702.16a)
   function fxTypeProtKey(v) { return ({ artifact: 'artifacts', creature: 'creatures', enchantment: 'enchantments', instant: 'instants', sorcery: 'sorceries', planeswalker: 'planeswalkers', land: 'lands', battle: 'battles' })[String(v || '').toLowerCase()] || null; }
   // Serra's Emissary: "you have protection from the chosen card type" (damage from such a source is prevented, it can't target you)
@@ -5173,6 +5180,8 @@ const Arena = (() => {
         }
         // Intruder Alarm: no creature untaps during its controller's untap step
         if (st.restrict && st.restrict.who === 'allCreatures' && st.restrict.noUntap) all.forEach(({ c, seat: s2 }) => { if (isLocalSeat(s2) && isCreature(c)) get(c.uid).noUntap = true; });
+        // Glacial Chasm: "creatures you control can't attack"
+        if (st.restrict && st.restrict.who === 'mine') all.forEach(({ c, seat: s2 }) => { if (s2 === seat && isCreature(c)) { const g = get(c.uid); if (st.restrict.cantAttack) g.cantAttack = true; if (st.restrict.cantBlock) g.cantBlock = true; } });
         if (st.buff) {
           const b = st.buff;
           // soulbond: the pair both get it (CR 702.95c)
@@ -5407,6 +5416,7 @@ const Arena = (() => {
       const exWith = spec.exiledWith ? ((cardByUid(srcUid) || {}).exiledWith || []) : null;
       zones.forEach(z => (p.zones[z] || []).forEach(c => {
         if (spec.other && c.uid === srcUid) return;
+        if (spec.blockedBySrc && !(srcUid && z === 'battlefield' && state.blocks.get(srcUid) === c.uid)) return;
         if (exWith && (!exWith.includes(c.uid) || (isLocalSeat(seat) && isLocalSeat(fxCtrlOf(srcUid) || 'me') && c._exiledBy !== srcUid))) return;   // "exiled with ~": only what this permanent exiled (CR 607.2a)
         if (z === 'battlefield' && srcUid && fxProtFrom(c, cardByUid(srcUid))) return;   // protection: can't be targeted (702.16b)
         if (z === 'battlefield' && hexed) return;
@@ -5793,6 +5803,7 @@ const Arena = (() => {
       }).filter(Boolean);
     }
     if (r.caster) return ctx.caster ? [{ kind: 'player', seat: ctx.caster }] : [];
+    if (r.chosenPlayer) { const s = ctx.srcUid ? cardByUid(ctx.srcUid) : null; const k = s && s.chosenSeat; return k && P(k) && !P(k).eliminated ? [{ kind: 'player', seat: k }] : []; }
     if (r.damagedPlayer) return ctx.damagedPlayer ? [{ kind: 'player', seat: ctx.damagedPlayer }] : [];
     // Kediss: each opponent other than the one that was dealt the damage
     if (r.oppsButDamaged) return Object.keys(state.players).filter(s => s !== ctx.controller && s !== ctx.damagedPlayer && P(s) && !P(s).eliminated && !P(s).isDummy).map(s => ({ kind: 'player', seat: s }));
@@ -5965,6 +5976,7 @@ const Arena = (() => {
     { const vf = o.kind === 'player' ? null : findCard(o.uid); n = fxDmgRepl(n, ctx && ctx.srcUid ? cardByUid(ctx.srcUid) : null, ctx && ctx.controller, o.kind === 'player' ? o.seat : vf ? vf.seat : null, false, o.kind === 'player'); }
     const infect = !!(srcTypes && srcTypes.hasInfect), wither = !!(srcTypes && srcTypes.hasWither), dt = !!(srcTypes && srcTypes.hasDeathtouch);
     if (o.kind === 'player' && fxProtected(o.seat) && state.fxNoPrevTurn !== state.turn) { log(`${n} damage to ${pname(o.seat)} was prevented: protection from everything.`); return 0; }
+    if (o.kind === 'player' && fxPlayerNoDmg(o.seat)) { log(`${n} damage to ${pname(o.seat)} was prevented.`); return 0; }
     if (o.kind === 'player' && ctx && ctx.srcUid && state.fxNoPrevTurn !== state.turn && fxPlayerProtFrom(o.seat, cardByUid(ctx.srcUid))) { log(`${n} damage to ${pname(o.seat)} was prevented: protection.`); return 0; }
     fxBeam(ctx, o);
     { const lf = o.kind === 'player' ? (isLocalSeat(o.seat) ? P(o.seat) : null) : (() => { const x = findCard(o.uid); return x && x.zone === 'battlefield' && isLocalSeat(x.seat) ? x.card : null; })();
@@ -7301,10 +7313,17 @@ const Arena = (() => {
         const sizes = seats.map(s => isLocalSeat(s) ? P(s).zones.hand.length : (P(s).handCount != null ? P(s).handCount : P(s).zones.hand.length));
         const n = op.n === 'greatest' ? Math.max(0, ...sizes) : op.n;
         for (const s of seats) {
-          if (!isLocalSeat(s)) { fxRemote({ kind: 'player', seat: s }, 'wheel', op.n === 'same' ? { same: 1, delta: op.delta || 0 } : { n }); continue; }
+          if (!isLocalSeat(s)) { fxRemote({ kind: 'player', seat: s }, 'wheel', op.n === 'same' ? { same: 1, delta: op.delta || 0, sh: op.shuffle ? 1 : 0 } : { n }); continue; }
           const hand = P(s).zones.hand.slice();
-          hand.forEach(c => moveCard(c.uid, s, 'graveyard', { silent: true }));
-          if (hand.length) log(`${pname(s)} discarded ${s === 'me' ? 'your' : 'their'} hand (${hand.length}).`);
+          if (op.shuffle) {
+            // Winds of Change: the hand goes into the library, which is shuffled, then that many cards are drawn
+            hand.forEach(c => moveCard(c.uid, s, 'library', { silent: true }));
+            shuffleLibrary(s, true);
+            log(`${pname(s)} shuffled ${s === 'me' ? 'your' : 'their'} hand (${hand.length}) into ${s === 'me' ? 'your' : 'their'} library.`);
+          } else {
+            hand.forEach(c => moveCard(c.uid, s, 'graveyard', { silent: true }));
+            if (hand.length) log(`${pname(s)} discarded ${s === 'me' ? 'your' : 'their'} hand (${hand.length}).`);
+          }
           // Dark Deal: each player draws as many as they discarded, minus one
           const dn = op.n === 'same' ? Math.max(0, hand.length + (op.delta || 0)) : n;
           if (dn) drawCard(s, dn, { noCheckpoint: true });
@@ -9159,6 +9178,10 @@ const Arena = (() => {
         log(`${escapeHtml(ctx.srcName)}: the next damage ${nm(ch.card)} would deal to ${pname(seat)} this turn will be prevented${op.reflect ? ' and dealt back to its controller' : ''}.`);
         requestRender(); return;
       }
+      case 'preventYou':
+        P(ctx.controller).noDmgTurn = state.turn;
+        log(`${escapeHtml(ctx.srcName)}: all damage that would be dealt to ${ctx.controller === 'me' ? 'you' : pname(ctx.controller)} this turn will be prevented.`);
+        return;
       case 'fogYou':
         // Inkshield, Holy Day for one player: combat damage to this player is prevented this turn (CR 615)
         P(ctx.controller).fogYou = { turn: state.turn, each: op.each || null, src: ctx.srcName };
@@ -12045,7 +12068,7 @@ const Arena = (() => {
       log(`${nm(perm)} is exerted. It won't untap during its controller's next untap step.`);
       if (!(trig.effect.ops || []).length) return;
     }
-    const extra = { evLkiTough: ev.card && ev.card._lkiTough != null ? ev.card._lkiTough : null, evBatch: ev.batchUids || null, evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evNoMana: !!ev.noMana, x: (ev.name === 'etb' || ev.name === 'castSelf') && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, castIS: ev.nIS || 0, evMv: ev.mv || 0, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), evAmt: ev.amt || ev.n || (ev.batchUids ? ev.batchUids.length : 0), evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: ev.name === 'attacksPlayer' ? ev.seat || null : ev.name === 'oppUnblockedYou' ? ev.attSeat || null : ev.name === 'youAttack' && trig.filter && trig.filter.otherNotYou ? ev.seat || null : trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped' || ev.name === 'landPlayed') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
+    const extra = { evLkiTough: ev.card && ev.card._lkiTough != null ? ev.card._lkiTough : null, evBatch: ev.batchUids || null, evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evNoMana: !!ev.noMana, x: (ev.name === 'etb' || ev.name === 'castSelf') && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, castIS: ev.nIS || 0, evMv: ev.mv || 0, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), evAmt: ev.amt || ev.n || (ev.batchUids ? ev.batchUids.length : 0), evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: ev.name === 'attacksPlayer' ? ev.seat || null : ev.name === 'oppUnblockedYou' ? ev.attSeat || null : ev.name === 'youAttack' && trig.filter && trig.filter.otherNotYou ? ev.seat || null : trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped' || ev.name === 'landPlayed' || ev.name === 'oppDiscard' || ev.name === 'tappedManaAny') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
     // Phyrexian Obliterator: "that source's controller"
     if (ev.name === 'dealtDmg' && ev.srcSeat && P(ev.srcSeat)) extra.caster = ev.srcSeat;
     // a modal trigger chooses its modes as it goes on the stack (CR 700.2b)
@@ -12732,7 +12755,7 @@ const Arena = (() => {
     if (n) drawCard(seat, n, { noCheckpoint: true });
   }
   async function fxChooseOnEnter(c, seat, what, not, modes) {
-    let v = null;
+    let v = null, pickedSeat = null;
     if (what === 'mode' && modes && modes.length) {
       const opts = modes.map(m => m.charAt(0).toUpperCase() + m.slice(1));
       v = fxHuman(seat) ? await ask({ title: `${c.name}: choose one`, message: 'Only the chosen ability works while it stays on the battlefield.', fields: [{ key: 'v', type: 'select', label: 'Choice', options: opts, value: opts[0] }] }).then(r => r && r.v) : opts[0];
@@ -12760,10 +12783,23 @@ const Arena = (() => {
       if (forProt && !fxHuman(seat)) { const cnt = {}; fxOppsOf(seat).forEach(k => P(k).zones.battlefield.concat(P(k).zones.graveyard).forEach(x => TYPES.forEach(t => { if (new RegExp(t, 'i').test(faceOf(x).typeLine || x.typeLine || '')) cnt[t] = (cnt[t] || 0) + (t === 'Land' ? 0.2 : 1); }))); v = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([t]) => t)[0] || 'Creature'; }
       else if (fxHuman(seat)) v = await ask({ title: `${c.name}: choose a card type`, fields: [{ key: 'v', type: 'select', label: 'Card type', options: TYPES, value: 'Creature' }] }).then(r => r && r.v);
       else { const cnt = {}; P(seat).zones.library.concat(P(seat).zones.hand).forEach(x => TYPES.forEach(t => { if (new RegExp(t, 'i').test(faceOf(x).typeLine || x.typeLine || '')) cnt[t] = (cnt[t] || 0) + 1; })); v = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(e => e[0])[0] || 'Creature'; }
+    } else if (what === 'player' || what === 'opponent') {
+      // Stuffy Doll: a player is chosen as it enters (CR 614.12); the AI picks the opponent with the least life
+      const seats = Object.keys(state.players).filter(k => P(k) && !P(k).eliminated && !P(k).isDummy && (what === 'player' || fxOppsOf(seat).includes(k)));
+      const opps = seats.filter(k => fxOppsOf(seat).includes(k)).sort((a, b) => (P(a).life || 0) - (P(b).life || 0));
+      const best = opps[0] || seats[0];
+      if (!best) return;
+      if (fxHuman(seat) && seats.length > 1) {
+        const names = seats.map(k => k === seat ? 'You' : pname(k));
+        const r = await ask({ title: `${c.name}: choose ${what === 'player' ? 'a player' : 'an opponent'}`, fields: [{ key: 'v', type: 'select', label: 'Player', options: names, value: names[seats.indexOf(best)] }] });
+        const i = r ? names.indexOf(r.v) : -1; pickedSeat = seats[i >= 0 ? i : seats.indexOf(best)];
+      } else pickedSeat = best;
+      v = pickedSeat === seat ? (seat === 'me' ? 'you' : pname(seat)) : pname(pickedSeat);
     } else if (fxHuman(seat)) { const r = await ask({ title: `${c.name}: choose a ${what}`, fields: [{ key: 'v', type: 'text', label: what, value: '' }] }); v = r && String(r.v || '').trim().slice(0, 30); }
     if (!v) return;
     const x = cardByUid(c.uid); if (!x) return;
     x.chosen = v;
+    if (pickedSeat) x.chosenSeat = pickedSeat; else delete x.chosenSeat;
     x.note = (x.note ? x.note + ' ' : '') + `Chosen: ${v}`;
     log(`${pname(seat)} chose ${escapeHtml(v)} for ${nm(x)}.`);
     requestRender();
@@ -13237,7 +13273,7 @@ const Arena = (() => {
         done(`you created ${n === 1 ? (/^[aeiou]/i.test(String(def.name)) ? 'an' : 'a') : n} ${escapeHtml(def.name)} token${n === 1 ? '' : 's'}.`);
         return;
       }
-      case 'wheel': { const hand = me().zones.hand.slice(); const n = d.same ? Math.max(0, hand.length + int(d.delta, -1, 1)) : int(d.n, 0, 60); hand.forEach(c => moveCard(c.uid, 'me', 'graveyard', { silent: true })); drawCard('me', n, { noCheckpoint: true }); done(`made you discard your hand (${hand.length}) and draw ${n}.`); return; }
+      case 'wheel': { const hand = me().zones.hand.slice(); const n = d.same ? Math.max(0, hand.length + int(d.delta, -1, 1)) : int(d.n, 0, 60); if (d.sh) { hand.forEach(c => moveCard(c.uid, 'me', 'library', { silent: true })); shuffleLibrary('me', true); drawCard('me', n, { noCheckpoint: true }); done(`made you shuffle your hand (${hand.length}) into your library and draw ${n}.`); return; } hand.forEach(c => moveCard(c.uid, 'me', 'graveyard', { silent: true })); drawCard('me', n, { noCheckpoint: true }); done(`made you discard your hand (${hand.length}) and draw ${n}.`); return; }
       case 'handCycle': { fxHandCycleLocal('me', str(d.by, 60)).then(() => requestRender()).catch(e => console.warn(e)); done('put your hand on the bottom of your library and drew that many.'); return; }
       case 'livingDeath': { fxLivingDeathLocal('me'); done('ran Living Death on your side.'); return; }
       case 'exileGy': { const gy = me().zones.graveyard.slice(); gy.forEach(c => moveCard(c.uid, 'me', 'exile', { silent: true })); done(`exiled your graveyard (${gy.length} card${gy.length === 1 ? '' : 's'}).`); return; }
@@ -13853,6 +13889,7 @@ const Arena = (() => {
     const hitPlayer = (a, k, def, n) => {
       if (n <= 0 || !P(def) || fogged(a)) return;
       const fy = P(def).fogYou;
+      if (fxPlayerNoDmg(def)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`); return; }
       if (fy && fy.turn === state.turn && state.fxNoPrevTurn !== state.turn) {
         lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`);
         if (fy.each && isLocalSeat(def) && doDef) fxMakeTokens(fy.each, n, def);
@@ -14230,6 +14267,7 @@ const Arena = (() => {
       cmdDamage: Object.fromEntries(Object.entries(m.cmdDamage).map(([k, v]) => [seatOf(k), v])),
       monarch: m.monarch ? 1 : 0, initiative: m.initiative ? 1 : 0, dungeon: m.dungeon ? { id: m.dungeon.id, room: m.dungeon.room } : null, dungeonsDone: m.dungeonsDone || 0, speed: m.speed != null ? m.speed : null, ring: m.ring || 0, ringBearer: m.ringBearer || null,
       prot: m.prot ? (m.prot.lifeLock ? 2 : 1) : 0,
+      noDmg: fxPlayerNoDmg('me') ? 1 : 0,
       noGain: m.noGainTurn === state.turn ? (m.noGainScope === 'all' ? 2 : 1) : 0,
       commander: m.zones.command[0] ? m.zones.command[0].name : null,
       deckName: (m.deckName || '').slice(0, 40),
@@ -14288,6 +14326,7 @@ const Arena = (() => {
     if (snap.cmdDamage && typeof snap.cmdDamage === 'object') Object.entries(snap.cmdDamage).forEach(([sn, v]) => { const k = localKeyForSeat(parseInt(sn)); if (k) p.cmdDamage[k] = int(v, 0, 999); });
     p.monarch = !!snap.monarch; p.initiative = !!snap.initiative; p.dungeon = snap.dungeon && DUNGEONS[snap.dungeon.id] ? { id: snap.dungeon.id, room: Math.max(0, Math.min(DUNGEONS[snap.dungeon.id].rooms.length - 1, +snap.dungeon.room || 0)) } : null; p.dungeonsDone = Math.max(0, Math.min(99, +snap.dungeonsDone || 0)); p.speed = snap.speed != null ? Math.max(1, Math.min(4, +snap.speed || 1)) : null; p.ring = Math.max(0, Math.min(4, +snap.ring || 0)); p.ringBearer = snap.ringBearer ? String(snap.ringBearer).slice(0, 40).replace(/^\d+:/, '') : null;
     p.prot = snap.prot ? { turn: Infinity, lifeLock: snap.prot === 2 } : null;
+    p.noDmgLive = !!snap.noDmg;
     p.noGainLive = !!snap.noGain; p.noGainLiveScope = snap.noGain === 2 ? 'all' : 'opp';
     p.handCount = int(snap.handCount, 0, 999);
     p.libraryCount = int(snap.libraryCount, 0, 999);
