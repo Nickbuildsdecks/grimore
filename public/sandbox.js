@@ -1747,6 +1747,7 @@ const Arena = (() => {
     if (c.doesntUntap && ctx.zone === 'battlefield') tags.push("Doesn't untap");
     else if (c._skipUntap && ctx.zone === 'battlefield') tags.push("Won't untap next turn");
     if (c.classLevel > 1 && ctx.zone === 'battlefield') tags.push(`Level ${c.classLevel}`);
+    if (c.solved && ctx.zone === 'battlefield') tags.push('Solved');
     if (c.goaded && c.goaded.length && ctx.zone === 'battlefield') tags.push('Goaded');
     if (c.enchantedPlayer && ctx.zone === 'battlefield' && P(c.enchantedPlayer)) tags.push(`On ${pname(c.enchantedPlayer)}`);
     if (ctx.zone === 'command' && P(c.owner)) { const tax = (P(c.owner).cmdTax[c.uid] || 0) * 2; if (tax) tags.push(`Tax +${tax}`); }
@@ -4894,6 +4895,11 @@ const Arena = (() => {
       const lv = c.classLevel || 1;
       a = Object.assign({}, a, { triggers: a.triggers.filter(t => (t.level || 1) <= lv), statics: a.statics.filter(st => (st.level || 1) <= lv), activated: a.activated.filter(ab => ab.levelUp ? ab.levelUp === lv + 1 : (ab.level || 1) <= lv) });
     }
+    // a Case has its "solved" abilities only once it's solved (CR 719.4)
+    if (a && a.caseSolve) {
+      const on = (x) => !x.solved || !!c.solved;
+      a = Object.assign({}, a, { triggers: a.triggers.filter(on), statics: a.statics.filter(on), activated: a.activated.filter(on), keywords: a.keywords.filter(on) });
+    }
     // level up (CR 711.2): only the band the level counters reach applies
     if (a && (a.levelUp || a.station)) {
       const lv = (c.counters && (a.station ? c.counters.charge : c.counters.level)) || 0;
@@ -7066,6 +7072,14 @@ const Arena = (() => {
         });
         return;
       }
+      case 'solveCase': {
+        const src = cardByUid(ctx.srcUid); const loc = src && findCard(src.uid);
+        if (!src || !loc || loc.zone !== 'battlefield' || src.solved) return;
+        src.solved = true; fxDirty(); requestRender();
+        log(`${nm(src)} is solved.`);
+        fxEvent('caseSolved', { uid: src.uid, seat: loc.seat });
+        return;
+      }
       case 'classLevel': {
         const src = cardByUid(ctx.srcUid); const loc = src && findCard(src.uid);
         if (!src || !loc || loc.zone !== 'battlefield') return;
@@ -7552,6 +7566,8 @@ const Arena = (() => {
           const f = faceOf(src);
           let tl = 'Token ' + String(f.typeLine || src.typeLine || '').replace(/^Token\s+/i, '');
           if (op.notLegendary) tl = tl.replace(/\bLegendary\s+/i, '');
+          // Feldon of the Third Path: "except it's an artifact in addition to its other types" (CR 707.9b)
+          (op.addTypes || []).forEach(ty => { const T = ty[0].toUpperCase() + ty.slice(1); if (!new RegExp('\\b' + ty + '\\b', 'i').test(tl.split(/\s+—\s+/)[0])) tl = tl.replace(/^((?:Token\s+)?(?:(?:Legendary|Basic|Snow|World)\s+)*)/i, `$1${T} `); });
           if (op.legendary && !/\blegendary\b/i.test(tl)) tl = tl.replace(/^Token\s+/i, 'Token Legendary ');   // Adagia: "except it's legendary" (CR 707.9b)
           const def = { name: f.name || src.name, sid: src.sid, img: src.flipped ? null : src.img, faces: src.faces, typeLine: tl, oracle: f.oracle, power: f.power, toughness: f.toughness, loyalty: f.loyalty, colors: src.colors, manaCost: f.manaCost || src.manaCost, cmc: src.cmc };
           // "except it has flying": the copy has that keyword for as long as it exists (CR 707.9b), so it goes into its rules text
@@ -7616,12 +7632,10 @@ const Arena = (() => {
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
         const pool = (ctx.milled || []).map(u => findCard(u)).filter(f => f && f.zone === 'graveyard' && f.seat === seat && fxMatches(f.card, op.filter)).map(f => f.card);
         if (!pool.length) { log(`${escapeHtml(ctx.srcName || 'It')}: there's no ${escapeHtml(op.filter || 'card')} card among them.`); return; }
-        let uid;
-        if (fxHuman(seat)) { const got = await fxPick({ title: `${ctx.srcName ? ctx.srcName + ': ' : ''}put ${/^[aeiou]/.test(op.filter || 'card') ? 'an' : 'a'} ${op.filter ? op.filter + ' ' : ''}card into your hand`, cards: pool.map(card => ({ card })), min: 0, max: 1 }); uid = got && got[0]; }
-        else uid = pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0))[0].uid;
-        if (!uid) return;
-        moveCard(uid, seat, 'hand', { silent: true });
-        log(`${pname(seat)} put <strong>${escapeHtml((cardByUid(uid) || {}).name || 'a card')}</strong> into their hand.`);
+        const mx = op.n || 1; let uids;
+        if (fxHuman(seat)) { const got = await fxPick({ title: `${ctx.srcName ? ctx.srcName + ': ' : ''}put ${mx > 1 ? `up to ${mx}` : /^[aeiou]/.test(op.filter || 'card') ? 'an' : 'a'} ${op.filter ? op.filter + ' ' : ''}card${mx > 1 ? 's' : ''} into your hand`, cards: pool.map(card => ({ card })), min: 0, max: mx }); uids = (got || []).slice(0, mx); }
+        else uids = pool.slice().sort((a, b) => (b.cmc || 0) - (a.cmc || 0)).slice(0, mx).map(c => c.uid);
+        uids.forEach(uid => { moveCard(uid, seat, 'hand', { silent: true }); log(`${pname(seat)} put <strong>${escapeHtml((cardByUid(uid) || {}).name || 'a card')}</strong> into their hand.`); });
         return;
       }
       case 'playTarget': {
@@ -9856,6 +9870,7 @@ const Arena = (() => {
   function fxCond(cond, ctx) {
     if (!cond) return true;
     const p = P(ctx.controller);
+    if (cond.notSolved) { const src = cardByUid(ctx.srcUid); if (src && src.solved) return false; }
     if (cond.lkiNoCounters && ctx.evCounters && Object.values(ctx.evCounters).some(v => v > 0)) return false;
     if (cond.refUnderYou) { const ok = fxCardsOf(fxRef(cond.refUnderYou, ctx)).some(o => { const f = findCard(o.uid); return f && f.zone === 'battlefield' && f.seat === ctx.controller; }); if (!ok) return false; }
     if (cond.count) { const n = cond.count.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).filter(o => !(cond.exceptEv && ctx.evUid && o.uid === ctx.evUid)).length, 0); if (cond.min != null && n < cond.min) return false; if (cond.max != null && n > cond.max) return false; }
@@ -12407,7 +12422,7 @@ const Arena = (() => {
         delete state.fxLent[id];
         const c = w.card;
         const dest = ['battlefield', 'graveyard', 'exile', 'hand', 'library'].includes(d.dest) ? d.dest : 'graveyard';
-        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null; c.goaded = null; c.echoDone = false; c.earthbent = false; if (c._eotTl) { c.typeLine = c._eotTl; c._eotTl = null; } if (c._preSubTl) { c.typeLine = c._preSubTl; c._preSubTl = null; }
+        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null; c.solved = false; c.goaded = null; c.echoDone = false; c.earthbent = false; if (c._eotTl) { c.typeLine = c._eotTl; c._eotTl = null; } if (c._preSubTl) { c.typeLine = c._preSubTl; c._preSubTl = null; }
         if (dest === 'battlefield') { c.tapped = !!d.tp; c.counters = readCounters(d.c); me().zones.battlefield.push(c);
           // Alexios passed on: it comes back to its owner, who hands it to the next player
           const fs = d.fwd != null ? Object.keys(state.players).find(s2 => P(s2).mpSeat === d.fwd) : null;
@@ -12552,7 +12567,9 @@ const Arena = (() => {
     // Metallic Mimic, Grumgully: each other creature you control enters with an additional +1/+1 counter (CR 614.1c)
     if (fxOn() && typesOf(c).isCreature && !c.faceDown) P(seat).zones.battlefield.forEach(o => {
       if (o.uid === c.uid || o.faceDown) return; const of = fxOf(o); if (!of) return;
-      of.statics.forEach(st => { const e = st.otherEntersPlus; if (!e || st.status !== 'auto') return; if (e.chosen && (!o.chosen || !fxMatches(c, String(o.chosen)))) return; if (e.nonHuman && /\bhuman\b/i.test(faceOf(c).typeLine || c.typeLine || '')) return; c.counters['+1/+1'] = (c.counters['+1/+1'] || 0) + fxCounterAmount(c, '+1/+1', 1); });
+      of.statics.forEach(st => { const e = st.otherEntersPlus; if (!e || st.status !== 'auto') return; if (e.chosen && (!o.chosen || !fxMatches(c, String(o.chosen)))) return; if (e.nonHuman && /\bhuman\b/i.test(faceOf(c).typeLine || c.typeLine || '')) return; let n = 1;
+        if (e.type) { const re = new RegExp('\\b' + e.type + 's?\\b', 'i'); const isT = (x) => re.test(faceOf(x).typeLine || x.typeLine || '') || fxEveryType(x); if (!isT(c)) return; if (e.perType) { n = P(seat).zones.battlefield.filter(x => x.uid !== c.uid && !x.faceDown && isT(x)).length; if (!n) return; log(`${nm(c)} entered with ${n} additional +1/+1 counter${n === 1 ? '' : 's'} because of ${nm(o)}.`); } }
+        c.counters['+1/+1'] = (c.counters['+1/+1'] || 0) + fxCounterAmount(c, '+1/+1', n); });
     });
     // Spelunking, Amulet of Vigor-style "lands you control enter untapped" (CR 614.1c): it wins over "enters tapped"
     if (fxOn() && c.tapped && typesOf(c).isLand && fxStaticsWhere(st => !!st.landsEnterUntapped).some(h => h.seat === seat)) { c.tapped = false; log(`${nm(c)} entered untapped.`); }

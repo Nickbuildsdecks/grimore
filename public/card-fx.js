@@ -1053,6 +1053,8 @@
     // counters
     // "mill three cards. you may put a land card from among them into your hand" (Six, Satyr Wayfinder)
     [/^(?:put|return) (?:a|an|one|up to one) ((?:[a-z]+ )*?)card from among (?:them|those cards|the milled cards|the cards milled this way) (?:into|to) your hand$/, (m) => [{ op: 'fromMilled', filter: m[1].trim(), dest: 'hand' }]],
+    // Smuggler's Surprise: "you may put up to two creature and/or land cards from among the milled cards into your hand"
+    [new RegExp(`^(?:you may )?(?:put|return) up to (two|three|four) ((?:[a-z/]+ )*?)cards from among (?:them|those cards|the milled cards|the cards milled this way) (?:into|to) your hand$`), (m) => [{ op: 'fromMilled', filter: m[2].replace(/\band\/or\b/g, 'or').trim(), dest: 'hand', n: num(m[1]) }]],
     [/^double the number of ([+-]1\/[+-]1|\w+) counters on (.+)$/, (m, ctx) => { const to = readRef(m[2], ctx); return to ? [{ op: 'counters', to, kind: m[1], amt: { n: 1 }, double: true }] : null; }],
     // Guide of Souls: "put two +1/+1 counters and a flying counter on target attacking creature"
     [new RegExp(`^put ${NUM} ([+-]1/[+-]1|\\w+) counters? and ${NUM} ([+-]1/[+-]1|\\w+) counters? on (.+)$`), (m, ctx) => { const to = readRef(m[5], ctx); return to && !to.group ? [{ op: 'counters', to, kind: m[2], amt: amount(m[1], ctx) }, { op: 'counters', to, kind: m[4], amt: amount(m[3], ctx) }] : null; }],
@@ -1383,7 +1385,7 @@
     [/^for each (token|creature token|artifact token) you control that entered(?: the battlefield)? this turn, create a token that's a copy of (?:it|that token)$/, (m, ctx) => { ctx.last = 'created'; return [{ op: 'copyToken', to: { group: { each: m[1] === 'creature token' ? 'creature' : m[1] === 'artifact token' ? 'artifact' : 'permanent', adj: ['token'], ctrl: 'you', enteredTurn: true } }, amt: { n: 1 } }]; }],
     // Second Harvest: "for each token you control, create a token that's a copy of that permanent"
     [/^for each (?:token|creature token|artifact token) you control, create a token that's a copy of that (?:permanent|token|creature)$/, (m, ctx) => { const adj = ['token']; const each = /creature token/.test(m[0]) ? 'creature' : /artifact token/.test(m[0]) ? 'artifact' : 'permanent'; ctx.last = 'created'; return [{ op: 'copyToken', to: { group: { each, adj, ctrl: 'you' } }, amt: { n: 1 } }]; }],
-    [new RegExp(`^create (?:${NUM}) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (@t\\d+|~|it|that creature|equipped creature|enchanted creature|enchanted artifact|enchanted permanent)(?:, except (?:it|they|the tokens?) (?:has|have) ((?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible)(?:(?:,|,? and) (?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible))*)(?: and (?:it isn't|they aren't) legendary)?|, except (?:it isn't|they aren't|the tokens? (?:isn't|aren't)) legendary(?: and (?:has|have) haste)?|, except (?:it's|they're) legendary| that's tapped and attacking)?$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: amount(m[1], ctx) }; if (/except (?:it's|they're) legendary$/.test(m[0])) op.legendary = true; if (m[3]) op.addKws = m[3].split(/,? and |, /).map(k => k.trim()).filter(Boolean); else if (/haste/.test(m[0])) op.haste = true; if (/(?:isn't|aren't) legendary/.test(m[0])) op.notLegendary = true; ctx.last = 'created'; return [op]; }],
+    [new RegExp(`^create (?:${NUM}) tokens? that(?:'s| are) (?:a )?cop(?:y|ies) of (@t\\d+|~|it|that creature|equipped creature|enchanted creature|enchanted artifact|enchanted permanent)(?:, except (?:it|they|the tokens?) (?:has|have) ((?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible)(?:(?:,|,? and) (?:flying|haste|trample|vigilance|lifelink|deathtouch|menace|reach|first strike|double strike|hexproof|indestructible))*)(?: and (?:it isn't|they aren't) legendary)?|, except (?:it isn't|they aren't|the tokens? (?:isn't|aren't)) legendary(?: and (?:has|have) haste)?|, except (?:it's|they're) legendary|, except (?:it's an?|they're) (artifact|enchantment)s? in addition to (?:its|their) other types| that's tapped and attacking)?$`), (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: amount(m[1], ctx) }; if (m[4]) op.addTypes = [m[4]]; if (/except (?:it's|they're) legendary$/.test(m[0])) op.legendary = true; if (m[3]) op.addKws = m[3].split(/,? and |, /).map(k => k.trim()).filter(Boolean); else if (/haste/.test(m[0])) op.haste = true; if (/(?:isn't|aren't) legendary/.test(m[0])) op.notLegendary = true; ctx.last = 'created'; return [op]; }],
     [/^sacrifice (it|them|that token|those tokens|the token|the tokens|the creature|that creature)$/, (m, ctx) => { const r = readRef(m[1], ctx); if (!r) return null; return r.self ? [{ op: 'sacSelf' }] : [{ op: 'sacRef', to: r }]; }],
     // Ephemerate, Cloudshift, Restoration Angel: blink (exile, then back right away)
     [/^flicker (@t\d+|~)(?: and (@t\d+))? under (your|owner)( tapped)?$/, (m, ctx) => { const ops = [m[1], m[2]].filter(Boolean).map(r => readRef(r, ctx)); if (ops.some(x => !x)) return null; return ops.map(to => ({ op: 'flicker', to, tapped: !!m[4], yours: m[3] === 'your' })); }],
@@ -1493,7 +1495,7 @@
       if (/^exile/.test(m[0])) ctx.dig.take.dest = 'exile';
       return [];
     }],
-    [new RegExp(`^put (up to ${NUM}|${NUM}) of them into your hand$`), (m, ctx) => { if (!ctx.dig) return null; ctx.dig.take = { n: num(m[2] || m[3]), upTo: !!m[2], dest: 'hand', filter: 'card' }; return []; }],
+    [new RegExp(`^put (up to ${NUM}|${NUM}) of (?:them|those cards) into your hand$`), (m, ctx) => { if (!ctx.dig) return null; ctx.dig.take = { n: num(m[2] || m[3]), upTo: !!m[2], dest: 'hand', filter: 'card' }; return []; }],
     [/^put (?:it|them|that card|those cards) (into your hand|onto the battlefield( tapped)?)$/, (m, ctx) => { if (!ctx.dig || !ctx.dig.take) return null; ctx.dig.take.dest = /hand/.test(m[1]) ? 'hand' : 'battlefield'; ctx.dig.take.tapped = !!m[2]; return []; }],
     // Genesis Wave: "then put all cards revealed this way that weren't put onto the battlefield into your graveyard"
     [/^(?:then )?put all cards revealed this way that weren't put (?:onto the battlefield|into your hand) into your graveyard$/, (m, ctx) => { if (!ctx.dig || !ctx.dig.take) return null; ctx.dig.rest = 'graveyard'; return []; }],
@@ -2730,6 +2732,10 @@
       if (qa.activated.length === 1 && !qa.triggers.length && qa.activated[0].status === 'auto') return { who, p, t, kws, acts: [qa.activated[0]] };
       return null;
     }
+    // Eldrazi Conscription: "has trample and annihilator 2" (CR 702.86)
+    { const an = /^(?:(.+?),? and )?annihilator (\d+)$/.exec(has);
+      if (an) { const kws = an[1] ? kwSplit(an[1]) : []; if (an[1] && !kws.length) return null;
+        return { who, p, t, kws, trigs: [{ kind: 'trigger', text: 'annihilator ' + an[2], cond: '~ attacks', event: ['attack'], effect: { targets: [], ops: [{ op: 'sacrifice', who: { defending: true }, amt: { n: +an[2] }, kind: 'permanent' }], unparsed: [], status: 'auto' }, once: false, status: 'auto', keyword: true }] }; } }
     if (!new RegExp(`^(?:${KWS})(?:(?:, | and |, and )(?:${KWS}))*$`).test(has)) return null;
     return { who, p, t, kws: kwSplit(has) };
   }
@@ -2929,6 +2935,8 @@
     if (/^you may activate abilities of creatures you control as though those creatures had haste$/.test(line)) return { kind: 'static', text: line, abilityHaste: true, status: 'auto' };
     // Metallic Mimic
     if (/^each other creature you control of the chosen type enters with an additional \+1\/\+1 counter on it$/.test(line)) return { kind: 'static', text: line, otherEntersPlus: { chosen: true }, status: 'auto' };
+    // Giada, Font of Hope: "each other angel you control enters with an additional +1/+1 counter on it for each angel you already control"
+    if ((m = /^each other ([a-z]+) you control enters with an additional \+1\/\+1 counter on it for each ([a-z]+) you already control$/.exec(line)) && m[1] === m[2] && !/^(creature|permanent|artifact)$/.test(m[1])) return { kind: 'static', text: line, otherEntersPlus: { type: m[1], perType: true }, status: 'auto' };
     if (/^each other (non-human )?creature you control enters with an additional \+1\/\+1 counter on it$/.test(line)) return { kind: 'static', text: line, otherEntersPlus: { nonHuman: /non-human/.test(line) }, status: 'auto' };
     if (/^if you would create one or more treasure tokens, instead create those tokens plus an additional treasure token$/.test(line)) return { kind: 'static', text: line, repl: { treasurePlus: 1 }, status: 'auto' };
     // Notion Thief: an opponent's draws, except the first in their own draw step, become this player's (CR 614.1a)
@@ -2936,6 +2944,8 @@
     if (/^each opponent can't draw more than one card each turn$/.test(line)) return { kind: 'static', text: line, drawCapOpp: 1, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on a creature you control, twice that many \+1\/\+1 counters are put on (?:it|that creature) instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneMult: 2 }, status: 'auto' };
     // Courser of Kruphix, Mystic Forge, Bolas's Citadel, Future Sight (CR 401.5): the top of your library
+    // Case of the Locked Hothouse: "you may look at the top card of your library any time, and you may play lands and cast ... from the top of your library"
+    if ((m = /^you may look at the top card of your library (?:at )?any time, and (you may .+ from the top of your library)$/.exec(line))) { const sub = parseStatic(m[1]); if (sub && sub.top && sub.status === 'auto') return Object.assign({}, sub, { text: line, top: Object.assign({ look: true }, sub.top) }); }
     if (/^you may look at the top card of your library (?:at )?any time$/.test(line)) return { kind: 'static', text: line, top: { look: true }, status: 'auto' };
     if (/^play with the top card of your library revealed$/.test(line)) return { kind: 'static', text: line, top: { reveal: true }, status: 'auto' };
     let payLifeTop = false;
@@ -3281,6 +3291,7 @@
     // Classes (CR 716): "{cost}: level N" is a sorcery-speed ability; the lines after it work only from that level on
     const isClass = /\bclass\b/.test(typeLine) && /\benchantment\b/.test(typeLine);
     let classLv = 1; const classMarks = []; let backup = null; const lvMarks = [];
+    const isCase = /\bcase\b/.test(typeLine) && /\benchantment\b/.test(typeLine); let caseMark = null;
     // max speed (CR 702.178): "max speed — <ability>" works only while its controller's speed is 4
     let maxOpen = null;
     let sgOpen = null;
@@ -3302,6 +3313,18 @@
       { const ms = /^max speed\s*[—-]+\s*(.+)$/.exec(lines[i]); if (ms) { lines[i] = ms[1]; maxOpen = { t: out.triggers.length, a: out.activated.length, s: out.statics.length, k: out.keywords.length }; } }
       // start your engines! (CR 702.179): its controller's speed starts at 1
       if (/^start your engines!?\.?$/.test(lines[i])) { out.engines = true; const kn = { name: 'start your engines', param: '', status: 'auto' }; out.keywords.push(kn); out.nodes.push({ kind: 'keyword', text: 'start your engines!', keyword: kn, status: 'auto' }); continue; }
+      // Cases (CR 719): "to solve — COND" is checked at the beginning of your end step; "solved — X" works only once it's solved
+      if (isCase) {
+        const ts = /^to solve — (.+?)\.?$/.exec(lines[i]);
+        if (ts) {
+          const cd = parseCond(ts[1].replace(/\s*\(if unsolved.*$/, ''));
+          const t = { kind: 'trigger', text: lines[i], cond: 'the beginning of your end step', event: ['endStep'], effect: { targets: [], ops: [{ op: 'solveCase' }], unparsed: [], text: 'solve ~', optional: false, status: cd ? 'auto' : 'manual' }, once: false, ifCond: Object.assign({ notSolved: true }, cd || {}), status: cd ? 'auto' : 'manual' };
+          out.triggers.push(t); out.nodes.push(t); out.caseSolve = true;
+          continue;
+        }
+        const sv = /^solved — (.+)$/.exec(lines[i]);
+        if (sv) { caseMark = { t: out.triggers.length, a: out.activated.length, s: out.statics.length, k: out.keywords.length }; lines[i] = sv[1]; }
+      }
       if (isClass) {
         const lm = /^((?:\{[^}]+\})+): level (\d+)\.?$/.exec(lines[i]);
         if (lm) { classLv = +lm[2]; lines[i] = `${lm[1]}: ~ becomes level ${classLv}. activate only as a sorcery`; }
@@ -3668,6 +3691,12 @@
         for (let j = m.a; j < nx.a; j++) out.activated[j].lvBand = m.band;
         for (let j = m.k; j < nx.k; j++) out.keywords[j].lvBand = m.band;
       });
+    }
+    if (caseMark) {
+      for (let j = caseMark.t; j < out.triggers.length; j++) out.triggers[j].solved = true;
+      for (let j = caseMark.s; j < out.statics.length; j++) out.statics[j].solved = true;
+      for (let j = caseMark.a; j < out.activated.length; j++) out.activated[j].solved = true;
+      for (let j = caseMark.k; j < out.keywords.length; j++) out.keywords[j].solved = true;
     }
     if (isClass && classMarks.some(m => m.up)) {
       out.classMax = classLv;
