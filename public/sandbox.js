@@ -1519,9 +1519,31 @@ const Arena = (() => {
     });
   }
 
+  // Platinum Angel (CR 104.3, 104.2): a static that says a player can't lose, or that their opponents can't win
+  function fxStaticsOn(seat, key) { const p = P(seat); return p && !p.eliminated ? p.zones.battlefield.filter(o => !o.faceDown && ((fxOf(o) || {}).statics || []).some(st => st[key] && st.status === 'auto')) : []; }
+  function fxCantLoseBy(seat) {
+    if (!fxOn()) return null;
+    const own = fxStaticsOn(seat, 'cantLose')[0]; if (own) return own;
+    for (const o of fxOppsOf(seat)) { const x = fxStaticsOn(o, 'oppCantLose')[0]; if (x) return x; }
+    return null;
+  }
+  function fxCantWinBy(seat) {
+    if (!fxOn()) return null;
+    for (const o of fxOppsOf(seat)) { const x = fxStaticsOn(o, 'oppCantWin')[0]; if (x) return x; }
+    return null;
+  }
   function eliminate(seat, why, rule) {
     const p = P(seat);
     if (!p || p.eliminated) return;
+    // a concession always works (CR 104.3a); anything else is stopped by "you can't lose the game"
+    if (why !== 'concession' && state.mode !== 'replay') {
+      const by = fxCantLoseBy(seat);
+      if (by) {
+        const note = `${by.uid}:${why}`;
+        if (p._cantLoseNote !== note) { p._cantLoseNote = note; advise(`${pname(seat)} would lose (${escapeHtml(why)}), but ${nm(by)} says ${seat === 'me' ? 'you' : 'they'} can't lose the game.`, 'warning', '104.3'); }
+        return;
+      }
+    }
     if (seat === 'me') {
       if (state.gameOver) return;
       state.gameOver = true;
@@ -3310,6 +3332,13 @@ const Arena = (() => {
     const per = (k) => p.zones.battlefield.filter(x => !x.faceDown && new RegExp(`\\b${k}\\b`, 'i').test(faceOf(x).typeLine || '')).length;
     return p.zones.battlefield.reduce((s, o) => { if (o.faceDown) return s; const f = fxOf(o); return s + (f ? f.statics.filter(st => st.attackTax || st.attackTaxPer).reduce((a, st) => a + (st.attackTaxPer ? per(st.attackTaxPer) : st.attackTax), 0) : 0); }, 0);
   }
+  // Norn's Annex: Phyrexian symbols owed for each attacker (each is paid with one mana of its color or 2 life, CR 107.4f)
+  function fxAttackTaxPhy(def) {
+    const p = P(def); if (!p) return [];
+    const out = [];
+    p.zones.battlefield.forEach(o => { if (o.faceDown) return; ((fxOf(o) || {}).statics || []).forEach(st => { if (st.attackTaxPhy && st.status === 'auto') out.push(st.attackTaxPhy); }); });
+    return out;
+  }
   // Faeburrow Elder: the number of colors among permanents a player controls
   function fxColorsAmong(seat) {
     const p = P(seat); if (!p) return 0;
@@ -3553,10 +3582,23 @@ const Arena = (() => {
     let byDef = {};
     state.attackers.forEach((def, uid) => { (byDef[def] = byDef[def] || []).push(uid); });
     if (fxOn()) for (const d of Object.keys(byDef)) {
-      const per = fxAttackTax(d); if (!per) continue;
+      const per = fxAttackTax(d); const phy = fxAttackTaxPhy(d); if (!per && !phy.length) continue;
       const total = per * byDef[d].length;
-      const yes = await confirmDialog('Attack tax', `Attacking ${d === 'me' ? 'you' : pname(d)} with ${byDef[d].length} creature${byDef[d].length === 1 ? '' : 's'} costs {${total}}. Pay it? Tap the mana yourself. If you don't, those creatures don't attack.`, `Pay {${total}}`);
-      if (yes) { log(`${pname('me')} paid {${total}} to attack ${pname(d)}.`); continue; }
+      if (phy.length) {
+        const nPhy = phy.length * byDef[d].length;
+        const sym = phy.map(c => `{${c}/P}`).join('');
+        const costTxt = `${total ? `{${total}} and ` : ''}${sym} for each of the ${byDef[d].length} creature${byDef[d].length === 1 ? '' : 's'}`;
+        const v = await ask({ title: 'Attack tax', message: `Attacking ${d === 'me' ? 'you' : pname(d)} costs ${costTxt}. Each {${phy[0]}/P} is paid with {${phy[0]}} or 2 life. Tap any mana yourself. If you cancel, those creatures don't attack.`, fields: [{ key: 'n', type: 'number', label: `How many of the ${nPhy} do you pay with 2 life?`, value: 0, min: 0, max: nPhy }], ok: 'Pay' });
+        if (v) {
+          const lifeN = Math.max(0, Math.min(nPhy, parseInt(v.n, 10) || 0));
+          if (lifeN) changeLife('me', -2 * lifeN, { source: 'attack tax' });
+          log(`${pname('me')} paid ${total ? `{${total}}, ` : ''}${nPhy - lifeN ? `${nPhy - lifeN} white mana` : ''}${nPhy - lifeN && lifeN ? ' and ' : ''}${lifeN ? `${2 * lifeN} life` : ''} to attack ${pname(d)}.`);
+          continue;
+        }
+      } else {
+        const yes = await confirmDialog('Attack tax', `Attacking ${d === 'me' ? 'you' : pname(d)} with ${byDef[d].length} creature${byDef[d].length === 1 ? '' : 's'} costs {${total}}. Pay it? Tap the mana yourself. If you don't, those creatures don't attack.`, `Pay {${total}}`);
+        if (yes) { log(`${pname('me')} paid {${total}} to attack ${pname(d)}.`); continue; }
+      }
       byDef[d].forEach(u => { const c = cardByUid(u); state.attackers.delete(u); if (c && c._atkTapped) { c.tapped = false; c._atkTapped = false; } });
       delete byDef[d];
       log(`${pname('me')} didn't pay, so those creatures don't attack ${pname(d)}.`);
@@ -3912,6 +3954,13 @@ const Arena = (() => {
           const afford = Math.floor(aiManaSources(p).length / tax);
           if (afford < attackers.length) attackers = attackers.slice(0, afford);
           if (attackers.length) { aiTap(p, tax * attackers.length); log(`${pname(seat)} paid {${tax * attackers.length}} to attack.`); }
+        }
+        // Norn's Annex: the computer pays each Phyrexian symbol with 2 life while it stays at 10 or more
+        const phyN = fxOn() ? fxAttackTaxPhy(def).length : 0;
+        if (phyN && attackers.length) {
+          const afford = Math.max(0, Math.floor((p.life - 10) / (2 * phyN)));
+          if (afford < attackers.length) attackers = attackers.slice(0, afford);
+          if (attackers.length) { changeLife(seat, -2 * phyN * attackers.length, { source: 'attack tax' }); log(`${pname(seat)} paid ${2 * phyN * attackers.length} life to attack.`); }
         }
         if (attackers.length) {
           setPhase('declareAttackers');
@@ -5390,6 +5439,8 @@ const Arena = (() => {
   function fxAmountBase(a, ctx) {
     if (a.n != null) return a.n === 'X' ? (ctx.x || 0) : a.n;
     if (a.evMv) return ctx.evMv || 0;
+    // converge (an ability word, CR 207.2c): the colors of mana the caster said they spent
+    if (a.colorsSpent) { const it = cardByUid(ctx.itemUid); return it ? it._convergeN || 0 : 0; }
     if (a.evAmt) return ctx.evAmt || 0;
     if (a.paid) return ctx.paid || 0;
     const cnt = fxCountOf(a, ctx);
@@ -5496,6 +5547,8 @@ const Arena = (() => {
       if (powT != null && !(((effectivePT(c) || {}).power || 0) > powT)) return;
       if (notT.includes(c.uid)) return;
       if (g.enteredTurn && c._etbTurn !== state.turn) return;
+      // Winds of Rath: only creatures with no Aura attached
+      if (g.notEnchanted && Object.values(state.players).some(p2 => p2.zones.battlefield.some(o => o.attachedTo === c.uid && /\baura\b/i.test(faceOf(o).typeLine || o.typeLine || '')))) return;
       const obj = fxObjOf(c, seat, 'battlefield', ctx.controller);
       obj.kws = obj.kws.filter(k => k !== 'hexproof' && k !== 'shroud');     // "each" doesn't target
       if (g.andWalkers && obj.types.isPlaneswalker) { out.push({ kind: 'card', uid: c.uid, seat, zone: 'battlefield' }); return; }
@@ -5604,7 +5657,7 @@ const Arena = (() => {
         if (t.isBattle && c.counters.defense != null) c.counters.defense = Math.max(0, c.counters.defense - n);
         floatNumber(fxNodeOf(o), -n);
         log(`${nm(c)} was dealt ${n} damage.`);
-        fxEvent('dealtDmg', { uid: c.uid, seat: f.seat, n, src: ctx && ctx.srcUid, card: c });
+        fxEvent('dealtDmg', { uid: c.uid, seat: f.seat, n, src: ctx && ctx.srcUid, srcSeat: ctx && ctx.controller, card: c });
         runSBA();
       }
     }
@@ -6341,6 +6394,22 @@ const Arena = (() => {
           if (op.who && op.who.you && !gotD && n > 0) return false;
         }
         return;
+      case 'discardUnless': {
+        // Thirst for Knowledge: discard N cards unless you discard one card of the kind (the player picks, CR 608.2d)
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const n = fxAmount(op.amt, ctx); const hand = P(seat).zones.hand;
+        const has = hand.some(c => fxMatches(c, op.kind));
+        let one = false;
+        if (has && hand.length > 1) {
+          if (fxHuman(seat)) {
+            const v = await ask({ title: `${ctx.srcName}: discard`, message: `Discard ${n} cards, or discard one ${op.kind} card instead.`, fields: [{ key: 'd', type: 'select', label: 'Discard', options: [{ label: `One ${op.kind} card`, value: '1' }, { label: `${n} cards`, value: '0' }], value: '1' }], ok: 'Discard' });
+            one = !v || v.d === '1';
+          } else one = true;
+        } else one = has;
+        if (one) await fxDiscardLocal(seat, 1, false, op.kind);
+        else await fxDiscardLocal(seat, n, false, null);
+        return;
+      }
       case 'gyAllToBf': {
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
         const kind = op.kind === 'permanent' ? null : op.kind;
@@ -7009,7 +7078,7 @@ const Arena = (() => {
         if (op.when === 'extraEnd') state.fxDelayed[state.fxDelayed.length - 1].extraId = ctx.extraId || null;
         if (op.when === 'combatDamageBy') { const pl = fxPlayersOf(fxRef(op.watch, ctx))[0]; state.fxDelayed[state.fxDelayed.length - 1].watchSeat = pl ? pl.seat : null; }
         if (op.when === 'dies' || op.when === 'combatDamage' || op.when === 'ltb') { const w = fxCardsOf(fxRef(op.watch, ctx))[0]; state.fxDelayed[state.fxDelayed.length - 1].watchUid = w ? w.uid : null; }
-        log(`${escapeHtml(ctx.srcName)}: a delayed effect waits for ${{ nextUpkeep: 'the next upkeep', nextEnd: 'the next end step', yourUpkeep: 'your next upkeep', yourEnd: 'your next end step', extraEnd: "the end step of that extra turn", dies: 'that creature to die this turn', ltb: 'that token to leave the battlefield', combatDamage: 'that creature to deal combat damage to a player this turn', endCombat: 'end of combat' }[op.when] || 'later'}.`);
+        log(`${escapeHtml(ctx.srcName)}: a delayed effect waits for ${{ nextUpkeep: 'the next upkeep', nextEnd: 'the next end step', yourUpkeep: 'your next upkeep', yourEnd: 'your next end step', extraEnd: "the end step of that extra turn", dies: 'that creature to die this turn', anyCreatureDies: 'a creature to die this turn', ltb: 'that token to leave the battlefield', combatDamage: 'that creature to deal combat damage to a player this turn', endCombat: 'end of combat' }[op.when] || 'later'}.`);
         return;
       case 'attachedCopyOr': {
         // Springheart Nantuko: pay to copy the creature it's attached to; if no token was made that way, the fallback token instead
@@ -8599,7 +8668,9 @@ const Arena = (() => {
     const reps = fxReplStatics(seat);
     const plus = w === 'treasure' && n > 0 ? reps.reduce((a, r) => a + (r.treasurePlus || 0), 0) : 0;
     // Ojer Taq, Deepest Foundation: creature tokens are tripled (CR 614.1a)
-    const isCr = def && (/creature/i.test(String(def.typeLine || '')) || def.power != null);
+    let isCr = def && (/creature/i.test(String(def.typeLine || '')) || def.power != null);
+    // Divine Visitation: creature tokens become that many of its tokens instead (CR 614.1a)
+    { const as = isCr ? reps.find(r => r.creatureTokenAs) : null; if (as) { def = Object.assign({}, as.creatureTokenAs); isCr = true; } }
     const crMult = isCr ? reps.reduce((m, r) => m * (r.creatureTokenMult || 1), 1) : 1;
     const made = createToken(def, n * fxTokenMult(seat) * crMult + plus, Object.assign({ seat }, opts));
     // Peregrin Took: those tokens plus an additional Food
@@ -8722,6 +8793,16 @@ const Arena = (() => {
       return Math.min(maxN, cols.size);
     }
     const v = await ask({ title: `${name}: sunburst`, message: `How many colors of mana (white, blue, black, red, green) are you spending to cast it? It enters with that many ${kind} counters.`, fields: [{ key: 'n', type: 'number', label: 'Colors spent', value: maxN, min: 0, max: maxN }], ok: 'Cast' });
+    if (!v) return null;
+    return Math.max(0, Math.min(maxN, parseInt(v.n, 10) || 0));
+  }
+  async function fxConvergeAsk(c, seat, name) {
+    const maxN = Math.min(5, Math.max(0, c.cmc || 0));
+    if (!fxHuman(seat)) {
+      const cols = new Set(); P(seat).zones.battlefield.forEach(o => { if (typesOf(o).isLand && !o.tapped) String(o.colorIdentity || o.produces || '').replace(/[^WUBRG]/g, '').split('').forEach(x => cols.add(x)); });
+      return Math.min(maxN, cols.size);
+    }
+    const v = await ask({ title: `${name}: converge`, message: 'How many colors of mana (white, blue, black, red, green) are you spending to cast it?', fields: [{ key: 'n', type: 'number', label: 'Colors spent', value: maxN, min: 0, max: maxN }], ok: 'Cast' });
     if (!v) return null;
     return Math.max(0, Math.min(maxN, parseInt(v.n, 10) || 0));
   }
@@ -9995,6 +10076,9 @@ const Arena = (() => {
     }
     c._sunburstN = 0;
     if (fx && !isSpell && fx.statics.some(st => st.sunburst)) { const n = await fxSunburstAsk(c, seat, extra.srcName); if (n == null) return false; c._sunburstN = n; }
+    // converge (Painful Truths): mana is paid at the table, so the caster says how many colors they're spending
+    c._convergeN = 0;
+    if (fx && isSpell && JSON.stringify(fx.spell || '').includes('"colorsSpent":true')) { const n = await fxConvergeAsk(c, seat, extra.srcName); if (n == null) return false; c._convergeN = n; }
     // blitz: cast it for its blitz cost; it has haste and "when it dies, draw a card", and it's sacrificed at the next end step (CR 702.152)
     // warp: cast it from your hand for its warp cost; it's exiled at the next end step and may be cast from exile on a later turn
     c.warped = false;
@@ -10320,6 +10404,12 @@ const Arena = (() => {
         setTimeout(() => fxAfterStackChange(), 0);
       }
     }
+    // Massacre Girl: "whenever a creature dies this turn" fires for every creature, all turn (CR 603.7c)
+    if (name === 'diesOther' && state.fxDelayed && state.fxDelayed.length && (/creature/i.test(String(data.typeLine || '')) || (data.card && typesOf(data.card).isCreature))) {
+      const fire = state.fxDelayed.filter(d => d.when === 'anyCreatureDies' && d.turn === state.turn && isLocalSeat(d.controller));
+      fire.forEach(d => { const src = cardByUid(d.srcUid) || { uid: d.srcUid, name: d.srcName, colors: '' }; fxPushAbility(src, d.controller, { ops: d.ops, text: d.srcName + ': a creature died this turn', targets: [] }, d.targets, { x: d.x, kindLabel: 'delayed trigger' }); });
+      if (fire.length) setTimeout(() => fxAfterStackChange(), 0);
+    }
     // "when that creature dies this turn, ..." (Malakir Rebirth): a delayed trigger watching one creature (CR 603.7c)
     if (name === 'dies' && data.uid && state.fxDelayed && state.fxDelayed.length) {
       const fire = state.fxDelayed.filter(d => d.when === 'dies' && d.watchUid === data.uid && d.turn === state.turn && isLocalSeat(d.controller));
@@ -10627,6 +10717,8 @@ const Arena = (() => {
       if (!(trig.effect.ops || []).length) return;
     }
     const extra = { evBatch: ev.batchUids || null, evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evNoMana: !!ev.noMana, x: (ev.name === 'etb' || ev.name === 'castSelf') && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, castIS: ev.nIS || 0, evMv: ev.mv || 0, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), evAmt: ev.amt || ev.n || 0, evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: ev.name === 'oppUnblockedYou' ? ev.attSeat || null : trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
+    // Phyrexian Obliterator: "that source's controller"
+    if (ev.name === 'dealtDmg' && ev.srcSeat && P(ev.srcSeat)) extra.caster = ev.srcSeat;
     // a modal trigger chooses its modes as it goes on the stack (CR 700.2b)
     if (trig.effect.modal) {
       const picks = await fxChooseModes(trig.effect.modal, perm, seat, name);
@@ -11162,6 +11254,7 @@ const Arena = (() => {
   // Thassa's Oracle, Laboratory Maniac (CR 104.2a): a player wins, so everyone else loses
   function fxWinGame(seat, by) {
     if (state.gameOver) return;
+    { const stop = fxCantWinBy(seat); if (stop) { advise(`${pname(seat)} would win with ${escapeHtml(by || 'an effect')}, but ${nm(stop)} says ${seat === 'me' ? 'you' : 'they'} can't win the game.`, 'warning', '104.2'); return; } }
     const src = escapeHtml(by || 'An effect');
     if (seat === 'me') {
       Object.entries(state.players).forEach(([s, p]) => {
@@ -11579,7 +11672,7 @@ const Arena = (() => {
         if (t.isPlaneswalker && card.counters.loyalty != null) card.counters.loyalty = Math.max(0, card.counters.loyalty - n);
         if (t.isBattle && card.counters.defense != null) card.counters.defense = Math.max(0, card.counters.defense - n);
         floatNumber(fxNodeOf({ kind: 'card', uid: card.uid }), -n);
-        fxEvent('dealtDmg', { uid: card.uid, seat: 'me', n, card });
+        fxEvent('dealtDmg', { uid: card.uid, seat: 'me', n, srcSeat: slot, card });
         runSBA();
         done(`${n} damage to ${nm(card)}.`);
         return;
@@ -12141,7 +12234,7 @@ const Arena = (() => {
       if (!apply) return n;
       if (k.inf || k.wit) victim.counters['-1/-1'] = (victim.counters['-1/-1'] || 0) + n;
       else { victim.damage = (victim.damage || 0) + n; if (k.dt) victim._deathtouched = true; }
-      if (isLocalSeat(seatOfC(victim))) fxEvent('dealtDmg', { uid: victim.uid, seat: seatOfC(victim), n, src: src.uid, card: victim });
+      if (isLocalSeat(seatOfC(victim))) fxEvent('dealtDmg', { uid: victim.uid, seat: seatOfC(victim), n, src: src.uid, srcSeat: seatOfC(src), card: victim });
       return n;
     };
     const ycd = new Set();

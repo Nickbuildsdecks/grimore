@@ -362,11 +362,16 @@
   function singular(w) { if (w === 'zombies' || w === 'faeries' || w === 'pixies') return w.slice(0, -1); if (/ves$/.test(w)) return w.replace(/ves$/, 'f'); if (/ies$/.test(w)) return w.replace(/ies$/, 'y'); if (/(?:ss|us)$/.test(w)) return w; return w.replace(/s$/, ''); }
   function readGroup(g) {
     g = g.trim();
+    // Massacre Girl: "each creature other than ~" is "each other creature"
+    g = g.replace(/^(each|all) (creatures?|permanents?|artifacts?|lands?)( you control| your opponents control)? other than ~$/, '$1 other $2$3');
     let mm, sub = null, wc = null;
     if ((mm = / with (?:an? )?([+-]1\/[+-]1|\w+) counters? on (?:it|them)$/.exec(g))) { wc = mm[1]; g = g.slice(0, mm.index); }
     let woc = null;
     if ((mm = / without (?:an? )?([+-]1\/[+-]1|\w+) counters? on (?:it|them)$/.exec(g))) { woc = mm[1]; g = g.slice(0, mm.index); }
     let et = false;
+    // Winds of Rath: "all creatures that aren't enchanted"
+    let ne = false;
+    if ((mm = / that (?:aren't|are not) enchanted$/.exec(g))) { ne = true; g = g.slice(0, mm.index); }
     if ((mm = / that entered(?: the battlefield)?(?: under your control)? this turn$/.exec(g))) { et = true; g = g.slice(0, mm.index); }
     if ((mm = /^((?:each|all) )?(other )?([a-z]+) (creatures?(?: you control| you don't control| your opponents control| an opponent controls)?)$/.exec(g)) && !GROUP_NOT_SUB.has(mm[3]) && !/^non/.test(mm[3])) { sub = mm[3]; g = (mm[1] || '') + (mm[2] || '') + mm[4]; }
     // Crux of Fate: "all non-dragon creatures"
@@ -388,8 +393,8 @@
       return grp;
     }
     const grp0 = readGroup0(g);
-    if (grp0 && typeof grp0 === 'object' && grp0.adj) { if (sub) grp0.subtype = sub; if (nsub) grp0.notSubtype = nsub; if (wc) grp0.withCounter = wc; if (woc) grp0.withoutCounter = woc; if (et) grp0.enteredTurn = true; }
-    else if ((sub || nsub || wc || woc || et) && grp0) return null;
+    if (grp0 && typeof grp0 === 'object' && grp0.adj) { if (ne) grp0.notEnchanted = true; if (sub) grp0.subtype = sub; if (nsub) grp0.notSubtype = nsub; if (wc) grp0.withCounter = wc; if (woc) grp0.withoutCounter = woc; if (et) grp0.enteredTurn = true; }
+    else if ((sub || nsub || wc || woc || et || ne) && grp0) return null;
     return grp0;
   }
   function readGroup0(g) {
@@ -484,6 +489,8 @@
     if ((m = /^twice (.+)$/.exec(t))) { const c = readCount(m[1], ctx); return c ? Object.assign({}, c, { mul: (c.mul != null ? c.mul : 1) * 2 }) : null; }
     if (/^(?:~'s|its) power$/.test(t)) return { powerOf: t[0] === '~' || !ctx.last ? { self: true } : ctx.last === 'self' ? { self: true } : { t: +ctx.last.slice(1) } };
     if (/^the number of cards in your hand$/.test(t)) return { hand: true };
+    // converge (Painful Truths): the caster says how many colors of mana they spent, as it's cast
+    if (/^the number of colors of mana spent to cast (?:this spell|~)$/.test(t)) return { colorsSpent: true };
     // The Water Crystal: "the number of cards in your graveyard"
     if ((m = /^the number of (?:(creature|land|artifact|enchantment|instant|sorcery|permanent|instant and sorcery|instant and\/or sorcery|instant or sorcery) )?cards in your graveyard$/.exec(t))) return { gyCards: m[1] ? m[1].split(/ and\/or | and | or /) : true };
     if ((m = /^the number of cards in (their|that player's|target player's|@t\d+'s) hand$/.exec(t))) { const r = m[1] === 'their' || m[1] === "that player's" ? readRef('that player', ctx) : readRef(m[1].replace(/'s$/, ''), ctx); return r ? { handOf: r } : null; }
@@ -1289,6 +1296,12 @@
     [/^copy ~ and (?:you )?may choose (?:a )?new targets? for the copy$/, () => [{ op: 'copySpell', to: { self: true }, newTargets: true }]],
     // Hunter's Insight: "whenever that creature deals combat damage to a player or planeswalker this turn, draw that many cards" (a delayed trigger, CR 603.7)
     [/^whenever (that creature|it|@t\d+) deals combat damage to a player(?: or planeswalker)? this turn, (.+)$/, (m, ctx) => { const w = readRef(m[1], ctx); const sub = w && parseEffect(m[2], null, { evAmt: true }); return sub && sub.status === 'auto' && sub.ops.length && !(sub.targets || []).length ? [{ op: 'delayed', when: 'combatDamage', watch: w, ops: sub.ops }] : null; }],
+    // Phyrexian Obliterator: "that source's controller sacrifices that many permanents of their choice"
+    [/^that source's controller sacrifices that many (permanents|creatures|lands)(?: of their choice)?$/, (m) => [{ op: 'sacrifice', who: { caster: true }, amt: { evAmt: true }, kind: m[1].replace(/s$/, '') }]],
+    // Thirst for Knowledge: "then discard two cards unless you discard an artifact card"
+    [new RegExp(`^(?:then )?discard ${NUM} cards unless you discard (?:a|an) (artifact|creature|land|enchantment|instant|sorcery|nonland) card$`), (m, ctx) => [{ op: 'discardUnless', amt: amount(m[1], ctx), kind: m[2] }]],
+    // Massacre Girl: "whenever a creature dies this turn, each creature other than ~ gets -1/-1 until end of turn" (a delayed trigger, CR 603.7c)
+    [/^whenever a creature dies this turn, (.+)$/, (m, ctx) => { const sub = parseEffect(m[1], null, {}); return sub && sub.status === 'auto' && sub.ops.length && !(sub.targets || []).length ? [{ op: 'delayed', when: 'anyCreatureDies', ops: sub.ops }] : null; }],
     [/^counter (?:that spell|it)$/, (m, ctx) => ctx.castEv ? [{ op: 'counter', to: { ev: true } }] : null],   // Chalice of the Void
     // Thousand-Year Storm: one copy for each other instant and sorcery cast before it this turn
     [/^copy it for each other instant and sorcery spell you've cast before it this turn$/, (m, ctx) => ctx.castEv ? [{ op: 'stormEv', amt: { isBefore: true } }] : null],
@@ -2121,6 +2134,8 @@
     [/^~ becomes blocked$/, () => ({ event: ['blocked'] })],
     // Brash Taunter, Spitemare, Boros Reckoner: "whenever ~ is dealt damage" (the amount is "that much")
     [/^~ is dealt damage$/, () => ({ event: ['dealtDmg'] })],
+    // Phyrexian Obliterator: "whenever a source deals damage to ~" (the source's controller is the one who answers)
+    [/^a source deals damage to ~$/, () => ({ event: ['dealtDmg'] })],
     // morph, megamorph, disguise (CR 702.37, 702.168): "when ~ is turned face up"
     [/^~ is turned face up$/, () => ({ event: ['turnedUp'] })],
     [/^~ deals combat damage to a player(?: or (?:battle|planeswalker))?$/, () => ({ event: ['combatDamagePlayer'] })],
@@ -2425,7 +2440,7 @@
     const m = /^((?:\{[^}]+\}|[+-−]?\d+|[+-]?x|[^:"]){1,120}?):\s*(.+)$/.exec(line);
     if (!m) return null;
     const costText = m[1].trim();
-    if (/^(choose|when|whenever|at|if|as)\b/.test(costText) || !/(\{|^[+-]?\d+$|^[+-]?x$|sacrifice|discard|pay|remove|exile|tap an untapped|^put (?:a|one|two|three) \S+ counters? on ~$)/.test(costText)) return null;
+    if (/^(choose|when|whenever|at|if|as)\b/.test(costText) || !/(\{|^[+-]?\d+$|^[+-]?x$|sacrifice|discard|pay|remove|exile|tap (?:an|a|one|two|three|four|five|x) untapped|^put (?:a|one|two|three) \S+ counters? on ~$)/.test(costText)) return null;
     const cost = parseCost(costText);
     let body = m[2];
     let limit = null;
@@ -2546,6 +2561,12 @@
     }
     // Propaganda, Ghostly Prison (CR 508.1h)
     if ((m = /^creatures can't attack you(?: or planeswalkers you control)? unless their controller pays \{(\d+)\} for each (?:creature they control that's attacking you|of those creatures)$/.exec(line))) return { kind: 'static', text: line, attackTax: +m[1], status: 'auto' };
+    // Platinum Angel, Lich's Mastery, Abyssal Persecutor (CR 104.3, 104.2)
+    if ((m = /^you can't lose the game(?: and your opponents can't win the game)?$/.exec(line))) return { kind: 'static', text: line, cantLose: true, oppCantWin: /opponents can't win/.test(line), status: 'auto' };
+    if (/^your opponents can't win the game$/.test(line)) return { kind: 'static', text: line, oppCantWin: true, status: 'auto' };
+    if (/^your opponents can't lose the game$/.test(line)) return { kind: 'static', text: line, oppCantLose: true, status: 'auto' };
+    // Norn's Annex: a Phyrexian tax ({w/p} is paid with {w} or 2 life) for each attacker
+    if ((m = /^creatures can't attack you(?: or planeswalkers you control)? unless their controller pays \{([wubrg])\/p\} for each (?:creature they control that's attacking you|of those creatures)$/.exec(line))) return { kind: 'static', text: line, attackTaxPhy: m[1].toUpperCase(), status: 'auto' };
     // Mox Diamond (CR 614.1c)
     if (/^if ~ would enter(?: the battlefield)?, you may discard a land card instead\. if you do, put ~ onto the battlefield\. if you don't, put it into its owner's graveyard$/.test(line)) return { kind: 'static', text: line, moxDiamond: true, status: 'auto' };
     // Fierce Guardianship, Deflecting Swat: free when you control a commander (mana is paid by hand)
@@ -2651,6 +2672,12 @@
     // Gisela, Blade of Goldnight: damage to you or your permanents is halved, rounded down (half of it, rounded up, is prevented: CR 615.1)
     if (/^if a source would deal damage to you or a permanent you control, prevent half that damage, rounded up$/.test(line)) return { kind: 'static', text: line, dmgRepl: { halfMine: true }, status: 'auto' };
     // Primal Vigor: every player's tokens and every creature's +1/+1 counters
+    // Divine Visitation: creature tokens are replaced by Angels (CR 614.1a)
+    if ((m = /^if one or more creature tokens would be created under your control, that many (\d+)\/(\d+) (white|blue|black|red|green|colorless) ([a-z]+) creature tokens(?: with ([a-z]+(?:,? and [a-z]+|, [a-z]+)*))? are created instead$/.exec(line))) {
+      const cap = (w) => w[0].toUpperCase() + w.slice(1);
+      const kws = m[5] ? m[5].split(/,? and |, /) : [];
+      return { kind: 'static', text: line, repl: { creatureTokenAs: { name: cap(m[4]), typeLine: 'Token Creature — ' + cap(m[4]), power: +m[1], toughness: +m[2], oracle: kws.length ? cap(kws.join(', ')) : '', colors: { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G', colorless: 'C' }[m[3]] } }, status: 'auto' };
+    }
     if (/^if one or more tokens would be created, twice that many of those tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { tokenMultAll: 2 }, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on a creature, twice that many \+1\/\+1 counters are put on that creature instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneMultAll: 2 }, status: 'auto' };
     if (/^if an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead$/.test(line)) return { kind: 'static', text: line, repl: { counterMult: 2 }, status: 'auto' };
@@ -2964,7 +2991,7 @@
     if ((m = /^~ can't be blocked by creatures with power (\d+) or (less|greater)$/.exec(line))) return { kind: 'static', text: line, self: m[2] === 'less' ? { evadePowMax: +m[1] } : { evadePowMin: +m[1] }, status: 'auto' };
     if ((m = /^~ can't be blocked by (artifact|black|white|blue|red|green|legendary|nontoken) creatures$/.exec(line))) return { kind: 'static', text: line, self: { evadeKind: m[1] }, status: 'auto' };
     if (/^if you tap a permanent for mana, it produces (?:twice|three times) as much of that mana instead$|^for each \{[wubrg]\} in a cost, you may pay 2 life rather than pay that mana$|^(?:nonartifact |noncreature |creature |artifact )?spells you cast have (?:improvise|convoke|delve|affinity for artifacts)$|^activated abilities of (?:creatures|artifacts|lands|permanents|planeswalkers|[a-z]+s) you control cost \{\d+\} less to activate(?:\. this effect can't reduce the mana in that cost to less than one mana)?$/.test(line)) return { kind: 'static', text: line, status: 'none' };
-    if (/^(?:~|this spell) costs \{|^spells? .* cost \{|^each spell you cast that's .* costs \{\d+\} (?:less|more) to cast$|^equipment you control have equip \{0\} as long as you control three or more artifacts$|^(?:[a-z]+ )+spells?(?: [a-z0-9 ]+?)? cost \{\d+\} (?:less|more)|^as an additional cost to cast (?:this spell|~)|^you may cast spells from your hand without paying their mana costs$|^~ can't be countered$|^this spell can't be countered$|^you may cast ~ |^flash$/.test(line)) {
+    if (/^(?:~|this spell) costs \{|^spells? .* cost \{|^spells cost \{\d+\} (?:less|more) to cast$|^each spell costs \{\d+\} more to cast except during its controller's turn$|^each spell you cast that's .* costs \{\d+\} (?:less|more) to cast$|^equipment you control have equip \{0\} as long as you control three or more artifacts$|^(?:[a-z]+ )+spells?(?: [a-z0-9 ]+?)? cost \{\d+\} (?:less|more)|^as an additional cost to cast (?:this spell|~)|^you may cast spells from your hand without paying their mana costs$|^~ can't be countered$|^this spell can't be countered$|^you may cast ~ |^flash$/.test(line)) {
       // cost changes and casting permissions: nothing for the table to enforce (mana is paid by tapping)
       if (/^as an additional cost to cast/.test(line)) {
         const add = /additional cost to cast (?:this spell|~), (.+)$/.exec(line);
