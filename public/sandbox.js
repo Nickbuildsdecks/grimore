@@ -5272,6 +5272,13 @@ const Arena = (() => {
     const me = P(ctx.controller);
     if (a.count) return a.count.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).length + (g.each === 'opponent' || g.each === 'player' ? fxGroup(g, ctx).length : 0), 0);
     if (a.hand) return me ? me.zones.hand.length : 0;
+    // Arachnogenesis: creatures attacking this player right now
+    if (a.attackingYou) {
+      const seat = ctx.controller; let n = 0;
+      if (state.incoming && Array.isArray(state.incoming.attackers)) n += state.incoming.attackers.filter(u => { const tg = state.incoming.targets && state.incoming.targets[u]; return !tg || tg === seat || (seat === 'me' && tg === 'me'); }).length;
+      Object.entries(state.players).forEach(([k, q]) => { if (k === seat) return; (q.attacking || []).forEach(x => { if (x.target === seat && !(state.incoming && state.incoming.attackers.includes(x.uid))) n++; }); });
+      return n;
+    }
     if (a.sharesTypeAttacking) {
       // other attacking creatures that share a creature type with the one this is about (changelings share every type)
       const c = cardByUid(ctx.evUid); if (!c) return 0;
@@ -7676,10 +7683,29 @@ const Arena = (() => {
         log(`${ctx.srcName}: all combat damage that would be dealt to ${pname(ctx.controller) === 'You' ? 'you' : pname(ctx.controller)} this turn will be prevented.`);
         return;
       case 'fog':
-        state.fogTurn = state.turn;
-        Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'fog' }); });
-        log(`${escapeHtml(ctx.srcName)}: all combat damage is prevented this turn.`);
+        { const had = state.fogTurn === state.turn && !(state.fogExcept && state.fogExcept.turn === state.turn);
+          state.fogTurn = state.turn;
+          if (!op.except) state.fogExcept = null; else if (!had) state.fogExcept = { turn: state.turn, sub: String(op.except).toLowerCase() }; }
+        Object.values(state.players).forEach(pl => { if (pl.isRemote && pl.mpSeat != null) mpSend('fx', { to: pl.mpSeat, op: 'fog', ex: op.except || undefined }); });
+        log(`${escapeHtml(ctx.srcName)}: all combat damage${op.except ? ' from non-' + escapeHtml(op.except) + ' creatures' : ''} is prevented this turn.`);
         return;
+      case 'predation': {
+        // Ezuri's Predation: a token for each creature the opponents control, then each token fights a different one of them
+        const seat = ctx.controller;
+        const foes = []; state.seats.forEach(k => { if (k === seat || !P(k) || P(k).eliminated) return; P(k).zones.battlefield.forEach(c => { if (typesOf(c).isCreature) foes.push(c.uid); }); });
+        if (!foes.length) { log(`${escapeHtml(ctx.srcName)}: the opponents control no creatures.`); return; }
+        const made = fxMakeTokens(op.def, foes.length, seat) || [];
+        const toks = (Array.isArray(made) ? made : []).map(x => typeof x === 'string' ? cardByUid(x) : x).filter(Boolean);
+        toks.forEach((t, i) => {
+          const fu = foes[i]; const foe = fu && cardByUid(fu); const ff = foe && findCard(fu); const tf = findCard(t.uid);
+          if (!foe || !ff || ff.zone !== 'battlefield' || !tf || tf.zone !== 'battlefield') return;
+          const pt = Math.max(0, (effectivePT(t) || { power: 0 }).power), pf = Math.max(0, (effectivePT(foe) || { power: 0 }).power);
+          fxDamage({ kind: 'card', uid: fu }, pt, Object.assign({}, ctx, { srcUid: t.uid }), typesOf(t));
+          fxDamage({ kind: 'card', uid: t.uid }, pf, Object.assign({}, ctx, { srcUid: fu, controller: ff.seat }), typesOf(foe));
+          log(`${nm(t)} fought ${nm(foe)}.`);
+        });
+        return;
+      }
       case 'revealTop': {
         for (const pl of fxPlayersOf(fxRef(op.who, ctx))) {
           if (!isLocalSeat(pl.seat)) { fxRemote(pl, 'revealTop', { land: op.ifLand ? 1 : 0, by: ctx.srcName }); continue; }
@@ -10910,7 +10936,7 @@ const Arena = (() => {
         confirmDialog(`${who}'s ${by}`, `Pay {${n}}? If you don't, ${by} takes effect.`, `Pay {${n}}`).then(paid => { if (paid) log(`You paid {${n}} for ${by}. Tap that much mana.`); reply(!!paid); });
         return;
       }
-      case 'fog': state.fogTurn = state.turn; done('prevented all combat damage this turn.'); return;
+      case 'fog': { const had = state.fogTurn === state.turn && !(state.fogExcept && state.fogExcept.turn === state.turn); state.fogTurn = state.turn; if (!d.ex) state.fogExcept = null; else if (!had) state.fogExcept = { turn: state.turn, sub: String(d.ex).toLowerCase().replace(/[^a-z]/g, '').slice(0, 30) }; } done(`prevented all combat damage${d.ex ? ' from non-' + escapeHtml(String(d.ex).slice(0, 30)) + ' creatures' : ''} this turn.`); return;
       case 'noPrev': state.fxNoPrevTurn = state.turn; done("made damage unpreventable this turn."); return;
       case 'groundNoBlock': state.groundNoBlockTurn = state.turn; done("made creatures without flying unable to block this turn."); return;
       case 'silence': state.fxSilence = { turn: state.turn, seat: slot, name: str(d.by, 80) || 'Silence', nonCreature: !!d.nc }; done(`you can't cast ${d.nc ? 'noncreature ' : ''}spells this turn.`); return;
@@ -11355,13 +11381,17 @@ const Arena = (() => {
     const blockerSeat = (b) => { const f = findCard(b.uid); return f ? f.seat : null; };
 
     // one point of combat damage from src to a creature (both halves agree on the copy)
-    const fog = state.fogTurn === state.turn && state.fxNoPrevTurn !== state.turn;
-    if (fog) lines.push('combat damage is prevented this turn');
+    const fog0 = state.fogTurn === state.turn && state.fxNoPrevTurn !== state.turn;
+    const fogEx = fog0 && state.fogExcept && state.fogExcept.turn === state.turn ? state.fogExcept.sub : null;
+    // Arachnogenesis: creatures of the excepted type still deal combat damage
+    const fogged = (src) => fog0 && !(fogEx && src && (() => { const subs = fxCreatureSubs(src); return subs === '*' || subs.has(fogEx); })());
+    const fog = fog0 && !fogEx;
+    if (fog0) lines.push(fogEx ? `combat damage from non-${fogEx} creatures is prevented this turn` : 'combat damage is prevented this turn');
     // Maze of Ith: this creature neither deals nor is dealt combat damage this turn
     const noCD = (c) => !!c && ((c.eotFlags && c.eotFlags.noCombatDmg) || c._noCD === state.turn || (c.kwWire && c.kwWire.includes('nocombatdmg')));
     const seatOfC = (c) => { const f = c && findCard(c.uid); return f ? f.seat : null; };
     const hitCreature = (src, k, victim, n, apply) => {
-      if (n <= 0 || fog) return false;
+      if (n <= 0 || fogged(src)) return false;
       n = fxDmgRepl(n, src, seatOfC(src), seatOfC(victim), true);
       if (isLocalSeat(seatOfC(victim))) { n -= fxShield(victim, n, apply); if (n <= 0) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; } }
       if (noCD(src) || noCD(victim)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; }
@@ -11376,7 +11406,7 @@ const Arena = (() => {
     };
     const ycd = new Set();
     const hitPlayer = (a, k, def, n) => {
-      if (n <= 0 || !P(def) || fog) return;
+      if (n <= 0 || !P(def) || fogged(a)) return;
       const fy = P(def).fogYou;
       if (fy && fy.turn === state.turn && state.fxNoPrevTurn !== state.turn) {
         lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`);

@@ -445,6 +445,7 @@
     if (/^that spell's mana value$/.test(t)) return { evMv: true };
     if ((m = /^the number of ([+-]1\/[+-]1|\w+) counters on ~$/.exec(t))) return { countersOn: m[1] };
     if (/^the number of opponents you have$/.test(t)) return { opponents: true };
+    if (/^the number of creatures attacking you$/.test(t)) return { attackingYou: true };   // Arachnogenesis
     if (/^the number of (?:creatures|permanents|nonland permanents) destroyed this way$/.test(t)) return { destroyedN: true };
     if (/^the number of basic land types among lands you control$/.test(t)) return { domain: true };
     if ((m = /^your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))?$/.exec(t))) return { devotion: COLORS[m[1]] + (m[2] ? COLORS[m[2]] : '') };
@@ -1182,6 +1183,9 @@
     // Deflecting Palm, Circles of Protection: a one-time shield against one source the player picks (CR 615.7)
     [/^the next time an? (?:(white|blue|black|red|green|artifact) )?source of your choice would deal damage to you this turn, prevent that damage$/, (m) => [{ op: 'palmShield', color: m[1] || null }]],
     [/^prevent all combat damage that would be dealt this turn$/, () => [{ op: 'fog' }]],
+    // Arachnogenesis: creatures of one type still deal combat damage
+    [/^prevent all combat damage that would be dealt this turn by non-([a-z]+) creatures$/, (m) => [{ op: 'fog', except: m[1] }]],
+    [/^predation (create .+)$/, (m) => { const sub = parseEffect(m[1], null, {}); const tk = sub && sub.ops.length === 1 && !sub.unparsed.length && sub.ops[0].op === 'tokens' && sub.ops[0].amt && sub.ops[0].amt.n === 1 ? sub.ops[0] : null; return tk ? [{ op: 'predation', def: tk.def }] : null; }],
     [/^prevent all combat damage that would be dealt to you this turn$/, () => [{ op: 'fogYou' }]],
     // Snapcaster Mage: "@t gains flashback until end of turn. the flashback cost is equal to its mana cost"
     [/^(@t\d+) gains flashback until end of turn$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'grantFlashback', to: r }] : null; }],
@@ -1450,6 +1454,8 @@
     // Tempt with Discovery (tempting offer, CR 702 none: just its text)
     if (/^(?:tempting offer [—-] )?search your library for an? (land|creature|artifact|enchantment) card and put it onto the battlefield\. each opponent may search their library for an? \1 card and put it onto the battlefield\. for each opponent who searches a library this way, search your library for an? \1 card and put it onto the battlefield\. then each player who searched a library this way shuffles$/.test(whole)) sents.splice(0, sents.length, 'tempt-search ' + /for an? ([a-z]+) card/.exec(whole)[1]);
     if (/^you may sacrifice an artifact, creature, enchantment, land, or planeswalker\. if you do, each opponent may sacrifice a permanent (?:of their choice |they control )?that shares a card type with it\. for each opponent who doesn't, that player loses 2 life and you draw a card$/.test(whole)) sents.splice(0, sents.length, 'braids');
+    // Ezuri's Predation: one token for each creature the opponents control, and each token fights a different one of them
+    { const ez = /^for each creature (?:your opponents control|an opponent controls), (create an? [^.]+? creature token)\. each of those tokens fights a different one of those creatures$/.exec(whole); if (ez) sents.splice(0, sents.length, 'predation ' + ez[1]); }
     // Torment of Hailfire: one repeated choice for each opponent
     { const tm = /^repeat the following process x times\. each opponent loses (\d+) life unless that player sacrifices a nonland permanent(?: of their choice)? or discards a card$/.exec(whole); if (tm) sents.splice(0, sents.length, 'punish x ' + tm[1]); }
     // Dauthi Voidwalker: in a live game the card sits on its owner's screen, so that case is by hand
