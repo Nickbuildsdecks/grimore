@@ -556,6 +556,10 @@
     if ((m = /^the number of (creatures|artifacts|lands|enchantments|permanents) those (?:opponents|players) control$/.exec(t))) return { tgtPlayersPerms: m[1].replace(/s$/, '') };
     // Spymaster's Vault: creatures that died this turn, on any side (CR 700.4)
     if (/^the number of creatures that died this turn$/.test(t)) return { diedN: true };
+    // Kutzil's Flanker: "for each creature that left the battlefield under your control this turn"
+    if (/^(?:the number of )?creatures? that left the battlefield under your control this turn$/.test(t)) return { leftCrYou: true };
+    // Skemfar Shadowsage: "the greatest number of creatures you control that have a creature type in common"
+    if (/^the greatest number of creatures you control that have a creature type in common$/.test(t)) return { sharedTypeMax: true };
     if (/^the number of creatures attacking you$/.test(t)) return { attackingYou: true };   // Arachnogenesis
     if (/^the number of (?:creatures|permanents|nonland permanents) destroyed this way$/.test(t)) return { destroyedN: true };
     if (/^the number of basic land types among lands you control$/.test(t)) return { domain: true };
@@ -583,6 +587,7 @@
     // Chromatic Orrery: "draw a card for each color among permanents you control"
     if (/^color among permanents you control$/.test(t)) return { colorsAmong: true };
     if (/^creature that died this turn$/.test(t)) return { diedN: true };
+    if (/^creature that left the battlefield under your control this turn$/.test(t)) return { leftCrYou: true };
     // Fumigate: "you gain 1 life for each creature destroyed this way"
     if (/^(?:creature|permanent|nonland permanent|artifact|land) destroyed this way$/.test(t)) return { destroyedN: true };
     // Blood Money: "for each nontoken creature destroyed this way"
@@ -1079,7 +1084,7 @@
     // Druid Class: "target land you control becomes a creature with haste and 'this creature's power and toughness are each equal to the number of lands you control.' it's still a land" (no duration: until it leaves, CR 611.2a)
     [/^(@t\d+) becomes a creature with haste and "~'s power and toughness are each equal to the number of lands you control\.?"\.? it's still a land$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'animatePerm', to, p: 0, t: 0, artifact: false, landsPT: true }] : null; }],
     // Sword of Truth and Justice: "put a +1/+1 counter on a creature you control" (chosen as it resolves, not targeted)
-    [/^put an? ([+\-]1\/[+\-]1) counter on a creature you control$/, (m) => [{ op: 'counterOwn', kind: m[1], among: 'creature' }]],
+    [/^put an? ([+\-]1\/[+\-]1|shield|stun|indestructible|deathtouch|flying|lifelink|trample|vigilance|menace|reach|first strike|hexproof) counter on a creature you control$/, (m) => [{ op: 'counterOwn', kind: m[1], among: 'creature' }]],
     // Mirror Entity: "until end of turn, creatures you control have base power and toughness X/X"
     [/^(?:until end of turn, )?creatures you control have base pt (x|\d+)\/(x|\d+)(?: until end of turn)?$/, (m, ctx) => m[1] === m[2] ? [{ op: 'basePTAll', amt: amount(m[1], ctx) }] : null],
     [/^(you|@t\d+|each opponent|each player|that player) mills? that many cards$/, (m, ctx) => { if (!ctx.evAmt) return null; const w = readRef(m[1], ctx); return w ? [{ op: 'mill', who: w, amt: { evAmt: true } }] : null; }],
@@ -1455,6 +1460,10 @@
     [/^(?:you may )?move any number of \+1\/\+1 counters from ~ onto other creatures$/, () => [{ op: 'spreadCounters', kind: '+1/+1' }]],
     [/^pact pay ((?:\{[^}]+\})+)$/, (m) => [{ op: 'delayed', when: 'yourUpkeep', ops: [{ op: 'payOrLose', mana: m[1].toUpperCase() }] }]],
     // bounce lands: "return a land you control to its owner's hand" (no target)
+    // the Invasion Lairs: "return a non-Lair land you control to its owner's hand"
+    [/^return an? non-?([a-z]+) land you control to its owner's hand$/, (m) => [{ op: 'returnOwn', kind: 'non' + m[1] + ' land' }]],
+    // Public Thoroughfare: "tap an untapped artifact or land you control" (not targeted)
+    [/^tap (an?|another) untapped ((?:artifact|creature|land|enchantment)(?: or (?:artifact|creature|land|enchantment))?) you control$/, (m) => [Object.assign({ op: 'tapOwn', kind: m[2] }, m[1] === 'another' ? { other: true } : {})]],
     [/^return (a|an|another) (untapped )?(land|creature|artifact|enchantment|permanent|nonland permanent|plains|island|swamp|mountain|forest) you control to its owner's hand$/, (m) => [Object.assign({ op: 'returnOwn', kind: m[3] }, m[2] ? { untapped: true } : {}, m[1] === 'another' ? { other: true } : {})]],
     // Eerie Ultimatum
     // Malcolm, Alluring Scoundrel: the card discarded by this same ability
@@ -2721,6 +2730,7 @@
     // City of Traitors: playing a land, not other ways of putting one onto the battlefield (CR 305.1)
     [/^you play (a|another) land$/, (m) => ({ event: ['landPlayed'], filter: { other: m[1] === 'another' } })],
     [/^an opponent plays a land$/, () => ({ event: ['landPlayed'], filter: { opp: true } })],
+    [/^a player plays a land$/, () => ({ event: ['landPlayed'], filter: { anyP: true } })],   // Horn of Greed
     [/^a player sacrifices (?:a|another) permanent$/, () => ({ event: ['sacrifice'] })],
     // It That Betrays: "whenever an opponent sacrifices a nontoken permanent"
     // Tergrid, God of Fright
@@ -2841,7 +2851,7 @@
     if (!trig) { const em = /^~ enters(?: the battlefield)? and whenever (.+)$/.exec(cond); if (em) { let t2 = null; for (const [re, fn] of TRIGGERS) { const mm = re.exec(em[1]); if (mm) { t2 = fn(mm); if (t2) break; } } if (t2 && t2.event && !t2.event.includes('etb')) trig = Object.assign({}, t2, { event: ['etb'].concat(t2.event) }); } }
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); if (trig) break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
-    const hint = trig.filter && trig.filter.oppAttacker ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('oppUnblockedYou') || (trig.filter && trig.filter.otherNotYou) ? { thatPlayer: 'caster' } : trig.event.includes('untapped') && !(trig.filter && trig.filter.self) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') || (trig.event.length === 1 && trig.event[0] === 'targeted') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('srcDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? Object.assign({ thatPlayer: 'damagedPlayer', defending: true, evAmt: true }, trig.anyMine && !trig.batch ? { last: 'ev' } : {}) : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
+    const hint = trig.filter && trig.filter.oppAttacker ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('oppUnblockedYou') || (trig.filter && trig.filter.otherNotYou) ? { thatPlayer: 'caster' } : trig.event.includes('untapped') && !(trig.filter && trig.filter.self) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('landPlayed') && trig.filter && trig.filter.anyP ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') || (trig.event.length === 1 && trig.event[0] === 'targeted') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('srcDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? Object.assign({ thatPlayer: 'damagedPlayer', defending: true, evAmt: true }, trig.anyMine && !trig.batch ? { last: 'ev' } : {}) : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "do this only once each turn": the choice is checked as it resolves, so a turn's first yes uses it up
@@ -3041,6 +3051,8 @@
     // Sting, the Glinting Dagger: "equipped creature has first strike as long as it's blocking or blocked by a goblin or orc"
     { const m = /^(?:enchanted|equipped) creature has ([a-z ]+?) as long as it's blocking or blocked by an? ([a-z]+)(?: or (?:an? )?([a-z]+))?$/.exec(line); if (m) { const kws = kwSplit(m[1]); return { kind: 'static', text: line, buff: { who: 'attached', p: 0, t: 0, kws, vsSub: [m[2], m[3]].filter(Boolean) }, status: kws.length ? 'auto' : 'manual' }; } }
     // "as long as X, Y", "Y as long as X", "during your turn, Y" (CR 611.3a): Y applies only while X is true
+    // Paradise Druid: "~ has hexproof as long as it's untapped" reads as "as long as ~ is untapped, ~ has hexproof"
+    { const lt = /^(~ (?:has|gets) .+?) as long as it's (untapped|tapped)$/.exec(line); if (lt) line = `as long as ~ is ${lt[2]}, ${lt[1]}`; }
     // "~ has first strike during your turn" (Razorkin Needlehead) reads the same as "during your turn, ~ has first strike"
     const dyt = /^(.+?) during (your|each opponent's|an opponent's) turn$/.exec(line);
     if (dyt && /^(?:~|creatures you control|other creatures you control|[a-z ]+ you control) (?:has|have|gets?) /.test(dyt[1])) line = (dyt[2] === 'your' ? 'during your turn, ' : "as long as it's not your turn, ") + dyt[1];
