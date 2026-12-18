@@ -8159,7 +8159,9 @@ const Arena = (() => {
     }
     return all;
   }
-  function fxTokenMult(seat) { return fxReplStatics(seat).reduce((m, r) => m * (r.tokenMult || 1), 1); }
+  // replacement statics that reach every player (Primal Vigor)
+  function fxReplStaticsAll() { const out = []; (state.seats || []).forEach(k => { if (P(k) && !P(k).eliminated) fxReplStatics(k).forEach(r => out.push(r)); }); return out; }
+  function fxTokenMult(seat) { return fxReplStatics(seat).reduce((m, r) => m * (r.tokenMult || 1), 1) * fxReplStaticsAll().reduce((m, r) => m * (r.tokenMultAll || 1), 1); }
   function fxCounterAmount(c, kind, n) {
     const f = findCard(c.uid); if (!f || f.zone !== 'battlefield' || n <= 0) return n;
     const reps = fxReplStatics(f.seat);
@@ -8167,6 +8169,7 @@ const Arena = (() => {
     const isArt = /artifact/i.test(faceOf(c).typeLine || c.typeLine || '');
     if (kind === '+1/+1') reps.forEach(r => { if (r.plusOneAdd && (isCr || r.perm || (r.artCr && isArt))) n += r.plusOneAdd; });   // Kami of Whispered Hopes: any permanent
     if (kind === '+1/+1' && isCr) reps.forEach(r => { if (r.plusOneMult) n *= r.plusOneMult; });
+    if (kind === '+1/+1' && isCr) fxReplStaticsAll().forEach(r => { if (r.plusOneMultAll) n *= r.plusOneMultAll; });
     reps.forEach(r => { if (r.counterMult) n *= r.counterMult; });
     // Innkeeper's Talent: counters its controller puts, on any permanent
     if (fxPutBy && P(fxPutBy)) fxReplStatics(fxPutBy).forEach(r => { if (r.counterMultYou) n *= r.counterMultYou; });
@@ -9850,13 +9853,20 @@ const Arena = (() => {
         if (f.firstEachTurn) { const first = !(perm._tgtYou && perm._tgtYou.turn === state.turn && perm._tgtYou.ev !== ev); if (!perm._tgtYou || perm._tgtYou.turn !== state.turn) perm._tgtYou = { turn: state.turn, ev }; return first && perm._tgtYou.ev === ev; }
         return true;
       }
-      case 'youAttack': if (f.cursed) return !!perm.enchantedPlayer && ((ev.atSeat || {})[perm.enchantedPlayer] || 0) > 0; if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; return ev.seat === seat;
+      case 'youAttack': if (f.anyone) return true; if (f.cursed) return !!perm.enchantedPlayer && ((ev.atSeat || {})[perm.enchantedPlayer] || 0) > 0; if (f.opp) return ev.seat !== seat && ((ev.atSeat || {})[seat] || 0) >= (f.atMin || 1); if (f.alone && !ev.alone) return false; return ev.seat === seat;
       case 'draw': if (f.nth != null && ev.nth !== f.nth) return false; return ev.seat === seat;
       case 'lifeGain': case 'discard': case 'cycle': case 'ringTempts': case 'dungeonDone': case 'initiativeTaken': case 'manifestDread': return ev.seat === seat;
       case 'lifeLoss': return f.opp ? ev.seat !== seat : ev.seat === seat;
       case 'landPlayed': return f.opp ? ev.seat !== seat : (ev.seat === seat && !(f.other && ev.uid === perm.uid));
       case 'sacrifice': if (f.token && !ev.isToken) return false; if (f.sacKind && f.sacKind !== 'permanent' && !new RegExp('\\b' + f.sacKind + '\\b').test(ev.sk || '')) return false; return f.mine ? ev.seat === seat : true;
       case 'oppSearch': return ev.seat !== seat;
+      case 'oppDiscard': {
+        if (ev.seat === seat) return false;
+        if (!f.dType) return true;
+        const c = ev.uid ? cardByUid(ev.uid) : null; const t = c ? typesOf(c) : null;
+        const cr = t ? !!t.isCreature : !!ev.cr, ld = t ? !!t.isLand : !!ev.ld;
+        return f.dType === 'creature' ? cr : f.dType === 'land' ? ld : f.dType === 'nonland' ? !ld : f.dType === 'noncreature' ? !cr : (!cr && !ld);
+      }
       case 'oppDraw': if (f.nth != null && ev.nth !== f.nth) return false; if (f.notFirstDraw && ev.firstDS) return false; return ev.seat !== seat;
       case 'upkeep': case 'endStep': case 'beginCombat': case 'main1': case 'main2': case 'drawStep':
         if (trig.cursedActive) return !!perm.enchantedPlayer && ev.active === perm.enchantedPlayer;
@@ -10449,7 +10459,9 @@ const Arena = (() => {
   function fxCage(kind) { const h = fxStaticsWhere(st => !!st[kind])[0]; return h ? h.card.name : null; }
   // a discard, from any cause, for "whenever you discard a card" (Necropotence, Drake Haven)
   function fxDiscarded(seat, uids) {
-    (uids || []).forEach(u => fxEvent('discard', { seat, uid: u }));
+    (uids || []).forEach(u => { fxEvent('discard', { seat, uid: u }); fxEvent('oppDiscard', { seat, uid: u }); });
+    // the other players' permanents watch for it too (Waste Not)
+    if (seat === 'me' && state.mode === 'mp' && typeof fxOn === 'function' && fxOn() && (uids || []).length) mpSend('fx', { op: 'discarded', k: (uids || []).slice(0, 20).map(u => { const c = cardByUid(u); const t = c ? typesOf(c) : {}; return (t.isCreature ? 'c' : '') + (t.isLand ? 'l' : ''); }) });
     // madness (CR 702.35): the discarded card is exiled instead, and a trigger lets its owner cast it for its madness cost
     if (!fxOn() || !isLocalSeat(seat)) return;
     (uids || []).forEach(u => {
@@ -10826,6 +10838,10 @@ const Arena = (() => {
     if (d.op === 'hexFrom') {
       // Veil of Summer on their side: they and their permanents have hexproof from these colors this turn (CR 702.11d)
       if (P(slot)) P(slot).hexFrom = { turn: state.turn, colors: str(d.c, 5).replace(/[^WUBRG]/g, ''), all: !!d.a };
+      return;
+    }
+    if (d.op === 'discarded') {
+      (Array.isArray(d.k) ? d.k.slice(0, 20) : []).forEach(k => { k = String(k || ''); fxEvent('oppDiscard', { seat: slot, cr: k.includes('c'), ld: k.includes('l') }); });
       return;
     }
     if (d.op === 'drew') {
@@ -11666,6 +11682,8 @@ const Arena = (() => {
     const targets = Object.fromEntries(attackers.map(u => [u, 'me']));
     state.blocks.clear(); state.pendingBlocker = null;
     state.incoming = { seat: slot, attackers, targets };
+    // "whenever an opponent attacks you", Duelist's Heritage: this player's own permanents see the attack (CR 508.3)
+    if (typeof fxOn === 'function' && fxOn()) { fxEvent('youAttack', { seat: slot, alone: attackers.length === 1 ? attackers[0] : null, atSeat: { me: attackers.length } }); await fxSettle(); }
     state.phase = 'declareBlockers';
     playAudioSound('combat_hit');
     toast(`${escapeHtml(P(slot).name)} is attacking you with ${attackers.length} creature${attackers.length === 1 ? '' : 's'}! Assign blockers, then confirm.`, 'warn', '509.1');

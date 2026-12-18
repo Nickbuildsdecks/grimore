@@ -100,6 +100,7 @@
       names.sort((a, b) => b.length - a.length).forEach(n => { t = t.replace(new RegExp(`(^|[^\\w])${escRe(n)}(?![\\w])`, 'g'), '$1~'); });
     }
     t = t.toLowerCase().replace(/\bnon-human\b/g, 'nonhuman');
+    t = t.replace(/\bdiscards a noncreature, nonland card\b/g, 'discards a noncreature nonland card');   // Waste Not: keep the trigger's condition whole
     t = t.replace(/\bthis (creature|spell|artifact|enchantment|land|permanent|equipment|aura|vehicle|planeswalker|card|battle|saga|class|siege|token|case|room|attraction|contraption|spacecraft|planet)\b/g, '~');
     return t.split('\n').map(s => s.trim().replace(/\s+\./g, '.')).filter(Boolean);
   }
@@ -1947,6 +1948,8 @@
     [/^you cycle (?:a|another) card$/, () => ({ event: ['cycle'] })],
     [/^you cycle ~$/, () => ({ event: ['cycleSelf'] })],
     [/^an opponent draws a card$/, () => ({ event: ['oppDraw'] })],
+    // Waste Not, Megrim-style: what kind of card an opponent discarded
+    [/^an opponent discards (?:a|one or more) (creature|land|noncreature nonland|nonland|noncreature)? ?cards?$/, (m) => ({ event: ['oppDiscard'], filter: m[1] ? { dType: m[1] } : {} })],
     [/^the ring tempts you$/, () => ({ event: ['ringTempts'] })],
     [/^you complete a dungeon$/, () => ({ event: ['dungeonDone'] })],
     [/^you manifest dread$/, () => ({ event: ['manifestDread'] })],
@@ -1965,6 +1968,8 @@
     [/^you draw your (second|third) card each turn$/, (m) => ({ event: ['draw'], filter: { nth: m[1] === 'second' ? 2 : 3 } })],
     [/^a player draws a card$/, () => ({ event: ['draw', 'oppDraw'] })],
     [/^you attack$/, () => ({ event: ['youAttack'] })],
+    // Duelist's Heritage: any player's attack
+    [/^one or more creatures attack$/, () => ({ event: ['youAttack'], filter: { anyone: true } })],
     [/^~ attacks with another creature with greater power$/, () => ({ event: ['attack'], filter: { withGreater: true } })],
     // Mangara, the Diplomat: "if two or more of those creatures are attacking you and/or planeswalkers you control"
     [/^an opponent attacks you with (two|three) or more creatures$/, (m) => ({ event: ['youAttack'], filter: { opp: true, atMin: m[1] === 'three' ? 3 : 2 } })],
@@ -2282,6 +2287,9 @@
       if (m[6]) r.add = +m[6]; else r.mul = /^double/.test(m[5]) ? 2 : 3;
       return { kind: 'static', text: line, dmgRepl: r, status: 'auto' };
     }
+    // Primal Vigor: every player's tokens and every creature's +1/+1 counters
+    if (/^if one or more tokens would be created, twice that many of those tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { tokenMultAll: 2 }, status: 'auto' };
+    if (/^if one or more \+1\/\+1 counters would be put on a creature, twice that many \+1\/\+1 counters are put on that creature instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneMultAll: 2 }, status: 'auto' };
     if (/^if an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead$/.test(line)) return { kind: 'static', text: line, repl: { counterMult: 2 }, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on an artifact or creature you control, that many plus one \+1\/\+1 counters are put on (?:it|that permanent) instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneAdd: 1, artCr: true }, status: 'auto' };   // Ozolith
     if (/^if one or more \+1\/\+1 counters would be put on a (?:creature|permanent) you control, that many plus one \+1\/\+1 counters are put on (?:it|that (?:creature|permanent)) instead$/.test(line)) return { kind: 'static', text: line, repl: /a permanent you control/.test(line) ? { plusOneAdd: 1, perm: true } : { plusOneAdd: 1 }, status: 'auto' };
