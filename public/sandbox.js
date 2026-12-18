@@ -6376,6 +6376,23 @@ const Arena = (() => {
         if (op.when === 'dies') { const w = fxCardsOf(fxRef(op.watch, ctx))[0]; state.fxDelayed[state.fxDelayed.length - 1].watchUid = w ? w.uid : null; }
         log(`${escapeHtml(ctx.srcName)}: a delayed effect waits for ${{ nextUpkeep: 'the next upkeep', nextEnd: 'the next end step', yourUpkeep: 'your next upkeep', yourEnd: 'your next end step', dies: 'that creature to die this turn' }[op.when] || 'later'}.`);
         return;
+      case 'oppMayDraw': {
+        // Combustible Gearhulk: the opponent chooses; a "no" mills the caster and burns the opponent for the total mana value
+        const o = fxPlayersOf(fxRef(op.who, ctx))[0]; if (!o || !P(o.seat)) return;
+        const me0 = ctx.controller, opSeat = o.seat;
+        const text = `Let ${pname(me0)} draw ${op.n} cards? If you don't, they mill ${op.millBurn} and ${ctx.srcName} deals damage to you equal to the total mana value of those cards.`;
+        const yes = await fxDecide(opSeat, { kind: 'yesno', src: ctx.srcName, text: plainText(text), yes: `Let them draw ${op.n}` },
+          () => (P(opSeat).life || 0) <= 12,
+          () => confirmDialog(ctx.srcName, `${pname(opSeat)}: ${text}`, `Let them draw ${op.n}`));
+        log(`${pname(opSeat)} chose to ${yes ? `let ${pname(me0)} draw ${op.n}` : 'take the damage'}.`);
+        if (yes) { await fxRunOp0({ op: 'draw', who: { you: true }, amt: { n: op.n } }, ctx); return; }
+        if (!isLocalSeat(me0)) return;
+        const milled = fxMillLocal(me0, op.millBurn);
+        const total = milled.reduce((t, u) => { const c = cardByUid(u); return t + (c ? (c.cmc || 0) : 0); }, 0);
+        if (total > 0) await fxRunOp0({ op: 'damage', to: op.who, amt: { n: total } }, ctx);
+        else log(`${ctx.srcName} dealt no damage: the milled cards had a total mana value of 0.`);
+        return;
+      }
       case 'dig': await fxDigLocal(op, ctx); return;
       case 'cascade': await fxCascade(op, ctx); return;
       case 'revealUntil': await fxRevealUntil(op, ctx); return;
@@ -8373,6 +8390,32 @@ const Arena = (() => {
     return true;
   }
   // look at / reveal the top N, take some, put the rest somewhere (Impulse, Ponder, Dig Through Time)
+  // Fact or Fiction: one player separates the revealed cards into two piles, the other chooses one (CR 700.3)
+  async function fxPilesLocal(op, ctx, seat, top) {
+    const opps = fxOppsOf(seat).filter(s => P(s) && !P(s).eliminated);
+    let opp = opps[0];
+    if (opps.length > 1 && fxHuman(seat)) { const v = await ask({ title: `${ctx.srcName}: choose an opponent`, fields: [{ key: 'o', type: 'select', label: 'Opponent', options: opps.map(s => ({ label: P(s).name, value: s })) }], ok: 'Choose' }); if (v && opps.includes(v.o)) opp = v.o; }
+    if (!opp) opp = seat;
+    const sepSeat = op.piles.sep === 'opp' ? opp : seat, pickSeat = op.piles.pick === 'opp' ? opp : seat;
+    const wire = (cs) => cs.map(c => ({ n: String(c.name || '').slice(0, 120), s: c.sid || null, t: String(fxTypeLine(c) || '').slice(0, 120) }));
+    const val = (c) => typesOf(c).isLand ? 1.5 : (c.cmc || 0) + 1;
+    // separating: the AI puts the best card alone, a person picks pile 1
+    const sepIdx = await fxDecide(sepSeat, { kind: 'piles', src: ctx.srcName, cards: wire(top) },
+      () => { const best = top.reduce((b, c, i) => val(c) > val(top[b]) ? i : b, 0); return [best]; },
+      async () => { const got = await fxPick({ title: `${ctx.srcName}: separate these into two piles${sepSeat !== seat ? ` for ${pname(seat)}` : ''}`, sub: 'The cards you pick make pile 1. The rest make pile 2.', cards: top.map(card => ({ card })), min: 0, max: top.length, ok: 'Make the piles', allowCancel: false }); return (got || []).map(u => top.findIndex(c => c.uid === u)); });
+    const idx = new Set((Array.isArray(sepIdx) ? sepIdx : []).map(i => parseInt(i)).filter(i => i >= 0 && i < top.length));
+    const pileA = top.filter((c, i) => idx.has(i)), pileB = top.filter((c, i) => !idx.has(i));
+    log(`${pname(sepSeat)} separated the cards: pile 1 is ${pileA.map(c => nm(c)).join(', ') || 'empty'}; pile 2 is ${pileB.map(c => nm(c)).join(', ') || 'empty'}.`);
+    // choosing: the pile goes to the caster's hand; when an opponent chooses, the AI hands over the weaker pile
+    const sum = (p) => p.reduce((t, c) => t + val(c), 0);
+    const pick = await fxDecide(pickSeat, { kind: 'pickPile', src: ctx.srcName, a: wire(pileA), b: wire(pileB), goes: pickSeat === seat ? 'your hand' : `${P(seat).name}'s hand` },
+      () => { const aBetter = sum(pileA) >= sum(pileB); return pickSeat === seat ? (aBetter ? 0 : 1) : (aBetter ? 1 : 0); },
+      async () => { const v = await ask({ title: `${ctx.srcName}: choose a pile for ${pickSeat === seat ? 'your' : pname(seat) + "'s"} hand`, message: 'The other pile goes to the graveyard.', fields: [{ key: 'p', type: 'select', label: 'Pile', options: [{ label: `Pile 1 (${pileA.length}): ${pileA.map(c => c.name).join(', ') || 'empty'}`, value: '0' }, { label: `Pile 2 (${pileB.length}): ${pileB.map(c => c.name).join(', ') || 'empty'}`, value: '1' }] }], ok: 'Choose' }); return v && v.p === '1' ? 1 : 0; });
+    const hand = parseInt(pick) === 1 ? pileB : pileA, gy = parseInt(pick) === 1 ? pileA : pileB;
+    hand.forEach(c => moveCard(c.uid, seat, 'hand', { silent: true }));
+    gy.forEach(c => moveCard(c.uid, seat, 'graveyard', { silent: true }));
+    log(`${pname(pickSeat)} chose pile ${parseInt(pick) === 1 ? 2 : 1}: ${pname(seat)} put ${hand.length} card${hand.length === 1 ? '' : 's'} into their hand and ${gy.length} into their graveyard.`);
+  }
   async function fxDigLocal(op, ctx) {
     const seat = ctx.controller; if (!isLocalSeat(seat)) return;
     const lib = P(seat).zones.library;
@@ -8380,6 +8423,7 @@ const Arena = (() => {
     if (n <= 0) return;
     const top = lib.slice(0, n);
     if (op.reveal) log(`${pname(seat)} revealed ${top.map(c => nm(c)).join(', ')}.`);
+    if (op.piles) { await fxPilesLocal(op, ctx, seat, top); return; }
     let taken = [];
     if (op.take) {
       const spec = op.take.mvMaxAmt ? Object.assign({}, op.take, { mvMax: fxAmount(op.take.mvMaxAmt, ctx) }) : op.take;
@@ -9153,6 +9197,7 @@ const Arena = (() => {
         if (f.mvMax != null && (ev.mv || 0) > f.mvMax) return false;
         if (f.mvMin != null && (ev.mv || 0) < f.mvMin) return false;
         if (f.chosen && !fxIsChosenType(ev.typeLine, perm)) return false;
+        if (f.mvEqCounters && (ev.mv || 0) !== (((perm.counters || {})[f.mvEqCounters]) || 0)) return false;   // Chalice of the Void
         if (f.nth != null && (f.not === 'creature' ? ev.nNon : ev.nAll) !== f.nth) return false;
         return true;
       }
@@ -9426,7 +9471,7 @@ const Arena = (() => {
     const it = state.stack.find(x => x.card && x.card.uid === c.uid);
     const seen = new Set();
     ((it && it.fx && it.fx.targets) || []).flat().forEach(o => { if (!o || !o.uid || o.kind === 'player' || seen.has(o.uid)) return; seen.add(o.uid); const f = findCard(o.uid); if (f && f.zone === 'battlefield' && isLocalSeat(f.seat)) fxEvent('targeted', { uid: o.uid, seat, spell: true }); });
-    if (seat === 'me') mpSend('fx', { op: 'cast', n: String(c.name).slice(0, 80), mv, ty: types, co: String(c.colors || '').replace(/[^WUBRG]/g, '').slice(0, 5) });
+    if (seat === 'me') mpSend('fx', { op: 'cast', n: String(c.name).slice(0, 80), u: String(c.uid).slice(0, 40), mv, ty: types, co: String(c.colors || '').replace(/[^WUBRG]/g, '').slice(0, 5) });
   }
 
   // ── Activated abilities (CR 602) and loyalty abilities (CR 606) ──
@@ -10068,8 +10113,10 @@ const Arena = (() => {
     if (d.op === 'cast') {
       const types = Array.isArray(d.ty) ? d.ty.slice(0, 8).map(x => str(x, 16)) : [];
       const cnt = fxCountCast(slot, types, str(d.co, 5));
-      fxEvent('oppCast', Object.assign({ seat: slot, mv: int(d.mv, 0, 99), types }, cnt));
-      fxEvent('cast', Object.assign({ seat: slot, mv: int(d.mv, 0, 99), types }, cnt));
+      // the spell's uid, when it is on our copy of the stack, so "counter that spell" / "copy that spell" can find it
+      const su = str(d.u, 40); const ruid = su && state.stack.some(x => x.card && x.card.uid === su) ? { uid: su } : {};
+      fxEvent('oppCast', Object.assign({ seat: slot, mv: int(d.mv, 0, 99), types }, ruid, cnt));
+      fxEvent('cast', Object.assign({ seat: slot, mv: int(d.mv, 0, 99), types }, ruid, cnt));
       return;
     }
     if (d.op === 'hexFrom') {
@@ -10847,6 +10894,43 @@ const Arena = (() => {
       requestRender();
     });
   }
+  // ── Multiplayer questions: a spell asks another player to decide something (piles, "may have you draw") and waits for the answer ──
+  const mpAsks = {};
+  function mpAsk(seat, q) {
+    const seatNum = mpSeatNumOf(seat);
+    if (seatNum == null || typeof MP === 'undefined') return Promise.resolve(null);
+    return new Promise(resolve => {
+      const id = Math.random().toString(36).slice(2, 10);
+      const finish = (val) => { const a = mpAsks[id]; if (!a) return; clearTimeout(a.timer); delete mpAsks[id]; state.mpWaitingOn = null; requestRender(); resolve(val); };
+      mpAsks[id] = { seat, finish, timer: setTimeout(() => { toast(`${escapeHtml(P(seat).name)} didn't answer in time, so the game chose for them.`, 'warn'); finish(null); }, 90000) };
+      state.mpWaitingOn = `Waiting for ${P(seat).name} to decide...`;
+      mpSend('ask', Object.assign({}, q, { id, target: seatNum }));
+      requestRender();
+    });
+  }
+  const askCards = (arr) => (Array.isArray(arr) ? arr.slice(0, 20) : []).map((c, i) => ({ uid: 'ask' + i, name: str(c && c.n, 120) || 'Card', sid: str(c && c.s, 64) || null, typeLine: str(c && c.t, 120) }));
+  async function mpAnswer(slot, attSeatNum, d) {
+    const reply = (val) => mpSend('answer', { id: str(String(d.id), 12), to: attSeatNum, val });
+    const who = escapeHtml(P(slot) ? P(slot).name : 'A player'), src = escapeHtml(str(d.src, 80) || 'A spell');
+    if (d.kind === 'piles') {
+      const cards = askCards(d.cards);
+      const got = await fxPick({ title: `${src}: separate these into two piles for ${who}`, sub: 'The cards you pick make pile 1. The rest make pile 2.', cards: cards.map(card => ({ card })), min: 0, max: cards.length, ok: 'Make the piles', allowCancel: false });
+      reply((got || []).map(u => cards.findIndex(c => c.uid === u)).filter(i => i >= 0));
+    } else if (d.kind === 'pickPile') {
+      const a = askCards(d.a), b = askCards(d.b);
+      const v = await ask({ title: `${src}: choose a pile`, message: `${who} separated the cards. The pile you choose goes to ${escapeHtml(str(d.goes, 40) || 'its hand')}.`, fields: [{ key: 'p', type: 'select', label: 'Pile', options: [{ label: `Pile 1 (${a.length}): ${a.map(c => c.name).join(', ') || 'empty'}`, value: '0' }, { label: `Pile 2 (${b.length}): ${b.map(c => c.name).join(', ') || 'empty'}`, value: '1' }] }], ok: 'Choose' });
+      reply(v && v.p === '1' ? 1 : 0);
+    } else if (d.kind === 'yesno') {
+      reply(!!(await confirmDialog(src, escapeHtml(str(d.text, 300)), plainText(str(d.yes, 40) || 'Yes'))));
+    } else reply(null);
+  }
+  // who decides: a person at another computer is asked over the network, a person here is asked here, the AI decides for itself
+  async function fxDecide(seat, q, aiFn, localFn) {
+    const p = P(seat);
+    if (p && p.isRemote) { const v = await mpAsk(seat, q); return v == null ? aiFn() : v; }
+    if (!p || fxIsAI(seat) || p.isDummy) return aiFn();
+    return localFn();
+  }
   async function mpDefend(slot, attSeatNum, d) {
     const attackers = (Array.isArray(d.attackers) ? d.attackers.slice(0, 40) : []).map(u => `${attSeatNum}:${str(String(u), 24)}`).filter(u => cardByUid(u));
     const reply = (pairs) => mpSend('blocks', { id: str(String(d.id), 12), to: attSeatNum, pairs });
@@ -11095,6 +11179,8 @@ const Arena = (() => {
       case 'concede': if (slot) mpSeatOut(slot, ['0 or less life', 'ten poison counters', '21 commander damage'].includes(d.why) ? d.why : 'concession'); break;
       case 'attack': if (slot && parseInt(d.target) === state.mpMySeat) mpDefend(slot, parseInt(payload.seat), d); break;
       case 'fx': if (slot) _mpFx(slot, payload); break;
+      case 'ask': if (slot && parseInt(d.target) === state.mpMySeat) mpAnswer(slot, parseInt(payload.seat), d); break;
+      case 'answer': { const a = mpAsks[str(String(d.id), 12)]; if (a && parseInt(d.to) === state.mpMySeat && slot === a.seat) a.finish(d.val); break; }
       case 'blocks': {
         if (parseInt(d.to) !== state.mpMySeat || !mpPendingBlocks || String(d.id) !== mpPendingBlocks.id || slot !== mpPendingBlocks.def) break;
         const map = new Map();

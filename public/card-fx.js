@@ -1062,6 +1062,7 @@
     // Twincast, Reverberate: copy a spell on the stack (CR 707.10)
     // Sevinne's Reclamation: the copy chooses its own targets, since the first ones have already been returned
     [/^copy ~ and (?:you )?may choose (?:a )?new targets? for the copy$/, () => [{ op: 'copySpell', to: { self: true }, newTargets: true }]],
+    [/^counter (?:that spell|it)$/, (m, ctx) => ctx.castEv ? [{ op: 'counter', to: { ev: true } }] : null],   // Chalice of the Void
     [/^copy (?:it|that spell)( and (?:you )?may choose new targets for the copy)?$/, (m, ctx) => ctx.castEv ? [{ op: 'copySpell', to: { ev: true }, newTargets: !!m[1] }] : null],
     [/^copy (@t\d+)(?: (?:once|twice))?$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'copySpell', to }] : null; }],
     [/^(?:you may )?choose new targets for (?:the|that) cop(?:y|ies)$/, () => [{ op: 'copyRetarget' }]],
@@ -1385,6 +1386,7 @@
     // the sentences after "when you do, X" belong to that reflexive trigger
     { const wi = sents.findIndex(x => /^when you do, /.test(String(x).trim())); if (wi >= 0 && wi < sents.length - 1) sents.splice(wi, sents.length - wi, sents.slice(wi).map(x => String(x).trim().replace(/\.$/, '')).join('. ')); }
     for (let si = 0; si + 1 < sents.length; si++) { if (String(sents[si]).trim().replace(/\.$/, '') === 'copy it' && /^(?:you may )?cast the copy without paying its mana cost\.?$/.test(String(sents[si + 1]).trim())) sents.splice(si, 2, 'copy it and ' + String(sents[si + 1]).trim().replace(/\.$/, '')); }
+    for (let si = 0; si < sents.length; si++) { const pm = /^(reveal the top \w+ cards of your library) and separate them into two piles\.?$/.exec(String(sents[si]).trim()); if (pm) sents.splice(si, 1, pm[1], 'separate those cards into two piles'); }   // Steam Augury
     for (let raw of sents) {
       let s = raw.trim().replace(/^until end of turn, you don't lose this mana as steps and phases end$/, 'keep mana this turn').replace(/^until end of turn, each noncreature artifact you control becomes an artifact creature with base power and toughness (\d+)\/(\d+)$/, 'each noncreature artifact you control becomes a $1/$2 artifact creature until end of turn').replace(/^until end of turn, creatures you control have base power and toughness (x|\d+)\/(x|\d+)(?: and gain all creature types)?$/, 'until end of turn, creatures you control have base pt $1/$2').replace(/\bchoose a new target for (the|that) copy\b/g, 'choose new targets for $1 copy').replace(/^change the target of (target (?:instant or sorcery )?spell(?: or ability)?) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
       if (!s) continue;
@@ -1575,6 +1577,19 @@
       // Entish Restoration: "if you control a creature with power 4 or greater, instead search your library for up to three ..."
       // Delver of Secrets: "you may reveal that card. if an instant or sorcery card is revealed this way, transform ~"
       if (/^you may reveal (?:that card|it)$/.test(s) && eff.ops.length && eff.ops[eff.ops.length - 1].op === 'topCard') { eff.ops[eff.ops.length - 1].mayReveal = true; continue; }
+      // Combustible Gearhulk: "target opponent may have you draw three cards. if the player doesn't, mill three cards, then ~ deals damage to that player equal to the total mana value of those cards"
+      { const gh = /^target opponent may have you draw (\w+) cards?$/.exec(s);
+        if (gh && num(gh[1])) { extractTargets('target opponent', eff.targets); const ti = eff.targets.length - 1; ctx.last = 'T' + ti; eff._gh = { op: 'oppMayDraw', who: { t: ti }, n: num(gh[1]), millBurn: 0 }; continue; }
+        const nx = eff._gh && /^if (?:the player|they) do(?:es)?n't, mill (\w+) cards?, then ~ deals damage to that player equal to the total mana value of those cards$/.exec(s);
+        if (nx && num(nx[1])) { eff._gh.millBurn = num(nx[1]); eff.ops.push(eff._gh); delete eff._gh; continue; } }
+      // Fact or Fiction, Steam Augury: split the revealed cards into two piles; one goes to hand, the other to the graveyard (CR 700.3)
+      { const lo = eff.ops[eff.ops.length - 1];
+        if (lo && lo.op === 'dig' && lo.reveal) {
+          if (/^an opponent separates those cards into two piles$/.test(s)) { lo.piles = { sep: 'opp', pick: 'you' }; continue; }
+          if (/^separate those cards into two piles(?: and)? an opponent chooses one of (?:those|them|the) piles$/.test(s) || /^(?:you )?separate those cards into two piles$/.test(s)) { lo.piles = Object.assign(lo.piles || {}, { sep: 'you', pick: lo.piles && lo.piles.pick === 'opp' ? 'opp' : 'you' }); continue; }
+          if (lo.piles && /^an opponent chooses one of (?:those|them|the) piles$/.test(s)) { lo.piles.pick = 'opp'; continue; }
+          if (lo.piles && /^put (?:one|that|the chosen) pile into your hand and the other into your graveyard$/.test(s)) { lo.piles.done = true; lo.take = null; lo.rest = 'graveyard'; continue; }
+        } }
       { const rv = /^if (?:an? )?([a-z ]+?) card is revealed this way, transform ~$/.exec(s); const lo = eff.ops[eff.ops.length - 1]; if (rv && lo && lo.op === 'topCard' && lo.mayReveal) { lo.revealIf = { kind: rv[1], then: 'transform' }; continue; } }
       if ((m0 = /^if (.+?), instead (?:only )?(.+)$/.exec(s)) && eff.ops.length) {
         const cond = parseCond(m0[1]);
@@ -1725,6 +1740,8 @@
     [/^(you cast|an opponent casts) a spell with mana value (\d+) or (greater|less)$/, (m) => ({ event: [m[1] === 'you cast' ? 'cast' : 'oppCast'], filter: m[3] === 'greater' ? { mvMin: +m[2] } : { mvMax: +m[2] } })],
     [/^a player casts a spell with mana value (\d+) or less$/, (m) => ({ event: ['cast', 'oppCast'], filter: { mvMax: +m[1] } })],
     [/^a player casts a spell$/, () => ({ event: ['cast', 'oppCast'], filter: {} })],
+    // Chalice of the Void: "a player casts a spell with mana value equal to the number of charge counters on ~"
+    [/^a player casts a spell with mana value equal to the number of (\w+) counters on ~$/, (m) => ({ event: ['cast', 'oppCast'], filter: { mvEqCounters: m[1] } })],
     // Niv-Mizzet, Parun and friends: "whenever a player casts an instant or sorcery spell" (CR 603.2)
     [/^(you cast|an opponent casts|a player casts) an? (non)?(instant|sorcery|creature|artifact|enchantment|planeswalker)(?: or (instant|sorcery|creature|artifact|enchantment|planeswalker))? spell$/, (m) => {
       const event = m[1] === 'you cast' ? ['cast'] : m[1] === 'a player casts' ? ['cast', 'oppCast'] : ['oppCast'];
