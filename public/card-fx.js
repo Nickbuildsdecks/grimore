@@ -1726,6 +1726,8 @@
     [/^lighthouse$/, () => [{ op: 'lighthouse' }]],
     [/^creatures your opponents control attack this turn if able$/, () => [{ op: 'mustAttackOpps' }]],
     [/^chaos warp (@t\d+)$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'chaos', to: r }] : null; }],
+    // Ratadrabik of Urborg: "create a token that's a copy of that creature, except it's not legendary and it's a 2/2 black zombie in addition to its other colors and types" (CR 707.9b)
+    [/^create a token that's a copy of (it|that creature), except it's not legendary and it's a (\d+)\/(\d+) (white|blue|black|red|green) ([a-z]+) in addition to its other colors and types$/, (m, ctx) => { const to = readRef(m[1], ctx); if (!to) return null; ctx.last = 'created'; return [{ op: 'copyToken', to, amt: { n: 1 }, notLegendary: true, setPT: { p: +m[2], t: +m[3] }, addColors: [{ white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' }[m[4]]], addSubs: [m[5]] }]; }],
     // Delina, Wild Mage: 'create a tapped and attacking token that's a copy of that creature, except it's not legendary and it has "at end of combat, exile ~."'
     [/^create (?:a|one) (tapped and attacking )?token that's a copy of (@t\d+|it|that creature)(, except (?:it's not|it isn't) legendary)?(?: and it has "at end of combat, exile (?:~|this creature|this token|it)\.?")?$/, (m, ctx) => { const to = readRef(m[2], ctx); if (!to) return null; const op = { op: 'copyToken', to, amt: { n: 1 } }; if (m[1]) { op.tapped = true; op.attacking = true; } if (m[3]) op.notLegendary = true; if (/at end of combat/.test(m[0])) op.exileEndCombat = true; ctx.last = 'created'; return [op]; }],
     [/^teferi protection$/, () => [{ op: 'protectPlayer', lifeLock: true }, { op: 'phaseOut' }]],
@@ -2171,6 +2173,12 @@
       eff.targets.push({ kinds: ['player'], ctrl: null, adj: [] });
       eff.ops.push({ op: 'exile', to: { group: { each: 'creature', adj: ['attacking'], ofT: 0 } }, countN: true }, { op: 'search', who: { t: 0 }, amt: { exiledN: true }, dest: 'battlefield', tapped: true, filter: 'basic land', optional: true });
       eff.status = 'auto'; return eff;
+    }
+    // Gilded Drake: exchange control with up to one opposing creature, or sacrifice it; the ability resolves even if its target became illegal (CR 608.2b exception written on the card)
+    if (/^exchange control of ~ and up to one target creature an opponent controls\. if you don't or can't make an exchange, sacrifice ~\. this ability still resolves if its target becomes illegal$/.test(whole)) {
+      eff.targets.push({ kinds: ['creature'], ctrl: 'opp', adj: [], count: 1, upTo: true });
+      eff.ops.push({ op: 'exchangeControl', a: { self: true }, b: { t: 0 }, sacIfNone: true });
+      eff.noFizzle = true; eff.status = 'auto'; return eff;
     }
     // Rampaging Yao Guai: "destroy any number of target artifacts and/or enchantments with total mana value x or less" (the total is checked as targets are chosen, CR 601.2c)
     if (/^destroy any number of target artifacts and\/or enchantments with total mana value x or less$/.test(whole)) {
@@ -3225,6 +3233,8 @@
     [/^another creature is put into your graveyard from the battlefield$/, () => ({ event: ['diesOther'], filter: { kind: 'creature', other: true, owned: true } })],
     // Daretti, Scrap Savant's emblem: "whenever an artifact is put into your graveyard from the battlefield" (a permanent you own)
     [/^an? (artifact|enchantment|permanent|nonland permanent) is put into your graveyard from the battlefield$/, (m) => ({ event: ['permToGy'], filter: { kind: m[1] === 'permanent' ? null : m[1] === 'nonland permanent' ? '(?:creature|artifact|enchantment|planeswalker|battle)' : m[1], owned: true } })],
+    // Ratadrabik of Urborg: "another legendary creature you control dies"
+    [/^(another )?(nontoken )?legendary creature you control dies$/, (m) => ({ event: ['diesOther'], filter: { kindAll: ['legendary', 'creature'], other: !!m[1], nontoken: !!m[2], ctrl: 'you' } })],
     [/^(another )?(nontoken )?creature you control dies$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you' } })],
     // Luminous Broodmoth: "a creature you control without flying dies" (as it last existed on the battlefield)
     [/^(another )?(nontoken )?creature you control without (flying|deathtouch|lifelink|trample|haste|reach|vigilance) dies$/, (m) => ({ event: ['diesOther'], filter: { kind: 'creature', other: !!m[1], nontoken: !!m[2], ctrl: 'you', noKw: m[3] } })],
@@ -4037,6 +4047,8 @@
     // Psychosis Crawler, Maro (CR 604.3): a characteristic-defining ability
     // Mirror Box: "each legendary creature you control gets +1/+1" reads like "legendary creatures you control get +1/+1"
     if ((m = /^each ((?:[a-z]+ )?)creature you control gets ([+-]\d+\/[+-]\d+)$/.exec(line))) { const r = parseStatic0(`${m[1]}creatures you control get ${m[2]}`); if (r && r.status === 'auto') return Object.assign({}, r, { text: line }); }
+    // Heroes' Podium: "each legendary creature you control gets +1/+1 for each other legendary creature you control"
+    if ((m = /^each legendary creature you control gets \+(\d+)\/\+(\d+) for each other legendary creature you control$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', legendary: true, p: +m[1], t: +m[2], kws: [], perOtherLegend: true }, status: 'auto' };
     // Mirror Box: "+1/+1 for each other creature you control with the same name as that creature"
     if ((m = /^each nontoken creature you control gets \+(\d+)\/\+(\d+) for each other creature you control with the same name as that creature$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', nontoken: true, p: +m[1], t: +m[2], kws: [], sameName: true }, status: 'auto' };
     // Intruder Alarm: no creature untaps during its controller's untap step (CR 502.3)
@@ -4052,6 +4064,8 @@
     if ((m = /^as long as your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))? is less than (\w+), ~ isn't a creature$/.exec(line)) && num(m[3]) != null) return { kind: 'static', text: line, self: { godDevotion: { colors: COLORS[m[1]] + (m[2] ? COLORS[m[2]] : ''), n: num(m[3]) } }, status: 'auto' };
     // Other characteristic-defining P/T: Adeline, Crusader of Odric, Nighthowler (CR 604.3)
     if ((m = /^~'s power (and toughness are each|is) equal to (the number of .+)$/.exec(line))) { const cnt = readCount(m[2], {}); if (cnt && (cnt.count || cnt.oppGyCards || cnt.gyCards || cnt.countersOnGrp)) return { kind: 'static', text: line, self: { cda: { both: m[1] !== 'is', cnt } }, status: 'auto' }; }   // Haughty Djinn: instant and sorcery cards in your graveyard
+    // Assault Formation, Doran: "each creature (you control) assigns combat damage equal to its toughness rather than its power" (CR 510.1a)
+    { const dt = /^each creature( you control)? assigns combat damage equal to its toughness rather than its power$/.exec(line); if (dt) return { kind: 'static', text: line, dmgByTough: dt[1] ? 'you' : 'all', status: 'auto' }; }
     // Silence-likes on a permanent: Kutzil, Grand Abolisher (CR 101.2)
     if (/^your opponents can't cast spells from anywhere other than their hands$/.test(line)) return { kind: 'static', text: line, oppCastHandOnly: true, status: 'auto' };
     // Teferi, Time Raveler (CR 307.1)

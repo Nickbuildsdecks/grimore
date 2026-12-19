@@ -5274,6 +5274,8 @@ const Arena = (() => {
             // Coat of Arms: +1/+1 for each other creature on the battlefield sharing a creature type with it
             // Mirror Box: +1/+1 for each other creature you control with the same name
             if (b.sameName) { const k = all.filter(o => o.seat === s2 && o.c.uid !== c.uid && isCreature(o.c) && !o.c.faceDown && faceOf(o.c).name === faceOf(c).name).length; if (!k) return; addBuff(get(c.uid), Object.assign({}, b, { p: b.p * k, t: b.t * k })); return; }
+            // Heroes' Podium: +1/+1 for each other legendary creature you control
+            if (b.perOtherLegend) { const k = all.filter(o => o.seat === s2 && o.c.uid !== c.uid && isCreature(o.c) && !o.c.faceDown && /\blegendary\b/i.test(fxTypeLine(o.c))).length; if (!k) return; addBuff(get(c.uid), Object.assign({}, b, { p: b.p * k, t: b.t * k })); return; }
             if (b.sharedTypes) { const k = all.filter(o => o.c.uid !== c.uid && isCreature(o.c) && !o.c.faceDown && fxSharesCreatureType(c, o.c)).length; if (!k) return; addBuff(get(c.uid), Object.assign({}, b, { p: b.p * k, t: b.t * k })); return; }
             if (b.perAttack) { const k = c._attackN && c._attackN.turn === state.turn ? c._attackN.n : 0; if (!k) return; addBuff(get(c.uid), Object.assign({}, b, { p: b.p * k, t: b.t * k })); return; }
             if (b.perOwnCtr) { const k = (c.counters || {})[b.perOwnCtr] || 0; if (!k) return; addBuff(get(c.uid), Object.assign({}, b, { p: b.p * k, t: b.t * k })); return; }
@@ -8456,6 +8458,8 @@ const Arena = (() => {
           // Astral Dragon: "3/3 Dragon creatures in addition to their other types" adds the creature type (CR 205.1b)
           (op.addSubs || []).forEach(w => { const W = w[0].toUpperCase() + w.slice(1); if (new RegExp('\\b' + w + '\\b', 'i').test(tl.split(/\s+—\s+/)[1] || '')) return; tl = /\s+—\s+/.test(tl) ? tl + ' ' + W : tl + ' — ' + W; });
           const def = { name: f.name || src.name, sid: src.sid, img: src.flipped ? null : src.img, faces: src.faces, typeLine: tl, oracle: f.oracle, power: f.power, toughness: f.toughness, loyalty: f.loyalty, colors: op.colors || src.colors, manaCost: f.manaCost || src.manaCost, cmc: src.cmc };
+          // Ratadrabik: "black in addition to its other colors" (CR 707.9b)
+          if (op.addColors && op.addColors.length) { const cur = def.colors; if (Array.isArray(cur)) def.colors = cur.concat(op.addColors.filter(k => !cur.includes(k))); else { const s0 = String(cur || ''); def.colors = s0 + op.addColors.filter(k => !s0.includes(k)).join(''); } }
           // "except it has flying": the copy has that keyword for as long as it exists (CR 707.9b), so it goes into its rules text
           if (op.addKws && op.addKws.length) {
             const kl = op.addKws.map(k => k[0].toUpperCase() + k.slice(1)).join(', ');
@@ -8675,7 +8679,12 @@ const Arena = (() => {
         // CR 701.12b: if either permanent is gone, or one player controls both, no exchange happens
         const a = fxCardsOf(fxRef(op.a, ctx))[0], b = fxCardsOf(fxRef(op.b, ctx))[0];
         const la = a && findCard(a.uid), lb = b && findCard(b.uid);
-        if (!la || !lb || la.zone !== 'battlefield' || lb.zone !== 'battlefield' || la.seat === lb.seat) { log(`${escapeHtml(ctx.srcName)}: no exchange of control happened.`); return; }
+        if (!la || !lb || la.zone !== 'battlefield' || lb.zone !== 'battlefield' || la.seat === lb.seat) {
+          log(`${escapeHtml(ctx.srcName)}: no exchange of control happened.`);
+          // Gilded Drake: "if you don't or can't make an exchange, sacrifice ~"
+          if (op.sacIfNone) { const me0 = findCard(ctx.srcUid); if (me0 && me0.zone === 'battlefield' && isLocalSeat(me0.seat) && !fxNoSac(me0.card)) { moveCard(ctx.srcUid, me0.card.owner || me0.seat, 'graveyard'); fxSacrificed(me0.seat, me0.card); } }
+          return;
+        }
         const mineL = isLocalSeat(la.seat) ? la : isLocalSeat(lb.seat) ? lb : null;
         if (!mineL) return;
         const theirs = mineL === la ? lb : la;
@@ -11642,7 +11651,7 @@ const Arena = (() => {
     if (eff && eff.targets && eff.targets.length) {
       eff.targets.forEach((spec, i) => (ctx.targets[i] || []).forEach(o => { if (!fxStillLegal(o, spec, seat, ctx.srcUid, ctx.x)) ctx.illegal.add(fxKey(o)); }));
       const all = ctx.targets.flat();
-      if (all.length && all.every(o => ctx.illegal.has(fxKey(o)))) fizzled = true;
+      if (all.length && all.every(o => ctx.illegal.has(fxKey(o))) && !eff.noFizzle) fizzled = true;   // Gilded Drake: "this ability still resolves if its target becomes illegal"
     }
     if (item.ability) {
       const i = state.stack.indexOf(item); if (i >= 0) state.stack.splice(i, 1);
@@ -14659,6 +14668,9 @@ const Arena = (() => {
     const srcDmgEv = (src, n) => { if (!src || n <= 0 || !isLocalSeat(seatOfC(src))) return; let qe = srcDm[src.uid]; if (!qe) { fxEvent('srcDmg', { uid: src.uid, seat: seatOfC(src), n: 0, combat: true }); qe = srcDm[src.uid] = fxQueue[fxQueue.length - 1]; } if (qe && qe.name === 'srcDmg' && qe.uid === src.uid) qe.n = (qe.n || 0) + n; };
     const simOf = (c) => { let s = sim.get(c.uid); if (!s) { s = { dmg: 0, dt: false, minus: 0 }; sim.set(c.uid, s); } return s; };
     const ptOf = (c) => { const pt = effectivePT(c) || { power: 0, toughness: 0 }; const s = sim.get(c.uid); return { power: pt.power - (s ? s.minus : 0), toughness: pt.toughness - (s ? s.minus : 0) }; };
+    // Assault Formation, Doran: a creature assigns combat damage equal to its toughness (CR 510.1a)
+    const tghDmg = (FX && fxOn()) ? fxStaticsWhere(st => !!st.dmgByTough) : [];
+    const dmgPow = (c) => { const pt = ptOf(c); if (!tghDmg.length) return pt.power; const cs = fxCtrlOf(c.uid); return tghDmg.some(h => (h.st || h.static || {}).dmgByTough === 'all' || h.seat === cs) ? pt.toughness : pt.power; };
     const kwOf = (c) => { const t = typesOf(c); return { fs: t.hasFirstStrike || !!(c.counters && c.counters['first strike']), ds: t.hasDoubleStrike || !!(c.counters && c.counters['double strike']), dt: t.hasDeathtouch || !!(c.counters && c.counters.deathtouch), ll: t.hasLifelink || !!(c.counters && c.counters.lifelink), tr: t.hasTrample || !!(c.counters && c.counters.trample), inf: t.hasInfect, wit: t.hasWither, ind: t.hasIndestructible || !!(c.counters && c.counters.indestructible) }; };
     const dead = (c) => {
       const s = sim.get(c.uid); const pt = ptOf(c); const k = kwOf(c);
@@ -14759,7 +14771,7 @@ const Arena = (() => {
       attackers.forEach(a => {
         if (dead(a) || !dealsIn(a, step)) return;
         const k = kwOf(a);
-        let power = Math.max(0, ptOf(a).power);
+        let power = Math.max(0, dmgPow(a));
         const wasBlocked = !!(byAttacker[a.uid] && byAttacker[a.uid].length);
         const blockers = (byAttacker[a.uid] || []).map(cardByUid).filter(b => b && !dead(b));
         const def = targets[a.uid];
@@ -14789,7 +14801,7 @@ const Arena = (() => {
         const att = cardByUid(blocks.get(b.uid));
         if (!att || dead(att)) return;
         const k = kwOf(b);
-        const n = Math.max(0, ptOf(b).power);
+        const n = Math.max(0, dmgPow(b));
         if (n <= 0) return;
         events.push(() => {
           const hit = hitCreature(b, k, att, n, doAtt);
