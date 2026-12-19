@@ -597,6 +597,8 @@
     if (/^the amount of damage (?:those creatures|they) dealt(?: to that player)?$/.test(t)) return { evAmt: true };
     if ((m = /^the number of ([+-]1\/[+-]1|\w+) counters on ~$/.exec(t))) return { countersOn: m[1] };
     if (/^the number of counters on ~$/.test(t)) return { countersOn: '*' };   // Warden of the Grove: every kind
+    // Toph, the Blind Bandit: "the number of +1/+1 counters on lands you control"
+    if ((m = /^the number of ([+-]1\/[+-]1|\w+) counters on (.+)$/.exec(t)) && !/~/.test(m[2])) { const gs = readGroups(m[2]); if (gs) return { countersOnGrp: { kind: m[1], groups: gs } }; }
     if (/^the number of opponents you have$/.test(t)) return { opponents: true };
     // Call the Coppercoats: "the number of creatures those opponents control" (the targeted players)
     if ((m = /^the number of (creatures|artifacts|lands|enchantments|permanents) those (?:opponents|players) control$/.exec(t))) return { tgtPlayersPerms: m[1].replace(/s$/, '') };
@@ -1138,6 +1140,8 @@
     [new RegExp(`^(?:you )?draws? ${NUM} cards?$`), (m, ctx) => [{ op: 'draw', who: { you: true }, amt: amount(m[1], ctx) }]],
     // Hydroid Krasis: "you gain half x life and draw half x cards. round down each time"
     [/^gain-draw-half-x down$/, (m, ctx) => { ctx.x = true; return [{ op: 'gainLife', who: { you: true }, amt: { x: true, half: 'down' } }, { op: 'draw', who: { you: true }, amt: { x: true, half: 'down' } }]; }],
+    // The Goose Mother: "create half x food tokens, rounded up"
+    [/^create half x (.+?), rounded (down|up)$/, (m, ctx) => { const sub = parseEffect('create x ' + m[1]); if (!sub || !sub.ops.length || (sub.unparsed && sub.unparsed.length) || !sub.ops.every(o => o.amt && o.amt.x)) return null; ctx.x = true; return sub.ops.map(o => Object.assign({}, o, { amt: Object.assign({}, o.amt, { half: m[2] }) })); }],
     // Wan Shi Tong, Librarian: "draw half x cards, rounded down"
     [/^(?:you )?draw half x cards, rounded (down|up)$/, (m, ctx) => { ctx.x = true; return [{ op: 'draw', who: { you: true }, amt: { x: true, half: m[1] } }]; }],
     [new RegExp(`^(@t\\d+|each player|each opponent|an opponent|that player|its controller) (?:may )?draws? up to ${NUM} cards?$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: w, amt: amount(m[2], ctx), upTo: true }] : null; }],
@@ -1633,6 +1637,8 @@
     [/^draw-hand-diff (\d+)$/, (m) => [{ op: 'draw', who: { you: true }, amt: { handDiff: +m[1] } }]],
     [/^exile each permanent with mana value x or less that's one or more colors$/, (m, ctx) => { ctx.x = true; return [{ op: 'exile', to: { group: { each: 'permanent', adj: ['colored'], mvMax: 'X' } } }]; }],
     [/^put ~ from your hand onto the battlefield( tapped)?$/, (m) => [{ op: 'selfFromHand', tapped: !!m[1] }]],
+    // Derevi: "put ~ onto the battlefield from the command zone" (an ability that works only from the command zone, CR 113.6)
+    [/^put ~ onto the battlefield from the command zone$/, () => [{ op: 'selfFromCmd' }]],
     [/^put any number of (.+?) cards from your hand onto the battlefield( tapped)?$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; ctx.last = 'found'; return [Object.assign({ op: 'putFromHand', tapped: !!m[2], any: true }, f)]; }],
     // Kodama of the East Tree: "a permanent card with equal or lesser mana value" than the one that entered
     [/^put an? (.+?) card with equal or lesser mana value from your hand onto the battlefield$/, (m, ctx) => { const f = searchFilter(m[1] + ' card'); if (!f) return null; ctx.last = 'found'; return [Object.assign({ op: 'putFromHand', tapped: false, mvMaxEv: true, tagSrc: true }, f)]; }],
@@ -2164,6 +2170,12 @@
     if (/^exile all attacking creatures target player controls\. that player may search their library for that many basic land cards, put those cards onto the battlefield tapped, then shuffle$/.test(whole)) {
       eff.targets.push({ kinds: ['player'], ctrl: null, adj: [] });
       eff.ops.push({ op: 'exile', to: { group: { each: 'creature', adj: ['attacking'], ofT: 0 } }, countN: true }, { op: 'search', who: { t: 0 }, amt: { exiledN: true }, dest: 'battlefield', tapped: true, filter: 'basic land', optional: true });
+      eff.status = 'auto'; return eff;
+    }
+    // Rampaging Yao Guai: "destroy any number of target artifacts and/or enchantments with total mana value x or less" (the total is checked as targets are chosen, CR 601.2c)
+    if (/^destroy any number of target artifacts and\/or enchantments with total mana value x or less$/.test(whole)) {
+      eff.targets.push({ kinds: ['artifact', 'enchantment'], ctrl: null, adj: [], count: 'any', upTo: true, totalMvMax: 'X' });
+      eff.ops.push({ op: 'destroy', to: { t: 0 } });
       eff.status = 'auto'; return eff;
     }
     // Semester's End: exile your creatures and/or planeswalkers; they return at the next end step with an extra counter (a +1/+1 counter on a creature, a loyalty counter on a planeswalker)
@@ -3568,6 +3580,7 @@
     const eff = parseEffect(body);
     // Talon Gates of Madara: "{1}: put ~ from your hand onto the battlefield" is activated from the hand (CR 602.2)
     if (eff.ops.length === 1 && eff.ops[0].op === 'selfFromHand') cost.fromHand = true;
+    if (eff.ops.length === 1 && eff.ops[0].op === 'selfFromCmd') cost.fromCmd = true;
     // Jarad: "return ~ from your graveyard to your hand" is activated from the graveyard (CR 113.6k)
     if (/^return ~ from your graveyard to (?:your hand|the battlefield)/.test(body)) cost.fromGy = true;
     let status = eff.status;
@@ -4038,7 +4051,7 @@
     // Theros gods (CR 700.5): not a creature while devotion is short
     if ((m = /^as long as your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))? is less than (\w+), ~ isn't a creature$/.exec(line)) && num(m[3]) != null) return { kind: 'static', text: line, self: { godDevotion: { colors: COLORS[m[1]] + (m[2] ? COLORS[m[2]] : ''), n: num(m[3]) } }, status: 'auto' };
     // Other characteristic-defining P/T: Adeline, Crusader of Odric, Nighthowler (CR 604.3)
-    if ((m = /^~'s power (and toughness are each|is) equal to (the number of .+)$/.exec(line))) { const cnt = readCount(m[2], {}); if (cnt && (cnt.count || cnt.oppGyCards || cnt.gyCards)) return { kind: 'static', text: line, self: { cda: { both: m[1] !== 'is', cnt } }, status: 'auto' }; }   // Haughty Djinn: instant and sorcery cards in your graveyard
+    if ((m = /^~'s power (and toughness are each|is) equal to (the number of .+)$/.exec(line))) { const cnt = readCount(m[2], {}); if (cnt && (cnt.count || cnt.oppGyCards || cnt.gyCards || cnt.countersOnGrp)) return { kind: 'static', text: line, self: { cda: { both: m[1] !== 'is', cnt } }, status: 'auto' }; }   // Haughty Djinn: instant and sorcery cards in your graveyard
     // Silence-likes on a permanent: Kutzil, Grand Abolisher (CR 101.2)
     if (/^your opponents can't cast spells from anywhere other than their hands$/.test(line)) return { kind: 'static', text: line, oppCastHandOnly: true, status: 'auto' };
     // Teferi, Time Raveler (CR 307.1)
@@ -5121,6 +5134,7 @@
     if (spec.noCounters) words.push('with no counters on it');
     if (spec.mvMax != null && spec.mvMin === spec.mvMax) words.push(`with mana value ${spec.mvMax}`);
     else if (spec.mvMax != null) words.push(`with mana value ${spec.mvMax} or less`);
+    if (spec.totalMvMax != null) words.push(`with total mana value ${spec.totalMvMax} or less`);
     if (spec.withKw) words.push('with ' + spec.withKw);
     if (spec.withoutKw) words.push('without ' + spec.withoutKw);
     return words.join(' ');

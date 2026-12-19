@@ -3038,6 +3038,7 @@ const Arena = (() => {
         items = canControl(seat) ? [
           { label: `Cast commander (tax {${(P(c.owner).cmdTax[c.uid] || 0) * 2}})`, kbd: 'Dbl-click', fn: () => fxCastFrom(c, 'command', {}) },
           { label: 'Reset commander tax', fn: () => { checkpoint('Reset tax'); P(c.owner).cmdTax[c.uid] = 0; requestRender(); } },
+          ...(((fxOf(c) || {}).activated || []).map((ab, i) => ({ ab, i })).filter(({ ab }) => ab.cost && ab.cost.fromCmd && ab.effect && ab.status !== 'none').map(({ ab, i }) => ({ label: `Activate from command zone: ${fxAbilityLabel(c, ab)}`, fn: () => fxActivate(c, i) }))),
           { label: 'Move to', sub: moveSub([uid], seat, 'command') },
           { label: 'Inspect', fn: () => inspectCard(uid) },
         ] : [{ label: 'Inspect', fn: () => inspectCard(uid) }];
@@ -5688,10 +5689,14 @@ const Arena = (() => {
       if (spec.perOpp) need = state.seats.filter(k => k !== seat && P(k) && !P(k).eliminated).length;
       if (div) need = Math.min(need, Math.max(1, divN));
       const list = [];
+      // Rampaging Yao Guai: "any number of target ... with total mana value X or less" (CR 601.2c)
+      const totCap = spec.totalMvMax == null ? null : spec.totalMvMax === 'X' ? Math.max(0, x || 0) : +spec.totalMvMax;
+      const tMv = (o) => { const c = o && o.uid && cardByUid(o.uid); return c ? (+(faceOf(c).cmc != null ? faceOf(c).cmc : c.cmc) || 0) : 0; };
       for (let k = 0; k < need; k++) {
         const gyOf = (o) => { const f = o.kind === 'card' && findCard(o.uid); return f ? f.seat : null; };
         const cands = fxCandidates(spec, seat, src ? src.uid : null, x).filter(o => !list.some(l => fxKey(l) === fxKey(o)) && (!spec.shareType || !list.length || (() => { const a1 = cardByUid(o.uid), b1 = cardByUid(list[0].uid); return !a1 || !b1 || fxSharesCreatureType(a1, b1); })()) && (!spec.sameGy || !list.length || gyOf(o) === gyOf(list[0])) && (!(spec.perOpp || spec.diffCtrl) || !list.some(l => { const a = findCard(l.uid), b = o.kind === 'card' && findCard(o.uid); return a && b && a.seat === b.seat; })));
         // Quandrix Command: "target player shuffles up to three target cards from their graveyard": only that player's graveyard
+        if (totCap != null) { const used = list.reduce((s, o) => s + tMv(o), 0); const keep = cands.filter(o => used + tMv(o) <= totCap); cands.splice(0, cands.length, ...keep); }
         { const of = (eff.ops || []).find(o => o.fromGyOf != null && o.to && o.to.t === i); const pl = of && (out[of.fromGyOf] || []).find(o => o.kind === 'player'); if (pl) { const keep = cands.filter(o => gyOf(o) === pl.seat); cands.splice(0, cands.length, ...keep); } }
         if (!cands.length) {
           if (spec.upTo || k > 0) break;
@@ -5751,6 +5756,8 @@ const Arena = (() => {
   // a count of things on the table right now ("for each artifact you control", "the number of ...")
   function fxCountOf(a, ctx) {
     const me = P(ctx.controller);
+    // Toph, the Blind Bandit: the number of +1/+1 counters on lands you control
+    if (a.countersOnGrp) return a.countersOnGrp.groups.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).reduce((t, o) => { const c = cardByUid(o.uid); return t + ((c && c.counters && +c.counters[a.countersOnGrp.kind]) || 0); }, 0), 0);
     if (a.count) return a.count.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).length + (g.each === 'opponent' || g.each === 'player' ? fxGroup(g, ctx).length : 0), 0);
     if (a.hand) return me ? me.zones.hand.length : 0;
     if (a.oppGyCards) return fxOppsOf(ctx.controller).reduce((s, o) => s + (P(o) ? P(o).zones.graveyard.length : 0), 0);
@@ -9211,6 +9218,14 @@ const Arena = (() => {
         hid.faceDown = false;
         if (typesOf(hid).isLand) { moveCard(hid.uid, seat, 'battlefield', { silent: true }); log(`${pname(seat)} played ${nm(hid)} from exile.`); return; }
         await fxCast(hid, seat, { fromZone: 'exile', free: true });
+        return;
+      }
+      case 'selfFromCmd': {
+        // Derevi: it goes from the command zone onto the battlefield as the ability resolves, if it's still there (CR 400.7). This isn't casting, so no commander tax
+        const f = findCard(ctx.srcUid);
+        if (!f || f.zone !== 'command' || !isLocalSeat(f.seat)) return;
+        moveCard(ctx.srcUid, f.seat, 'battlefield', { silent: true, noTax: true });
+        log(`${pname(f.seat)} put ${nm(f.card)} onto the battlefield from the command zone.`);
         return;
       }
       case 'selfFromHand': {
@@ -12953,7 +12968,7 @@ const Arena = (() => {
   function fxActivatedOf(c) {
     const fx = fxOf(c);
     if (!fx || fxNoActivate(c)) return [];
-    return fx.activated.map((ab, i) => ({ ab, i })).filter(({ ab }) => ab.kind !== 'mana' && ab.status !== 'none' && ab.effect && !fxGyAbility(ab) && !(ab.minLore && ((c.counters && c.counters.lore) || 0) < ab.minLore));
+    return fx.activated.map((ab, i) => ({ ab, i })).filter(({ ab }) => ab.kind !== 'mana' && ab.status !== 'none' && ab.effect && !fxGyAbility(ab) && !(ab.cost && ab.cost.fromCmd) && !(ab.minLore && ((c.counters && c.counters.lore) || 0) < ab.minLore));
   }
   // a mode as the card prints it: its own bullet line from the Oracle text, else the parsed wording with a capital
   function fxModeLabel(c, e2, i, nm) {
@@ -13148,6 +13163,7 @@ const Arena = (() => {
     const enNeed = cost.energy === 'X' ? (x || 0) : cost.energy;
     if (enNeed && ((P(seat).counters.energy || 0) < enNeed)) { toast(`You need ${enNeed} energy, and you have ${P(seat).counters.energy || 0}.`, 'warn', '107.14'); return; }
     if ((cost.discardSelf || cost.fromHand) && loc.zone !== 'hand') { toast(`${escapeHtml(name)}'s ability is used from your hand.`, 'warn'); return; }
+    if (cost.fromCmd && loc.zone !== 'command') { toast(`${escapeHtml(name)}'s ability is used from the command zone.`, 'warn', '113.6'); return; }
     checkpoint(`Activate ${name}`);
     sacUids.forEach(u => { const x = cardByUid(u); const pt = x ? effectivePT(x) : null; sacPower += pt ? Math.max(0, pt.power) : 0; sacTough += pt ? Math.max(0, pt.toughness) : 0; sacMv += (x && x.cmc) || 0; if (cost.sac.bounce) { moveCard(u, (x && x.owner) || seat, 'hand', { silent: true }); if (x) log(`${pname(seat)} returned ${nm(x)} to hand to pay the cost.`); return; } if (cost.sac.exile) { moveCard(u, (x && x.owner) || seat, 'exile', { silent: true }); if (x) log(`${pname(seat)} exiled ${nm(x)} to pay the cost.`); return; } moveCard(u, (x && x.owner) || seat, 'graveyard', { silent: true }); if (x) log(`${pname(seat)} sacrificed ${nm(x)}.`); fxSacrificed(seat, x); });
     if (cost.discardSelf) { moveCard(c.uid, seat, 'graveyard', { silent: true }); log(`${pname(seat)} discarded ${nm(c)}.`); fxDiscarded(seat, [c.uid]); }
