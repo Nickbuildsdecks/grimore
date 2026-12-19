@@ -11472,6 +11472,7 @@ const Arena = (() => {
     let rest = top.filter(c => !taken.includes(c.uid));
     if (!op.take && !op.rest) { if (fxHuman(seat)) await fxPick({ title: `The top ${n} of your library`, sub: 'They stay where they are.', cards: rest.map(card => ({ card })), min: 0, max: 0, ok: 'Done', allowCancel: false }); return; }
     const where = op.rest || 'top';
+    if (where === 'shuffle') { shuffleLibrary(seat, true); if (rest.length) log(`${pname(seat)} shuffled the other ${rest.length} card${rest.length === 1 ? '' : 's'} into their library.`); return; }   // Genesis Hydra
     if (where === 'graveyard') { rest.forEach(c => moveCard(c.uid, seat, 'graveyard', { silent: true })); if (rest.length) log(`${pname(seat)} put ${rest.length} card${rest.length === 1 ? '' : 's'} into ${seat === 'me' ? 'your' : 'their'} graveyard.`); return; }
     // order matters: let a person choose it, unless the text says random
     if (rest.length > 1 && fxHuman(seat) && !op.random) {
@@ -12420,7 +12421,7 @@ const Arena = (() => {
         // Toski: any creature you control; Kutzil: only one whose power is above its base power
         // training: another attacking creature has greater power (CR 702.149a)
         if (f.withGreater) { if (ev.uid !== perm.uid) return false; const mp = (effectivePT(perm) || { power: 0 }).power; return [...state.attackers.keys()].some(u => u !== perm.uid && cardByUid(u) && ((effectivePT(cardByUid(u)) || { power: 0 }).power > mp)); }
-        if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.commander && !(cardByUid(ev.uid) || {}).isCommander) return false; if (f.opp && (!ev.damaged || ev.damaged === seat)) return false; if (f.modified && !fxIsModified(cardByUid(ev.uid), seat)) return false; if (f.plusCounter && !(((cardByUid(ev.uid) || {}).counters || {})['+1/+1'] > 0)) return false; if (f.token) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || !c.isToken) return false; } if (f.sub) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || !(new RegExp('\\b' + f.sub + '\\b', 'i').test(fxTypeLine(c)) || /\bchangeling\b/i.test(faceOf(c).oracle || ''))) return false; } if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
+        if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.commander && !(cardByUid(ev.uid) || {}).isCommander) return false; if (f.opp && (!ev.damaged || ev.damaged === seat)) return false; if (f.modified && !fxIsModified(cardByUid(ev.uid), seat)) return false; if (f.withKw) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || !typesOf(c)[KW_FLAG[f.withKw]]) return false; } if (f.plusCounter && !(((cardByUid(ev.uid) || {}).counters || {})['+1/+1'] > 0)) return false; if (f.token) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || !c.isToken) return false; } if (f.sub) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || !(new RegExp('\\b' + f.sub + '\\b', 'i').test(fxTypeLine(c)) || /\bchangeling\b/i.test(faceOf(c).oracle || ''))) return false; } if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
         return ev.uid === perm.uid;
       case 'dealtDmg': return ev.uid === perm.uid;
       case 'dealtDmgOther': if (f.attached) { const me0 = cardByUid(perm.uid); return !!me0 && me0.attachedTo === ev.uid; }   // Pain for All: "whenever enchanted creature is dealt damage"
@@ -13338,6 +13339,7 @@ const Arena = (() => {
       if (r.halfMine) { if (toSeat && toSeat === seat) halves++; return; }
       if (r.mine && seat !== srcSeat) return;
       if (r.color && !cols.includes(r.color)) return;
+      if (r.chosenSub && !fxIsChosenType(faceOf(src).typeLine || src.typeLine, card)) return;   // Collective Inferno: sources of the chosen type
       if (r.creature && (src.isAbility || !typesOf(src).isCreature)) return;
       if (r.oppOnly && (!toSeat || toSeat === seat)) return;
       if (r.playerOnly && !toPlayer) return;

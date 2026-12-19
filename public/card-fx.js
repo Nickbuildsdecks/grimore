@@ -2309,6 +2309,8 @@
     }
     // Agitator Ant: each player may put two +1/+1 counters on a creature they control; each creature that got them is goaded
     if (/^each player may put two \+1\/\+1 counters on a creature they control\. goad each creature that had counters put on it this way$/.test(whole)) { eff.ops.push({ op: 'eachCountersGoad', n: 2 }); eff.status = 'auto'; return eff; }
+    // Orthion: "create five tokens that are copies of ... they gain haste": "they" are the new tokens
+    for (let si = 1; si < sents.length; si++) if (/^they gain haste$/.test(String(sents[si]).trim()) && /^create .+ tokens that are copies of /.test(String(sents[si - 1]).trim())) sents[si] = 'it gains haste';
     // Silkguard: "auras, equipment, and modified creatures you control gain hexproof until end of turn" (checked as it resolves, after the counters)
     for (let si = 1; si < sents.length; si++) if (/^auras, equipment, and modified creatures you control gain hexproof until end of turn$/.test(String(sents[si]).trim())) sents[si] = 'hexproof-modified';
     // Lich-Knights' Conquest: sacrifice any number of artifacts, enchantments and/or tokens, then return that many creature cards
@@ -2516,6 +2518,8 @@
         // "you lose life equal to its mana value", "each opponent loses X life and you gain X life, where X is that card's mana value"
         // Promise of Loyalty: each player keeps one creature with a vow counter, and it can't attack the caster while the counter stays
         // The Eternal Wanderer: you choose a creature for each player; each player sacrifices the rest of their creatures
+        // Genesis Hydra: "then shuffle the rest into your library" after a look at the top cards
+        if (/^(?:then )?shuffle the rest into your library$/.test(s)) { const lo = eff.ops[eff.ops.length - 1]; if (lo && lo.op === 'dig' && !lo.rest) { lo.rest = 'shuffle'; continue; } }
         // Aetherspouts: each attacking creature's owner picks top or bottom of their own library
         if (/^for each attacking creature, its owner puts it on their choice of the top or bottom of their library$/.test(s)) { eff.ops.push({ op: 'tuck', to: { group: { each: 'creature', adj: ['attacking'] } }, ownerPick: true }); continue; }
         if (/^for each player, choose a creature that player controls$/.test(s)) { eff.ops.push({ op: 'keepChosenEach', kind: 'creature' }); continue; }
@@ -3053,6 +3057,8 @@
     // Curiosity Crafter: "whenever a creature token you control deals combat damage to a player"
     [/^a creature token you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { token: true } })],
     [/^a modified creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { modified: true } })],
+    // Fynn, the Fangbearer: "a creature you control with deathtouch deals combat damage to a player"
+    [/^a creature you control with (deathtouch|flying|lifelink|trample|menace|vigilance|reach|haste|first strike|double strike) deals combat damage to a player$/, (m) => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { withKw: m[1] } })],
     // Bred for the Hunt: "a creature you control with a +1/+1 counter on it deals combat damage to a player"
     [/^a creature you control with a \+1\/\+1 counter on it deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { plusCounter: true } })],
     [/^one or more artifact creatures you control deal combat damage to a player$/, () => ({ event: ['youArtCombatDamage'] })],
@@ -3156,7 +3162,7 @@
     // Prosperous Thief: "one or more ninja or rogue creatures you control deal combat damage to a player"
     [/^one or more ([a-z]+)(?: or ([a-z]+))? creatures you control deal combat damage to a player$/, (m) => /^(?:artifact|enchantment|legendary|token|nontoken|white|blue|black|red|green|colorless|multicolored|other|attacking|tapped|untapped)$/.test(m[1]) ? null : ({ event: ['youSubCombatDamage'], filter: { subs: [m[1], m[2]].filter(Boolean) } })],
     [/^(?:equipped|enchanted) creature attacks$/, () => ({ event: ['attack'], attached: true })],
-    [/^(?:equipped|enchanted) creature deals combat damage to a player(?: or planeswalker)?$/, () => ({ event: ['combatDamagePlayer'], attached: true })],
+    [/^(?:equipped|enchanted) creature deals combat damage to a player(?: or (?:planeswalker|battle))?$/, () => ({ event: ['combatDamagePlayer'], attached: true })],
     // any damage, combat or not (Curiosity, Ophidian Eye)
     [/^(?:equipped|enchanted) creature deals damage to (a player|an opponent)$/, (m) => ({ event: ['dmgPlayer'], attached: true, filter: { opp: m[1] === 'an opponent' } })],
     // Mikaeus, the Unhallowed: "whenever a Human deals damage to you"
@@ -3829,6 +3835,7 @@
     if (/^if one or more tokens would be created under your control, those tokens plus that many 1\/1 green squirrel creature tokens are created instead$/.test(line)) return { kind: 'static', text: line, repl: { squirrelPlus: 1 }, status: 'auto' };
     // damage replacement (CR 614.1a): Torbran, Fiery Emancipation, City on Fire, Twinflame Tyrant, Solphim, Furnace of Rath
     // Gratuitous Violence: only your creatures' damage is doubled (CR 614.1a)
+    if (/^double all damage that sources you control of the chosen type would deal$/.test(line)) return { kind: 'static', text: line, dmgRepl: { mine: true, mul: 2, chosenSub: true }, status: 'auto' };   // Collective Inferno
     if (/^if a creature you control would deal damage to a permanent or player, it deals double that damage (?:to that permanent or player )?instead$/.test(line)) return { kind: 'static', text: line, dmgRepl: { mine: true, creature: true, mul: 2 }, status: 'auto' };
     if ((m = /^if an? (?:(white|blue|black|red|green) )?source( you control)? would deal (noncombat |combat )?damage to (an opponent or a permanent an opponent controls|a permanent or player|a player or permanent), (?:it|that source) deals (double that damage|triple that damage|that much damage plus (\d+))(?: to that (?:permanent or player|player or permanent))? instead$/.exec(line))) {
       const C = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
