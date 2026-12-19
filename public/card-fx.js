@@ -601,6 +601,8 @@
     if (/^the number of (?:creatures|permanents|nonland permanents) destroyed this way$/.test(t)) return { destroyedN: true };
     if (/^the number of basic land types among lands you control$/.test(t)) return { domain: true };
     if ((m = /^your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))?$/.exec(t))) return { devotion: COLORS[m[1]] + (m[2] ? COLORS[m[2]] : '') };
+    // Storm Herd: "where x is your life total" (counted as it resolves)
+    if (/^your life total$/.test(t)) return { yourLife: true };
     if (/^the sacrificed creature's power$/.test(t)) return { sacrificedPower: true };
     if (/^the sacrificed creature's toughness$/.test(t)) return { sacrificedTough: true };
     // Eldritch Evolution, Birthing Pod: "2 plus the sacrificed creature's mana value"
@@ -1039,13 +1041,17 @@
     // manlands: "~ becomes a 4/4 white and blue Elemental creature with flying until end of turn" (CR 613.4b sets base P/T)
     [/^(?:until end of turn, )?(~|@t\d+) becomes an? (\d+|x)\/(\d+|x) ((?:[a-z]+(?:,| and)? )*?)(artifact )?creature(?: with (.+?))?(?: until end of turn)?$/, (m, ctx) => {
       let w = (m[6] || '').replace(/(?:,? and )?all creature types/, '').trim();
+      // Raging Ravine: 'with "whenever this creature attacks, put a +1/+1 counter on it."' (a triggered ability it has until end of turn)
+      let trigs = null;
+      { const q = /^"([^"]+?)\.?"$/.exec(w); if (q) { const qa = analyze({ name: 'Granted', typeLine: 'Creature', oracle: q[1].replace(/~/g, 'this creature').replace(/^./, ch => ch.toUpperCase()) + '.' }); if (!qa || qa.triggers.length !== 1 || qa.activated.length || qa.statics.length || qa.triggers[0].status !== 'auto') return null; trigs = qa.triggers; w = ''; } }
       const kws = w ? kwSplit(w) : [];
       if (w && kws.length !== w.split(/,? and |, /).filter(Boolean).length) return null;
       const to = m[1] === '~' ? { self: true } : readRef(m[1], ctx); if (!to) return null;
       const pt = (v) => v === 'x' ? { x: 1 } : +v;
       // its creature types ("an Elemental creature"); its colors are the words before them
       const subs = (m[4] || '').replace(/,| and /g, ' ').split(/\s+/).filter(w => w && !/^(white|blue|black|red|green|colorless|legendary)$/.test(w));
-      return [Object.assign({ op: 'animate', to, p: pt(m[2]), t: pt(m[3]), kws, artifact: !!m[5] }, subs.length ? { subs } : {})];
+      const cols = (m[4] || '').replace(/,| and /g, ' ').split(/\s+/).filter(w => COLORS[w] && w !== 'colorless').map(w => COLORS[w]).join('');
+      return [Object.assign({ op: 'animate', to, p: pt(m[2]), t: pt(m[3]), kws, artifact: !!m[5] }, subs.length ? { subs } : {}, trigs ? { trigs } : {}, cols ? { colors: cols } : {})];
     }],
     [/^extra land drop (\d)$/, (m) => [{ op: 'extraLand', n: +m[1] }]],
     [/^wheel (greatest|\d+)$/, (m) => [{ op: 'wheel', n: m[1] === 'greatest' ? 'greatest' : +m[1] }]],
@@ -2123,6 +2129,12 @@
       eff.ops.push({ op: 'exile', to: { group: { each: 'creature', adj: ['attacking'], ofT: 0 } }, countN: true }, { op: 'search', who: { t: 0 }, amt: { exiledN: true }, dest: 'battlefield', tapped: true, filter: 'basic land', optional: true });
       eff.status = 'auto'; return eff;
     }
+    // Semester's End: exile your creatures and/or planeswalkers; they return at the next end step with an extra counter (a +1/+1 counter on a creature, a loyalty counter on a planeswalker)
+    if (/^exile any number of target creatures and\/or planeswalkers you control\. at the beginning of the next end step, return each of them to the battlefield under its owner's control\. each of them enters with an additional \+1\/\+1 counter on it if it's a creature and an additional loyalty counter on it if it's a planeswalker$/.test(whole)) {
+      eff.targets.push({ kinds: ['creature', 'planeswalker'], ctrl: 'you', adj: [], count: 'any', upTo: true });
+      eff.ops.push({ op: 'exile', to: { t: 0 } }, { op: 'delayed', when: 'nextEnd', ops: [{ op: 'reanimate', to: { t: 0 }, tapped: false, owner: true, enterCounters: [{ kind: '+1/+1', n: 1, ifType: 'creature' }, { kind: 'loyalty', n: 1, ifType: 'planeswalker' }] }] });
+      eff.status = 'auto'; return eff;
+    }
     // Expel the Interlopers: "choose a number between 0 and 10. destroy all creatures with power greater than or equal to the chosen number"
     { const ex = /^choose a number between (\d+) and (\d+)\. destroy all creatures with power greater than or equal to the chosen number$/.exec(whole);
       if (ex) { eff.ops.push({ op: 'numberWrath', min: +ex[1], max: +ex[2] }); eff.status = 'auto'; return eff; } }
@@ -2133,6 +2145,8 @@
     { const am = /^add an amount of \{([wubrgc])\} equal to the sacrificed creature's mana value$/.exec(whole); if (am) { eff.ops.push({ op: 'manaAmt', amt: { sacrificedMv: true }, color: am[1].toUpperCase() }); eff.status = 'auto'; return eff; } }
     // Final Parting: "search your library for two cards. put one into your hand and the other into your graveyard. then shuffle"
     if (/^search your library for two cards\. put one into your hand and the other into your graveyard\. then shuffle$/.test(whole)) { eff.ops.push({ op: 'search', amt: { n: 2 }, dest: 'handGy', filter: 'card' }); eff.status = 'auto'; return eff; }
+    // Raging Ravine: '... creature with "whenever this creature attacks, put a +1/+1 counter on it." it's still a land' (the sentence after the quote stays a land)
+    for (let si = 0; si < sents.length; si++) sents[si] = sents[si].replace(/^((?:until end of turn, )?~ becomes an? .+ creature with "[^"]+?)\.?" it's still a land$/, '$1."');
     // Momentous Fall: "you draw cards equal to the sacrificed creature's power, then you gain life equal to its toughness"
     for (let si = 0; si < sents.length; si++) { const mf = /^(you draw cards equal to the sacrificed creature's power), then (you gain life equal to) its toughness$/.exec(sents[si]); if (mf) sents.splice(si, 1, mf[1], `${mf[2]} the sacrificed creature's toughness`); }
     // Thrasios: "scry 1, then reveal the top card of your library"
@@ -3163,6 +3177,8 @@
     [/^an? (artifact|enchantment|land|planeswalker) enters$/, (m) => ({ event: ['etbOther'], filter: { kind: m[1], other: false, ctrl: null } })],
     // The Cabbage Merchant: "whenever a creature deals combat damage to you"
     [/^an? creature deals combat damage to you$/, () => ({ event: ['dmgPlayer'], filter: { cbToYou: true } })],
+    // Magmakin Artillerist: "whenever you discard one or more cards" (one event for the batch; "that much" is how many)
+    [/^you discard one or more cards$/, () => ({ event: ['discardBatch'] })],
     // Bone Miser: "whenever you discard a creature card" / "a noncreature, nonland card"
     [/^you discard (?:a|an) (creature|land|artifact|enchantment|instant|sorcery|nonland|noncreature|noncreature nonland|instant or sorcery) card$/, (m) => ({ event: ['discard'], filter: { dKind: m[1] } })],
     // Tome of Legends: "whenever your commander enters or attacks"
@@ -3328,7 +3344,7 @@
     if (!trig && /^an? (?=(?:nontoken )?(?:creature|land) )/.test(cond)) { const c2 = cond.replace(/^an? /, ''); for (const [re, fn] of TRIGGERS) { const mm = re.exec(c2); if (mm) { trig = fn(mm); if (trig) break; } } }
     if (!trig) return { kind: 'trigger', text: line, status: 'manual', cond };
     // Rampaging Ferocidon: "whenever another creature enters, ~ deals 1 damage to that creature's controller"
-    const hint = trig.event.includes('etbOther') && /^~ deals \d+ damage to that creature's controller$/.test(body) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attacksPlayer') ? { thatPlayer: 'caster' } : trig.filter && trig.filter.oppAttacker ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('oppUnblockedYou') || (trig.filter && trig.filter.otherNotYou) ? { thatPlayer: 'caster' } : trig.event.includes('untapped') && !(trig.filter && trig.filter.self) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('landPlayed') && trig.filter && trig.filter.anyP ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') || trig.event.includes('oppDiscard') || trig.event.includes('tappedManaAny') || (trig.event.length === 1 && trig.event[0] === 'targeted') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmgOther') ? { evAmt: true, evSrc: true } : trig.filter && trig.filter.gyOrExile ? { selfMoved: true } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('srcDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? Object.assign({ thatPlayer: 'damagedPlayer', defending: true, evAmt: true }, trig.anyMine && !trig.batch ? { last: 'ev' } : {}) : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
+    const hint = trig.event.includes('discardBatch') ? { evAmt: true } : trig.event.includes('etbOther') && /^~ deals \d+ damage to that creature's controller$/.test(body) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attacksPlayer') ? { thatPlayer: 'caster' } : trig.filter && trig.filter.oppAttacker ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('oppUnblockedYou') || (trig.filter && trig.filter.otherNotYou) ? { thatPlayer: 'caster' } : trig.event.includes('untapped') && !(trig.filter && trig.filter.self) ? { thatPlayer: 'caster', permCtrl: true } : trig.event.includes('attachedDies') && !trig.active ? { last: 'ev' } : trig.active ? { thatPlayer: 'caster' } : trig.event.includes('lifeGain') || trig.event.includes('lifeLoss') ? { evAmt: true, thatPlayer: 'caster' } : trig.event.includes('counterAdded') && trig.filter && trig.filter.mine ? { evAmt: true } : trig.event.includes('sacrifice') || trig.event.includes('cardToGy') || ((trig.event.includes('diesOther') || trig.event.includes('etbOther')) && trig.filter && trig.filter.ctrl === 'opp') ? { thatPlayer: 'caster' } : trig.event.includes('landPlayed') && trig.filter && trig.filter.anyP ? { thatPlayer: 'caster' } : trig.event.includes('cast') || trig.event.includes('oppCast') || trig.event.includes('oppDraw') || trig.event.includes('oppDiscard') || trig.event.includes('tappedManaAny') || (trig.event.length === 1 && trig.event[0] === 'targeted') ? { thatPlayer: 'caster' } : trig.event.includes('dealtDmgOther') ? { evAmt: true, evSrc: true } : trig.filter && trig.filter.gyOrExile ? { selfMoved: true } : trig.event.includes('dealtDmg') ? { evAmt: true } : trig.event.includes('srcDmg') ? { evAmt: true } : trig.event.includes('combatDamagePlayer') || trig.event.includes('dmgPlayer') ? Object.assign({ thatPlayer: 'damagedPlayer', defending: true, evAmt: true }, trig.anyMine && !trig.batch ? { last: 'ev' } : {}) : trig.event.includes('youCombatDamage') ? { thatPlayer: 'damagedPlayer', defending: true } : trig.event.includes('attack') ? { defending: true } : null;
     const once = /(?:^|\.\s*)this ability triggers only once each turn$/.test(body);
     if (once) body = body.replace(/\.?\s*this ability triggers only once each turn$/, '');
     // "do this only once each turn": the choice is checked as it resolves, so a turn's first yes uses it up
@@ -3983,6 +3999,8 @@
     if (/^as an additional cost to cast (?:~|this spell), pay x life$/.test(line)) return { kind: 'static', text: line, addCost: { life: 'X' }, status: 'auto' };
     if ((m = /^as an additional cost to cast (?:~|this spell), pay (\d+) life$/.exec(line))) return { kind: 'static', text: line, addCost: { life: +m[1] }, status: 'auto' };
     // Thriving lands: "~ enters tapped. as it enters, choose a color other than blue"
+    // Crossroads Village: "this land enters tapped. as it enters, choose a color." (one paragraph)
+    if (/^~ enters(?: the battlefield)? tapped\. as it enters(?: the battlefield)?, choose a color$/.test(line)) return { kind: 'static', text: line, entersTapped: true, chooseOnEnter: 'color', status: 'auto' };
     if ((m = /^~ enters(?: the battlefield)? tapped\. as it enters(?: the battlefield)?, choose a color other than (white|blue|black|red|green)$/.exec(line))) return { kind: 'static', text: line, entersTapped: true, chooseOnEnter: 'color', chooseNot: m[1], status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, choose a creature type\. ~ enters(?: the battlefield)? with an? (\w+) counter on it for each creature you control of the chosen type$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: 'creature type', countersChosen: m[1], status: 'auto' };
     // Moraug, Fury of Akoum

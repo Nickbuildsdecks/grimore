@@ -610,7 +610,7 @@ const Arena = (() => {
       allMyCards().forEach(c => { if (!c.hydrated) { const d = cardCache[cacheKey(c.name)] || cardCache[cacheKey(c.name.split(' // ')[0])]; if (d) applyData(c, d); } });
     }
     // planeswalkers already on the battlefield get starting loyalty once we know it
-    allMyCards().forEach(c => { if (c.loyalty != null && typesOf(c).isPlaneswalker && c.counters.loyalty === undefined && c.row) c.counters.loyalty = c.loyalty; });
+    allMyCards().forEach(c => { if (c.loyalty != null && typesOf(c).isPlaneswalker && c.counters.loyalty === undefined && c.row) c.counters.loyalty = parseInt(c.loyalty, 10) || 0; });   // a face's loyalty can arrive as text
     requestRender();
     if (state.toolOpen === 'tokens') renderToolPanel();
   }
@@ -1023,7 +1023,7 @@ const Arena = (() => {
         c.faceDown = !!opts.faceDown;
         const t = typesOf(c);
         c.sick = t.isCreature && !t.hasHaste;
-        if (t.isPlaneswalker && c.loyalty != null && c.counters.loyalty === undefined) c.counters.loyalty = c.loyalty;
+        if (t.isPlaneswalker && c.loyalty != null && c.counters.loyalty === undefined) c.counters.loyalty = parseInt(c.loyalty, 10) || 0;
         c._enter = Date.now();
         // daybound: if it's neither day nor night, it becomes day; at night it enters transformed (CR 726.2, 702.145e)
         if (!c.faceDown && fxBound(c, 'daybound')) { if (!state.dayNight) setDayNight('day'); else if (state.dayNight === 'night') { c.flipped = true; } }
@@ -3535,7 +3535,7 @@ const Arena = (() => {
   function fxDrawCount(seat) { const p = P(seat); if (!p) return 1; if (p._drawT !== state.turn) { p._drawT = state.turn; p._drawN = 0; } p._drawN = (p._drawN || 0) + 1; return p._drawN; }
   function cleanupDamage(seat) {
     // CR 514.2: damage wears off and "until end of turn" effects end — for every local board
-    Object.values(state.players).forEach(p => { if (!p.isRemote) p.zones.battlefield.forEach(c => { c.damage = 0; c._deathtouched = false; c.ptMod = { p: 0, t: 0 }; c.eotKws = null; c.eotFlags = null; c.eotTrigs = null; c.regen = 0; if (c._eotTl) { c.typeLine = c._eotTl; c._eotTl = null; } if (c._cloneEOT && c._orig) { const was = c.name; Object.assign(c, c._orig); delete c._orig; delete c._cloneEOT; fxDirty(); log(`${escapeHtml(was)} is ${nm(c)} again.`); } }); });
+    Object.values(state.players).forEach(p => { if (!p.isRemote) p.zones.battlefield.forEach(c => { c.damage = 0; c._deathtouched = false; c.ptMod = { p: 0, t: 0 }; c.eotKws = null; c.eotFlags = null; c.eotTrigs = null; c.regen = 0; if (c._eotTl) { c.typeLine = c._eotTl; c._eotTl = null; } if (c._eotCol != null) { c.colors = c._eotCol; c._eotCol = null; } if (c._cloneEOT && c._orig) { const was = c.name; Object.assign(c, c._orig); delete c._orig; delete c._cloneEOT; fxDirty(); log(`${escapeHtml(was)} is ${nm(c)} again.`); } }); });
     fxReturnBorrowed(false);
   }
   // CR 701.15b: a regeneration shield replaces one destruction (not toughness 0 or sacrifice).
@@ -5818,6 +5818,7 @@ const Arena = (() => {
     const cnt = fxCountOf(a, ctx);
     if (cnt != null) return cnt;
     if (a.x) return (ctx.x || 0) * (a.x === -1 ? -1 : 1);
+    if (a.yourLife) return Math.max(0, (P(ctx.controller) || {}).life || 0);   // Storm Herd
     if (a.sacrificedPower) return ctx.sacPower || 0;
     if (a.sacrificedMv) return ctx.sacMv || 0;
     if (a.sacrificedTough) return ctx.sacTough || 0;
@@ -6399,6 +6400,10 @@ const Arena = (() => {
               if (add.length) c.typeLine = / — /.test(tl) ? tl + ' ' + add.join(' ') : tl + ' — ' + add.join(' ');
             }
             if ((op.kws || []).length) fxPumpLocal(c, 0, 0, op.kws);
+            // Raging Ravine: a triggered ability it has until end of turn
+            if ((op.trigs || []).length) c.eotTrigs = { turn: state.turn, list: (c.eotTrigs && c.eotTrigs.turn === state.turn ? c.eotTrigs.list : []).concat(op.trigs) };
+            // its colors until end of turn ("a 3/3 red and green Elemental creature", CR 105.3)
+            if (op.colors) { if (c._eotCol == null) c._eotCol = c.colors || ''; c.colors = op.colors; }
             log(`${nm(c)} became a ${pp}/${tt} creature until end of turn.`);
             return;
           }
@@ -6649,6 +6654,8 @@ const Arena = (() => {
           // Nine-Lives Familiar: "with one fewer revival counter" than it died with (CR 603.10a)
           if (op.enterCounter) { const x = cardByUid(o.uid); const fx2 = x && findCard(o.uid); const en = op.enterCounter.n && op.enterCounter.n.evCounterLess ? Math.max(0, ((ctx.evCounters || {})[op.enterCounter.n.evCounterLess] || 0) - 1) : op.enterCounter.n; if (x && fx2 && fx2.zone === 'battlefield' && en > 0 && !(op.enterCounter.ifCreature && !typesOf(x).isCreature)) fxCountersLocal(x, op.enterCounter.kind, en); }
           if (op.withCounter) { const x = cardByUid(o.uid); const fx2 = x && findCard(o.uid); if (x && fx2 && fx2.zone === 'battlefield') fxCountersLocal(x, op.withCounter.kind, op.withCounter.n); }
+          // Semester's End: an extra counter by what it is as it enters (CR 122.6)
+          if (op.enterCounters) { const x = cardByUid(o.uid); const fx2 = x && findCard(o.uid); if (x && fx2 && fx2.zone === 'battlefield') op.enterCounters.forEach(ec => { if (typesOf(x)['is' + ec.ifType[0].toUpperCase() + ec.ifType.slice(1)]) fxCountersLocal(x, ec.kind, ec.n); }); }
           if (op.transformed) { const x = cardByUid(o.uid); if (x) { x.flipped = true; log(`${escapeHtml(f.card.name)} returned transformed as <strong>${escapeHtml(faceOf(x).name || 'its back face')}</strong>.`); } }
           // Alesha, Who Smiles at Death: "tapped and attacking" (CR 508.4): it attacks what the source attacks, and was never declared
           if (op.attacking) { const x = cardByUid(o.uid); const seat = ctx.controller; if (x && seat === 'me' && ['declareAttackers', 'declareBlockers'].includes(state.phase) && state.attackers.size > 0) { const d = state.attackers.get(ctx.srcUid) || [...state.attackers.values()][0]; if (d) { state.attackers.set(x.uid, d); log(`${nm(x)} enters tapped and attacking.`); } } }
@@ -10334,7 +10341,7 @@ const Arena = (() => {
     n = fxCounterAmount(c, kind, n);
     if (kind === '+1/+1' && c.counters['-1/-1']) { const k = Math.min(n, c.counters['-1/-1']); c.counters['-1/-1'] -= k; n -= k; if (!c.counters['-1/-1']) delete c.counters['-1/-1']; }   // CR 704.5q
     else if (kind === '-1/-1' && c.counters['+1/+1']) { const k = Math.min(n, c.counters['+1/+1']); c.counters['+1/+1'] -= k; n -= k; if (!c.counters['+1/+1']) delete c.counters['+1/+1']; }
-    if (n > 0) c.counters[kind] = (c.counters[kind] || 0) + n;
+    if (n > 0) c.counters[kind] = (+c.counters[kind] || 0) + n;
     log(`${nm(c)} got ${kind} counter${n === 1 ? '' : 's'}.`);
     // Midnight Clock: "when the twelfth glimmer counter is put on ~"
     if (n > 0 && FX) { const f = findCard(c.uid); if (f) fxEvent('counterAdded', { uid: c.uid, seat: f.seat, kind, before: c.counters[kind] - n, after: c.counters[kind], amt: n }); }
@@ -12355,6 +12362,7 @@ const Arena = (() => {
       case 'untapped': return f.self ? ev.uid === perm.uid : true;
       case 'oppUnblockedYou': return ev.seat === seat && ev.attSeat && ev.attSeat !== seat;
       case 'youCombatDamage': return ev.seat === seat;
+      case 'discardBatch': return ev.seat === seat;
       case 'youSubCombatDamage': return ev.seat === seat && (!f.subs || (ev.subs || []).some(w => w === '*' || f.subs.includes(w)));
       case 'youArtCombatDamage': return ev.seat === seat;
       case 'youTrampleCombatDamage': return ev.seat === seat;
@@ -13049,7 +13057,7 @@ const Arena = (() => {
       // a + loyalty cost puts loyalty counters: "if you would put" replacements apply (Lae'zel, Vorinclex), "if an effect would put" ones don't (Doubling Season)
       let add = cost.loyalty;
       if (add > 0) { const reps = fxReplStatics(seat); reps.forEach(r => { if (r.counterAddYou) add += r.counterAddYou; }); reps.forEach(r => { if (r.counterMultYou) add *= r.counterMultYou; }); }
-      c.counters.loyalty = (c.counters.loyalty || 0) + add;
+      c.counters.loyalty = (+c.counters.loyalty || 0) + add;
     }
     if (cost.loyalty === 'X') c.counters.loyalty = (c.counters.loyalty || 0) - x;
     if (ab.kind === 'loyalty') { c._loyaltyN = c._loyaltyTurn === state.turn ? (c._loyaltyN || 1) + 1 : 1; c._loyaltyTurn = state.turn; }
@@ -13331,6 +13339,7 @@ const Arena = (() => {
   function fxDiscarded(seat, uids) {
     (uids || []).forEach(u => { const c = cardByUid(u); if (c) c._discTurn = state.turn; });   // mayhem (CR 702.187)
     (uids || []).forEach(u => { fxEvent('discard', { seat, uid: u }); fxEvent('oppDiscard', { seat, uid: u }); });
+    if ((uids || []).length) fxEvent('discardBatch', { seat, n: uids.length });   // Magmakin Artillerist: "one or more cards"
     // the other players' permanents watch for it too (Waste Not)
     if (seat === 'me' && state.mode === 'mp' && typeof fxOn === 'function' && fxOn() && (uids || []).length) mpSend('fx', { op: 'discarded', k: (uids || []).slice(0, 20).map(u => { const c = cardByUid(u); const t = c ? typesOf(c) : {}; return (t.isCreature ? 'c' : '') + (t.isLand ? 'l' : '') + (t.isCreature || t.isArtifact || t.isEnchantment || t.isLand || t.isPlaneswalker || t.isBattle ? 'p' : ''); }), u: (uids || []).slice(0, 20) });
     // madness (CR 702.35): the discarded card is exiled instead, and a trigger lets its owner cast it for its madness cost
@@ -14091,7 +14100,7 @@ const Arena = (() => {
         delete state.fxLent[id];
         const c = w.card;
         const dest = ['battlefield', 'graveyard', 'exile', 'hand', 'library'].includes(d.dest) ? d.dest : 'graveyard';
-        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null; c.solved = false; c.goaded = null; c.echoDone = false; c.earthbent = false; if (c._eotTl) { c.typeLine = c._eotTl; c._eotTl = null; } if (c._preSubTl) { c.typeLine = c._preSubTl; c._preSubTl = null; } c._addCol = null;
+        c.damage = 0; c.attachedTo = null; c.ptMod = { p: 0, t: 0 }; c.eotFlags = null; c.eotKws = null; c.ntKws = null; c.classLevel = null; c.solved = false; c.goaded = null; c.echoDone = false; c.earthbent = false; if (c._eotTl) { c.typeLine = c._eotTl; c._eotTl = null; } if (c._preSubTl) { c.typeLine = c._preSubTl; c._preSubTl = null; } if (c._eotCol != null) { c.colors = c._eotCol; c._eotCol = null; } c._addCol = null;
         if (dest === 'battlefield') { c.tapped = !!d.tp; c.counters = readCounters(d.c); me().zones.battlefield.push(c);
           // Alexios passed on: it comes back to its owner, who hands it to the next player
           const fs = d.fwd != null ? Object.keys(state.players).find(s2 => P(s2).mpSeat === d.fwd) : null;
