@@ -5793,6 +5793,7 @@ const Arena = (() => {
     if (a.sumMv) return a.sumMv.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).reduce((t, o) => { const c = cardByUid(o.uid); return t + (c && !c.faceDown ? (c.cmc || 0) : 0); }, 0), 0);
     if (a.maxTough) return fxCardsOf(fxGroup(a.maxTough, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); const pt = c ? effectivePT(c) : null; return Math.max(m, pt ? pt.toughness : 0); }, 0);
     if (a.castMaxPow) { const c = cardByUid(ctx.srcUid); return c && c._castMaxPow > 0 ? c._castMaxPow : 0; }
+    if (a.maxMv) return fxCardsOf(fxGroup(a.maxMv, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); return Math.max(m, c && !c.faceDown ? (+c.cmc || 0) : 0); }, 0);
     if (a.maxPower) return fxCardsOf(fxGroup(a.maxPower, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); const pt = c ? effectivePT(c) : null; return Math.max(m, pt ? pt.power : 0); }, 0);
     if (a.mvOf) {
       const o = fxRef(a.mvOf, ctx)[0] || (a.mvOf.t != null && (ctx.targets[a.mvOf.t] || [])[0]);
@@ -7194,6 +7195,30 @@ const Arena = (() => {
         pick.forEach(u => { const o = cardByUid(u); const f = o && findCard(u); if (!o || !f || f.zone !== 'battlefield' || f.seat !== seat) return; moveCard(u, o.owner || seat, 'graveyard', { silent: true }); fxSacrificed(seat, o); log(`${pname(seat)} sacrificed ${nm(o)}.`); k++; });
         if (k) drawCard(seat, k, { noCheckpoint: true });
         runSBA();
+        return;
+      }
+      case 'sacAnyReturn': {
+        // Lich-Knights' Conquest: sacrifice any number of artifacts, enchantments and/or tokens, then return that many creature cards from your graveyard
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const p = P(seat);
+        const pool = p.zones.battlefield.filter(o => !fxNoSac(o) && (o.isToken || typesOf(o).isArtifact || typesOf(o).isEnchantment));
+        let pick = [];
+        if (pool.length) {
+          if (fxHuman(seat)) pick = await fxPick({ title: `${ctx.srcName}: sacrifice any number of artifacts, enchantments and/or tokens`, cards: pool.map(card => ({ card })), min: 0, max: pool.length, ok: 'Sacrifice' }) || [];
+          else { const room = p.zones.graveyard.filter(c => typesOf(c).isCreature).length; pick = pool.filter(o => (o.isToken && ((effectivePT(o) || {}).power || 0) <= 1) || (!typesOf(o).isCreature && !o.isToken && (+o.cmc || 0) <= 2)).slice(0, room).map(o => o.uid); }
+        }
+        let k = 0;
+        pick.forEach(u => { const o = cardByUid(u); const f = o && findCard(u); if (!o || !f || f.zone !== 'battlefield' || f.seat !== seat) return; moveCard(u, o.owner || seat, 'graveyard', { silent: true }); fxSacrificed(seat, o); log(`${pname(seat)} sacrificed ${nm(o)}.`); k++; });
+        runSBA();
+        if (!k) { log(`${escapeHtml(ctx.srcName)}: nothing was sacrificed, so nothing returns.`); return; }
+        const gy = p.zones.graveyard.filter(c => typesOf(c).isCreature);
+        let back;
+        if (gy.length <= k) back = gy.map(c => c.uid);
+        else if (fxHuman(seat)) back = (await fxPick({ title: `${ctx.srcName}: return ${k} creature card${k === 1 ? '' : 's'} from your graveyard to the battlefield`, cards: gy.map(card => ({ card })), min: k, max: k, ok: 'Return them' }) || []).slice(0, k);
+        else back = gy.slice().sort((x, y) => (+y.cmc || 0) - (+x.cmc || 0)).slice(0, k).map(c => c.uid);
+        const names = [];
+        back.forEach(u => { const c = cardByUid(u); const f = c && findCard(u); if (!c || !f || f.zone !== 'graveyard') return; moveCard(u, seat, 'battlefield', { silent: true }); names.push(nm(c)); });
+        log(`${escapeHtml(ctx.srcName)}: ${names.length} creature card${names.length === 1 ? '' : 's'} returned to the battlefield${names.length ? ': ' + names.join(', ') : ''}.`);
         return;
       }
       case 'rummage': {
@@ -10189,7 +10214,7 @@ const Arena = (() => {
   function fxReplStatics(seat) {
     const out = [];
     if (!FX || !P(seat)) return out;
-    P(seat).zones.battlefield.forEach(p => { if (p.faceDown) return; const fx = fxOf(p); if (fx) fx.statics.forEach(s => { if (s.repl && s.status === 'auto') out.push(s.repl); }); });
+    P(seat).zones.battlefield.forEach(p => { if (p.faceDown) return; const fx = fxOf(p); if (fx) fx.statics.forEach(s => { if (s.repl && s.status === 'auto') out.push(s.repl.other ? Object.assign({ _src: p.uid }, s.repl) : s.repl); }); });
     return out;
   }
   async function fxRiot(c, seat) {
@@ -10315,7 +10340,7 @@ const Arena = (() => {
     const reps = fxReplStatics(f.seat);
     const isCr = /creature/i.test(faceOf(c).typeLine || c.typeLine || '');
     const isArt = /artifact/i.test(faceOf(c).typeLine || c.typeLine || '');
-    if (kind === '+1/+1') reps.forEach(r => { if (r.plusOneAdd && (isCr || r.perm || (r.artCr && isArt))) n += r.plusOneAdd; });   // Kami of Whispered Hopes: any permanent
+    if (kind === '+1/+1') reps.forEach(r => { if (r.plusOneAdd && !(r.other && r._src === c.uid) && (isCr || r.perm || (r.artCr && isArt))) n += r.plusOneAdd; });   // Kami of Whispered Hopes: any permanent
     if (kind === '+1/+1' && isCr) reps.forEach(r => { if (r.plusOneMult) n *= r.plusOneMult; });
     if (kind === '+1/+1' && isCr) fxReplStaticsAll().forEach(r => { if (r.plusOneMultAll) n *= r.plusOneMultAll; });
     reps.forEach(r => { if (r.counterAddArtCr && (isCr || isArt)) n += r.counterAddArtCr; });   // Winding Constrictor: any kind
@@ -11182,6 +11207,7 @@ const Arena = (() => {
       if (cond.soulbond === 'ev') { const ef = ctx.evUid && findCard(ctx.evUid); if (!ef || ef.zone !== 'battlefield' || ef.seat !== sf.seat || fxPartner(ef.card)) return false; }
     }
     if (cond.evWasCreature && !ctx.evWasCreature) return false;
+    if (cond.evWasAttacking && !ctx.evWasAttacking) return false;
     if (cond.evNoMana && !ctx.evNoMana) return false;
     if (cond.dealtPlayer && !ctx.dealtPlayer) return false;
     if (cond.flipWon != null && !!ctx.flipWon !== cond.flipWon) return false;
@@ -11519,7 +11545,7 @@ const Arena = (() => {
     const c = item.card;
     const fx = item.fx;
     const seat = item.controller;
-    const ctx = { srcUid: fx ? fx.srcUid : c.uid, itemUid: c.uid, srcName: fx ? fx.srcName : c.name, controller: seat, targets: fx ? fx.targets || [] : [], x: fx ? fx.x || 0 : 0, sacPower: fx ? fx.sacPower || 0 : 0, roll: fx ? fx.roll || 0 : 0, sacMv: fx ? fx.sacMv || 0 : 0, sacTough: fx ? fx.sacTough || 0 : 0, sacLegend: !!(fx && fx.sacLegend), caster: fx ? fx.caster : null, damagedPlayer: fx ? fx.damagedPlayer : null, kicked: fx ? fx.kicked || 0 : 0, altPaid: fx ? !!fx.altPaid : false, giftTo: fx ? fx.giftTo || null : null, defending: fx ? fx.defending : null, attacker: fx ? fx.attacker || null : null, created: fx && fx.created ? fx.created.slice() : undefined, found: fx && fx.found ? fx.found.slice() : undefined, exiled: fx && fx.exiled ? fx.exiled.slice() : undefined, evUid: fx ? fx.evUid || null : null, castN: fx ? fx.castN || 0 : 0, castIS: fx ? fx.castIS || 0 : 0, evMv: fx ? fx.evMv || 0 : 0, evSpent: fx ? fx.evSpent : null, evCounters: fx ? fx.evCounters || null : null, evNoMana: fx ? !!fx.evNoMana : false, evWasCreature: fx ? !!fx.evWasCreature : false, evAmt: fx ? fx.evAmt || 0 : 0, evLkiTough: fx && fx.evLkiTough != null ? fx.evLkiTough : null, evBatch: fx ? fx.evBatch || null : null, fromZone: fx ? fx.fromZone || null : null, lki: {}, illegal: new Set() };
+    const ctx = { srcUid: fx ? fx.srcUid : c.uid, itemUid: c.uid, srcName: fx ? fx.srcName : c.name, controller: seat, targets: fx ? fx.targets || [] : [], x: fx ? fx.x || 0 : 0, sacPower: fx ? fx.sacPower || 0 : 0, roll: fx ? fx.roll || 0 : 0, sacMv: fx ? fx.sacMv || 0 : 0, sacTough: fx ? fx.sacTough || 0 : 0, sacLegend: !!(fx && fx.sacLegend), caster: fx ? fx.caster : null, damagedPlayer: fx ? fx.damagedPlayer : null, kicked: fx ? fx.kicked || 0 : 0, altPaid: fx ? !!fx.altPaid : false, giftTo: fx ? fx.giftTo || null : null, defending: fx ? fx.defending : null, attacker: fx ? fx.attacker || null : null, created: fx && fx.created ? fx.created.slice() : undefined, found: fx && fx.found ? fx.found.slice() : undefined, exiled: fx && fx.exiled ? fx.exiled.slice() : undefined, evUid: fx ? fx.evUid || null : null, castN: fx ? fx.castN || 0 : 0, castIS: fx ? fx.castIS || 0 : 0, evMv: fx ? fx.evMv || 0 : 0, evSpent: fx ? fx.evSpent : null, evCounters: fx ? fx.evCounters || null : null, evNoMana: fx ? !!fx.evNoMana : false, evWasCreature: fx ? !!fx.evWasCreature : false, evWasAttacking: fx ? !!fx.evWasAttacking : false, evAmt: fx ? fx.evAmt || 0 : 0, evLkiTough: fx && fx.evLkiTough != null ? fx.evLkiTough : null, evBatch: fx ? fx.evBatch || null : null, fromZone: fx ? fx.fromZone || null : null, lki: {}, illegal: new Set() };
     // last known information for every target (CR 608.2h)
     ctx.targets.flat().forEach(o => { if (o.kind === 'card') { const f = findCard(o.uid); if (f) { const pt = effectivePT(f.card); ctx.lki[o.uid] = { seat: f.seat, power: pt ? Math.max(0, pt.power) : 0, toughness: pt ? pt.toughness : 0, card: f.card }; } } });
     const srcNow = findCard(ctx.srcUid);
@@ -12661,7 +12687,7 @@ const Arena = (() => {
       return;
     }
     if (trig.once && perm._onceDone && perm._onceDone[trig.text] === state.turn) return;
-    if (trig.ifCond && !fxCond(trig.ifCond, { controller: seat, srcUid: perm.uid, targets: [], evCounters: ev.counters || null, evUid: ev.uid || null, evWasCreature: !!ev.wasCreature, evNoMana: !!ev.noMana, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), x: (ev.name === 'etb' || ev.name === 'castSelf') && ev.uid === perm.uid ? (ev.x || 0) : 0, caster: ev.seat || null, evLkiTough: ev.card && ev.card._lkiTough != null ? ev.card._lkiTough : null })) return;
+    if (trig.ifCond && !fxCond(trig.ifCond, { controller: seat, srcUid: perm.uid, targets: [], evCounters: ev.counters || null, evUid: ev.uid || null, evWasCreature: !!ev.wasCreature, evWasAttacking: !!ev.wasAttacking, evNoMana: !!ev.noMana, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), x: (ev.name === 'etb' || ev.name === 'castSelf') && ev.uid === perm.uid ? (ev.x || 0) : 0, caster: ev.seat || null, evLkiTough: ev.card && ev.card._lkiTough != null ? ev.card._lkiTough : null })) return;
     if (trig.ifClause && fxHuman(seat)) {
       const yes = await confirmDialog(`${name} triggered`, `Only if ${String(trig.ifClause).replace(/~/g, name)}. Is that true right now?`, 'Yes');
       if (!yes) return;
@@ -12676,7 +12702,7 @@ const Arena = (() => {
       log(`${nm(perm)} is exerted. It won't untap during its controller's next untap step.`);
       if (!(trig.effect.ops || []).length) return;
     }
-    const extra = { evLkiTough: ev.card && ev.card._lkiTough != null ? ev.card._lkiTough : null, evBatch: ev.batchUids || null, evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evNoMana: !!ev.noMana, x: (ev.name === 'etb' || ev.name === 'castSelf') && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, castIS: ev.nIS || 0, evMv: ev.mv || 0, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), evAmt: ev.amt || ev.n || (ev.batchUids ? ev.batchUids.length : 0), evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: ev.name === 'attacksPlayer' ? ev.seat || null : ev.name === 'oppUnblockedYou' ? ev.attSeat || null : ev.name === 'youAttack' && trig.filter && trig.filter.otherNotYou ? ev.seat || null : trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped' || ev.name === 'landPlayed' || ev.name === 'oppDiscard' || ev.name === 'tappedManaAny') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
+    const extra = { evLkiTough: ev.card && ev.card._lkiTough != null ? ev.card._lkiTough : null, evBatch: ev.batchUids || null, evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evWasAttacking: !!ev.wasAttacking, evNoMana: !!ev.noMana, x: (ev.name === 'etb' || ev.name === 'castSelf') && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, castIS: ev.nIS || 0, evMv: ev.mv || 0, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), evAmt: ev.amt || ev.n || (ev.batchUids ? ev.batchUids.length : 0), evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: ev.name === 'attacksPlayer' ? ev.seat || null : ev.name === 'oppUnblockedYou' ? ev.attSeat || null : ev.name === 'youAttack' && trig.filter && trig.filter.otherNotYou ? ev.seat || null : trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped' || ev.name === 'landPlayed' || ev.name === 'oppDiscard' || ev.name === 'tappedManaAny') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
     // Phyrexian Obliterator: "that source's controller"
     if (ev.name === 'dealtDmg' && ev.srcSeat && P(ev.srcSeat)) extra.caster = ev.srcSeat;
     // a modal trigger chooses its modes as it goes on the stack (CR 700.2b)

@@ -611,6 +611,8 @@
     if ((m = /^the total mana value of (.+)$/.exec(t))) { const gs = readGroups(m[1]); return gs ? { sumMv: gs } : null; }
     // Lifestream's Blessing: counted as the spell is cast, not as it resolves
     if (/^the greatest power among creatures you controlled as you cast ~$/.test(t)) return { castMaxPow: true };
+    // One with the Machine: "the greatest mana value among artifacts you control"
+    if ((m = /^the greatest mana value among (.+)$/.exec(t))) { const g = readGroup(m[1]); return g && g !== 'you' && g.each !== 'player' ? { maxMv: g } : null; }
     if ((m = /^the greatest power among (.+)$/.exec(t))) { let g = readGroup(m[1]); if (!g) { const gs = readGroups(m[1]); if (gs && gs.length === 1) g = gs[0]; } return g && g !== 'you' && g.each !== 'player' ? { maxPower: g } : null; }
     if ((m = /^the greatest toughness among (.+)$/.exec(t))) { const g = readGroup(m[1]); return g && g !== 'you' && g.each !== 'player' ? { maxTough: g } : null; }
     // Pact of the Serpent: "the number of creatures they control of the chosen type" (they: the targeted player)
@@ -676,6 +678,7 @@
     // Temple of Power
     if ((m = /^red sources you controlled dealt (\d+) or more noncombat damage this turn$/.exec(t))) return { redNcMin: +m[1] };
     if (/^it was a creature$/.test(t)) return { evWasCreature: true };
+    if (/^it was attacking$/.test(t)) return { evWasAttacking: true };   // Zurgo Stormrender: the token as it last existed
     // Proft's Eidetic Memory: "if you've drawn more than one card this turn"
     if ((m = /^you've drawn (more than one card|two or more cards|three or more cards|four or more cards) this turn$/.exec(t))) return { drewMin: m[1] === 'more than one card' ? 2 : num(m[1].split(' ')[0]) };
     // Vaultborn Tyrant: "when ~ dies, if it's not a token, ..." (the card that died, CR 603.10a)
@@ -1332,6 +1335,8 @@
     [new RegExp(`^put ${NUM} ([+-]1/[+-]1|\\w+) counters?, ${NUM} ([+-]1/[+-]1|\\w+) counters?,? and ${NUM} ([+-]1/[+-]1|\\w+) counters? on (.+)$`), (m, ctx) => { const to = readRef(m[7], ctx); return to && !to.group ? [{ op: 'counters', to, kind: m[2], amt: amount(m[1], ctx) }, { op: 'counters', to, kind: m[4], amt: amount(m[3], ctx) }, { op: 'counters', to, kind: m[6], amt: amount(m[5], ctx) }] : null; }],
     [new RegExp(`^put ${NUM} ([+-]1/[+-]1|\\w+) counters? and ${NUM} ([+-]1/[+-]1|\\w+) counters? on (.+)$`), (m, ctx) => { const to = readRef(m[5], ctx); return to && !to.group ? [{ op: 'counters', to, kind: m[2], amt: amount(m[1], ctx) }, { op: 'counters', to, kind: m[4], amt: amount(m[3], ctx) }] : null; }],
     [new RegExp(`^put ${NUM} ([+-]1/[+-]1|\\w+) counters? on (.+)$`), (m, ctx) => { const to = readRef(m[3].replace(/^each of (@t\d+)$/, '$1'), ctx); if (to && to.group) ctx.lastGroup = to.group; return to ? [{ op: 'counters', to, kind: m[2], amt: amount(m[1], ctx) }] : null; }],
+    // Nykthos Paragon: "put that many +1/+1 counters on each creature you control"
+    [/^put that many ([+-]1\/[+-]1|\w+) counters on (.+)$/, (m, ctx) => { const to = readRef(m[2], ctx); return to ? [{ op: 'counters', to, kind: m[1], amt: { evAmt: true } }] : null; }],
     [new RegExp(`^(@t\\d+|~) gets? ${NUM} ([+-]1/[+-]1) counters?$`), (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'counters', to, kind: m[3], amt: amount(m[2], ctx) }] : null; }],
     // tap / untap
     [/^(tap|untap) (.+?)(?:\. (?:it|that creature|those creatures) doesn't untap during its controller's next untap step)?$/, (m, ctx) => { const parts = m[2].split(/ and (?=@t)/); const ops = []; for (const p of parts) { const r = readRef(p, ctx); if (!r) return null; ops.push({ op: m[1], to: r }); } return ops; }],
@@ -2286,6 +2291,8 @@
       const px = /^you may pay \{x\}\. when you do, (?:~|he|she|it|they) deals x damage to (target player|target opponent|any target|target creature)$/.exec(whole);
       if (px) { const sub = parseEffect('~ deals x damage to ' + px[1]); if (sub.status === 'auto') { eff.ops.push({ op: 'ifDo', ops: [{ op: 'payXAny' }], reflex: Object.assign(sub, { text: '~ deals x damage to ' + px[1] }), optional: true, ask: 'pay {x}' }); eff.status = 'auto'; return eff; } }
     }
+    // Lich-Knights' Conquest: sacrifice any number of artifacts, enchantments and/or tokens, then return that many creature cards
+    if (/^sacrifice any number of artifacts, enchantments, and\/or tokens\. return that many creature cards from your graveyard to the battlefield$/.test(whole)) { eff.ops.push({ op: 'sacAnyReturn' }); eff.status = 'auto'; return eff; }
     // Sephiroth, One-Winged Angel: "you may sacrifice any number of other creatures. if you do, draw that many cards"
     {
       const sa = /^you may sacrifice any number of other (creatures|artifacts|permanents)\. if you do, draw that many cards$/.exec(whole);
@@ -3831,6 +3838,8 @@
     // Frenzied Baloth: "combat damage can't be prevented" (CR 615.12)
     if (/^combat damage can't be prevented$/.test(line)) return { kind: 'static', text: line, noPrevCombat: true, status: 'auto' };
     if (/^if an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead$/.test(line)) return { kind: 'static', text: line, repl: { counterMult: 2 }, status: 'auto' };
+    // Benevolent Hydra: only other creatures you control get the extra counter
+    if (/^if one or more \+1\/\+1 counters would be put on another creature you control, that many plus one \+1\/\+1 counters are put on it instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneAdd: 1, other: true }, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on an artifact or creature you control, that many plus one \+1\/\+1 counters are put on (?:it|that permanent) instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneAdd: 1, artCr: true }, status: 'auto' };   // Ozolith
     if (/^if one or more \+1\/\+1 counters would be put on a (?:creature|permanent) you control, that many plus one \+1\/\+1 counters are put on (?:it|that (?:creature|permanent)) instead$/.test(line)) return { kind: 'static', text: line, repl: /a permanent you control/.test(line) ? { plusOneAdd: 1, perm: true } : { plusOneAdd: 1 }, status: 'auto' };
     // Lae'zel, Vlaakith's Champion: counters you put on your creatures, planeswalkers or yourself (CR 614)
