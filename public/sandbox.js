@@ -3411,10 +3411,10 @@ const Arena = (() => {
       P(s).zones.battlefield.forEach(o => { if (o.faceDown || !o.tapped || o.doesntUntap) return; const f = fxOf(o); if (f && f.statics.some(st => st.untapOthers === 'self' && st.status === 'auto') && !typesOf(o).noUntap) { o.tapped = false; fxNoteUntap([o]); log(`${nm(o)} untapped during ${pposs(active, false)} untap step.`); } });
       // every Seedborn-style source: "permanents" untaps all, "artifacts" (Unwinding Clock) only that kind
       const srcs = [];
-      P(s).zones.battlefield.forEach(o => { if (o.faceDown) return; const f = fxOf(o); if (f) f.statics.forEach(st => { if (st.seedborn && st.status === 'auto') srcs.push({ o, kind: st.seedborn === true ? null : st.seedborn }); }); });
-      srcs.forEach(({ o: src, kind }) => {
+      P(s).zones.battlefield.forEach(o => { if (o.faceDown) return; const f = fxOf(o); if (f) f.statics.forEach(st => { if (st.seedborn && st.status === 'auto') srcs.push({ o, kind: st.seedborn === true ? null : st.seedborn, cols: st.seedCols || null }); }); });
+      srcs.forEach(({ o: src, kind, cols }) => {
         let n = 0;
-        P(s).zones.battlefield.forEach(c => { if (c.tapped && !c.doesntUntap && !typesOf(c).noUntap && (!kind || fxMatches(c, kind))) { c.tapped = false; n++; fxNoteUntap([c]); } });
+        P(s).zones.battlefield.forEach(c => { if (c.tapped && !c.doesntUntap && !typesOf(c).noUntap && (!kind || fxMatches(c, kind)) && (!cols || [...cols].some(k => String(c.colors || '').includes(k)))) { c.tapped = false; n++; fxNoteUntap([c]); } });
         if (n) log(`${pname(s)} untapped ${n} ${kind ? kind : 'permanent'}${n === 1 ? '' : 's'} with ${nm(src)}.`);
       });
     });
@@ -4061,6 +4061,7 @@ const Arena = (() => {
       const cands = avail.filter(b => !blocks.has(b.uid) && canBlock(b, a));
       const good = cands.find(b => { const bp = effectivePT(b) || { power: 0, toughness: 0 }; return bp.power >= apt.toughness && bp.toughness > apt.power; })
         || cands.find(b => { const bp = effectivePT(b) || { power: 0, toughness: 0 }; return bp.toughness > apt.power; })
+        || cands.find(b => !b.faceDown && fxOn() && ((fxOf(b) || {}).statics || []).some(st => st.noCDSelf && st.status === 'auto'))   // Fog Bank: takes no combat damage
         || (incoming >= dp.life ? cands.sort((x, y) => ((effectivePT(x) || {}).power || 0) - ((effectivePT(y) || {}).power || 0))[0] : null);
       if (good && fxMinBlockers(a) < 2) { blocks.set(good.uid, a.uid); incoming -= Math.max(0, apt.power); }
     });
@@ -5339,7 +5340,7 @@ const Arena = (() => {
     if (t.isUnblockable) kws.push('unblockable');
     if (t.prot) [...new Set(t.prot)].forEach(q => kws.push('prot-' + q));
     if ((c.eotFlags && c.eotFlags.creature) || c.earthbent) kws.push('animated');
-    if (c.eotFlags && c.eotFlags.noCombatDmg) kws.push('nocombatdmg');
+    if ((c.eotFlags && c.eotFlags.noCombatDmg) || (!c.faceDown && ((fxOf(c) || {}).statics || []).some(st => st.noCDSelf && st.status === 'auto'))) kws.push('nocombatdmg');
     if (fxDmgImmune(c)) kws.push('preventalldamage');
     if (fxGodAsleep(c) || c.notCreature || fxImpendOff(c)) kws.push('noncreature');
     // landwalk from the card itself, a pump or an equipment, so the defending player's browser can check blocks
@@ -9560,13 +9561,15 @@ const Arena = (() => {
           if (!isLocalSeat(pl.seat)) {
             const id = 'r' + (state.nextUid++);
             state.fxReveal = state.fxReveal || {};
-            state.fxReveal[id] = { seat: pl.seat, choose: op.choose || null, look: !!op.look, ctx: Object.assign({}, ctx) };
+            state.fxReveal[id] = { seat: pl.seat, choose: op.choose || null, look: !!op.look, random: !!op.random, ctx: Object.assign({}, ctx) };
             const ch = op.choose || {};
-            fxRemote(pl, 'revealHand', { id, by: ctx.srcName, look: op.look ? 1 : 0, ch: op.choose ? 1 : 0, filter: ch.filter || '', mvMax: ch.mvMax, mvMin: ch.mvMin, dest: ch.dest || 'graveyard' });
+            fxRemote(pl, 'revealHand', { id, by: ctx.srcName, look: op.look ? 1 : 0, rnd: op.random ? 1 : 0, ch: op.choose ? 1 : 0, filter: ch.filter || '', mvMax: ch.mvMax, mvMin: ch.mvMin, dest: ch.dest || 'graveyard' });
             advise(`Waiting for ${pname(pl.seat)} to show their hand for ${escapeHtml(ctx.srcName)}.`, 'info');
             continue;
           }
-          await fxRevealPick(pl.seat, P(pl.seat).zones.hand.slice(), op, ctx, (card, dest) => moveCard(card.uid, pl.seat, dest, { silent: true }));
+          // Urza's Bauble: "look at a card at random in target player's hand"
+          const hd0 = P(pl.seat).zones.hand.slice();
+          await fxRevealPick(pl.seat, op.random ? (hd0.length ? [hd0[Math.floor(Math.random() * hd0.length)]] : []) : hd0, op, ctx, (card, dest) => moveCard(card.uid, pl.seat, dest, { silent: true }));
         }
         return;
       }
@@ -9929,6 +9932,8 @@ const Arena = (() => {
         if (!(n > 0)) { log(`${ctx.srcName}: X is 0, so no mana was added.`); return; }
         if (op.may && fxHuman(seat) && !(await confirmDialog(ctx.srcName, `Add ${n} mana of any one color now? You can do this once each turn.`, `Add ${n} mana`))) { log(`${pname(seat)} chose not to add mana with ${ctx.srcName} this phase.`); return; }
         if (src) src._manaTurn = state.turn;
+        // Sacrifice: a fixed color, "an amount of {B}"
+        if (op.color) { const sym = `{${op.color}}`.repeat(Math.min(n, 30)); log(`${pname(seat)} ${seat === 'me' ? 'add' : 'adds'} ${sym} (${escapeHtml(ctx.srcName)}).`); if (fxHuman(seat)) toast(`Add ${n} ${({ W: 'white', U: 'blue', B: 'black', R: 'red', G: 'green', C: 'colorless' })[op.color] || ''} mana to your mana for this phase.`); return; }
         const kind = op.combo ? 'in any combination of colors' : 'of one color', rid = (op.spellsOnly ? ', to spend only on spells' : '') + (op.keep ? ', kept until end of turn' : '');
         log(`${pname(seat)} ${seat === 'me' ? 'add' : 'adds'} ${n} mana ${kind}${rid} (${escapeHtml(ctx.srcName)}).`);
         if (fxHuman(seat)) toast(`Add ${n} mana ${op.combo ? 'in any combination of colors' : 'of any one color'}${op.spellsOnly ? ', only for casting spells' : ''} to your mana ${op.keep ? 'until end of turn' : 'for this phase'}.`);
@@ -10973,11 +10978,12 @@ const Arena = (() => {
   async function fxRevealPick(seat, hand, op, ctx, take) {
     const who = pname(seat);
     const verb = op.look ? 'looked at' : 'revealed';
-    log(`${escapeHtml(ctx.srcName)}: ${who} ${verb === 'looked at' ? 'had their hand looked at' : 'revealed their hand'}: ${hand.length ? hand.map(c => escapeHtml(c.name)).join(', ') : 'no cards'}.`);
+    if (op.random) log(`${escapeHtml(ctx.srcName)}: ${pname(ctx.controller)} looked at a card at random in ${pposs(seat)} hand${ctx.controller === 'me' && hand[0] ? ': ' + escapeHtml(hand[0].name) : ''}.`);
+    else log(`${escapeHtml(ctx.srcName)}: ${who} ${verb === 'looked at' ? 'had their hand looked at' : 'revealed their hand'}: ${hand.length ? hand.map(c => escapeHtml(c.name)).join(', ') : 'no cards'}.`);
     const ch = op.choose;
     const human = fxHuman(ctx.controller);
     if (!ch) {
-      if (human && hand.length) await fxPick({ title: `${ctx.srcName}: ${who}'s hand`, sub: 'This is their whole hand.', cards: hand.map(card => ({ card })), min: 0, max: 0, ok: 'Done', allowCancel: false });
+      if (human && hand.length) await fxPick({ title: `${ctx.srcName}: ${who}'s hand`, sub: op.random ? 'A card at random from their hand.' : 'This is their whole hand.', cards: hand.map(card => ({ card })), min: 0, max: 0, ok: 'Done', allowCancel: false });
       return;
     }
     const pool = hand.filter(c => fxSpecOk(c, ch));
@@ -14072,7 +14078,8 @@ const Arena = (() => {
         const id = str(d.id, 24), by = escapeHtml(str(d.by, 80));
         state.fxRevealed = state.fxRevealed || {};
         if (d.ch) state.fxRevealed[id] = { slot, filter: str(d.filter, 60), mvMax: d.mvMax == null ? undefined : int(d.mvMax, 0, 99), mvMin: d.mvMin == null ? undefined : int(d.mvMin, 0, 99), dest: d.dest === 'exile' ? 'exile' : 'graveyard', by };
-        const cards = me().zones.hand.slice(0, 40).map(c => ({ u: c.uid, n: c.name, t: faceOf(c).typeLine || c.typeLine || '', m: c.cmc || 0, sid: c.sid || null, img: c.img || null }));
+        const hd1 = me().zones.hand.slice(0, 40);
+        const cards = (d.rnd ? (hd1.length ? [hd1[Math.floor(Math.random() * hd1.length)]] : []) : hd1).map(c => ({ u: c.uid, n: c.name, t: faceOf(c).typeLine || c.typeLine || '', m: c.cmc || 0, sid: c.sid || null, img: c.img || null }));
         mpSend('fx', { to: P(slot) ? P(slot).mpSeat : null, op: 'handShown', id, cards });
         done(`${d.look ? 'looked at' : 'saw'} your hand for ${by}.`);
         return;
@@ -14084,7 +14091,7 @@ const Arena = (() => {
         delete state.fxReveal[id];
         const raw = Array.isArray(d.cards) ? d.cards.slice(0, 40) : [];
         const hand = raw.map(x => ({ uid: 'rv:' + str(String(x.u), 24), ru: str(String(x.u), 24), name: str(x.n, 120) || 'Card', typeLine: str(x.t, 120), cmc: int(x.m, 0, 99), sid: x.sid ? str(x.sid, 64) : null, img: x.img && /^https:\/\/[a-z0-9.-]*scryfall\.(io|com)\//i.test(String(x.img)) ? str(x.img, 300) : null, counters: {} }));
-        fxRevealPick(slot, hand, { choose: w.choose, look: w.look }, w.ctx, (card, dest) => { mpSend('fx', { to: P(slot) ? P(slot).mpSeat : null, op: 'revealTake', id, u: card.ru, dest }); });
+        fxRevealPick(slot, hand, { choose: w.choose, look: w.look, random: w.random }, w.ctx, (card, dest) => { mpSend('fx', { to: P(slot) ? P(slot).mpSeat : null, op: 'revealTake', id, u: card.ru, dest }); });
         return;
       }
       case 'revealTake': {
@@ -14486,7 +14493,7 @@ const Arena = (() => {
     const fog = fog0 && !fogEx;
     if (fog0) lines.push(fogEx ? `combat damage from non-${fogEx} creatures is prevented this turn` : 'combat damage is prevented this turn');
     // Maze of Ith: this creature neither deals nor is dealt combat damage this turn
-    const noCD = (c) => !!c && ((c.eotFlags && c.eotFlags.noCombatDmg) || c._noCD === state.turn || (c.kwWire && c.kwWire.includes('nocombatdmg')));
+    const noCD = (c) => !!c && ((c.eotFlags && c.eotFlags.noCombatDmg) || c._noCD === state.turn || (c.kwWire && c.kwWire.includes('nocombatdmg')) || (!c.faceDown && ((fxOf(c) || {}).statics || []).some(st => st.noCDSelf && st.status === 'auto')));   // Fog Bank
     const seatOfC = (c) => { const f = c && findCard(c.uid); return f ? f.seat : null; };
     const hitCreature = (src, k, victim, n, apply) => {
       if (n <= 0 || fogged(src)) return false;

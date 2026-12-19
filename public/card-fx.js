@@ -762,6 +762,8 @@
     if (/^~ is untapped$/.test(t)) return { selfTapped: false };
     // Righteous Valkyrie: "you have at least 7 life more than your starting life total" (CR 103.4)
     if ((m = new RegExp(`^you have at least ${NUM} life more than your starting life total$`).exec(t))) return { lifeAboveStart: num(m[1]) };
+    // Cosmos Elixir: "your life total is greater than your starting life total"
+    if (/^your life total is greater than your starting life total$/.test(t)) return { lifeAboveStart: 1 };
     if ((m = /^you have (\d+) or (more|less|fewer) life$/.exec(t))) return m[2] === 'more' ? { lifeMin: +m[1] } : { lifeMax: +m[1] };
     if (/^you have no cards in hand$/.test(t)) return { handMax: 0 };
     if (/^that player has no cards in hand$/.test(t)) return { activeHandMax: 0 };   // Ghirapur Orrery: the player whose upkeep it is
@@ -1172,7 +1174,10 @@
     [/^(?:you )?draw that many cards$/, (m, ctx) => ctx.evAmt ? [{ op: 'draw', who: { you: true }, amt: { evAmt: true } }] : null],
     // Pest Infestation: "create twice x ..." is two batches of x
     [/^create twice (x|that many) (.+)$/, (m, ctx) => { const ops = subOps('create ' + m[1] + ' ' + m[2], ctx); return ops && ops.length === 1 && ops[0].op === 'tokens' ? [ops[0], Object.assign({}, ops[0])] : null; }],
-    [/^create that many (.+?) tokens?$/, (m, ctx) => { if (!ctx.evAmt) return null; const r = readTokens('a ' + m[1] + ' token'); if (!r || r.ptX) return null; const o = { op: 'tokens', amt: { evAmt: true }, tapped: !!r.tapped }; if (r.named) o.named = r.named; else o.def = r.def; return [o]; }],
+    // Urza's Bauble: "look at a card at random in target player's hand"
+    [/^look at a card at random in (@t\d+)'s hand$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'revealHand', who: w, look: true, random: true }] : null; }],
+    // Hornet Nest: "create that many 1/1 green insect creature tokens with flying and deathtouch"
+    [/^create that many (.+?) tokens?(?: with (.+))?$/, (m, ctx) => { if (!ctx.evAmt) return null; const r = readTokens('a ' + m[1] + ' token', m[2]); if (!r || r.ptX) return null; const o = { op: 'tokens', amt: { evAmt: true }, tapped: !!r.tapped }; if (r.named) o.named = r.named; else o.def = r.def; return [o]; }],
     // Allosaurus Shepherd: "until end of turn, each elf creature you control has base power and toughness 5/5 and becomes a dinosaur in addition to its other creature types"
     [/^(?:until end of turn, )?each ([a-z]+) creature you control has base (?:pt|power and toughness) (\d+)\/(\d+)(?: and becomes an? ([a-z]+) in addition to its other creature types)?(?: until end of turn)?$/, (m) => [Object.assign({ op: 'basePTAll', amt: { n: +m[2] }, amtT: { n: +m[3] }, sub: m[1] }, m[4] ? { addSub: m[4][0].toUpperCase() + m[4].slice(1) } : {})]],
     // Gingerbrute: "~ can't be blocked this turn except by creatures with haste"
@@ -2114,6 +2119,8 @@
       eff.ops.push({ op: 'exile', to: { group: { each: 'creature', adj: ['attacking'], ofT: 0 } }, countN: true }, { op: 'search', who: { t: 0 }, amt: { exiledN: true }, dest: 'battlefield', tapped: true, filter: 'basic land', optional: true });
       eff.status = 'auto'; return eff;
     }
+    // Sacrifice (the spell): "add an amount of {b} equal to the sacrificed creature's mana value" (the table keeps no mana pool, so the amount is told)
+    { const am = /^add an amount of \{([wubrgc])\} equal to the sacrificed creature's mana value$/.exec(whole); if (am) { eff.ops.push({ op: 'manaAmt', amt: { sacrificedMv: true }, color: am[1].toUpperCase() }); eff.status = 'auto'; return eff; } }
     // Final Parting: "search your library for two cards. put one into your hand and the other into your graveyard. then shuffle"
     if (/^search your library for two cards\. put one into your hand and the other into your graveyard\. then shuffle$/.test(whole)) { eff.ops.push({ op: 'search', amt: { n: 2 }, dest: 'handGy', filter: 'card' }); eff.status = 'auto'; return eff; }
     // Momentous Fall: "you draw cards equal to the sacrificed creature's power, then you gain life equal to its toughness"
@@ -3684,6 +3691,8 @@
     if (/^untap all permanents you control during each other player's untap step$/.test(line)) return { kind: 'static', text: line, seedborn: true, status: 'auto' };
     // Unwinding Clock, Quest for Renewal-style: only one kind untaps
     if ((m = /^untap all (artifacts|creatures|lands) you control during each other player's untap step$/.exec(line))) return { kind: 'static', text: line, seedborn: m[1].replace(/s$/, ''), status: 'auto' };
+    // Murkfiend Liege: "untap all green and/or blue creatures you control during each other player's untap step"
+    if ((m = /^untap all (white|blue|black|red|green) and\/or (white|blue|black|red|green) creatures you control during each other player's untap step$/.exec(line))) return { kind: 'static', text: line, seedborn: 'creature', seedCols: COLORS[m[1]] + COLORS[m[2]], status: 'auto' };
     // Knight of Meadowgrain-style "as ~ enters, choose a color. ~ has protection from the chosen color" (CR 702.16)
     if (line === '~ has protection from the chosen color') return { kind: 'static', text: line, protChosenColor: true, status: 'auto' };
     // Serra's Emissary: "you have protection from the chosen card type", "creatures you control have protection from the chosen card type" (CR 702.16)
@@ -3794,6 +3803,8 @@
     // The Water Crystal: "if an opponent would mill one or more cards, they mill that many cards plus four instead" (CR 614)
     if ((m = new RegExp(`^if an opponent would mill one or more cards, they mill that many cards plus ${NUM} instead$`).exec(line))) return { kind: 'static', text: line, millPlus: num(m[1]), status: 'auto' };
     // Dolmen Gate (CR 615)
+    // Fog Bank: "prevent all combat damage that would be dealt to and dealt by ~"
+    if (line === 'prevent all combat damage that would be dealt to and dealt by ~') return { kind: 'static', text: line, noCDSelf: true, status: 'auto' };
     if (line === 'prevent all combat damage that would be dealt to attacking creatures you control') return { kind: 'static', text: line, guardAttackers: true, status: 'auto' };
     // Losheel, Clockwork Scholar: only the attacking artifact creatures
     { const m = /^prevent all combat damage that would be dealt to attacking (artifact|enchantment|legendary|token) creatures you control$/.exec(line); if (m) return { kind: 'static', text: line, guardAttackers: { kind: m[1] }, status: 'auto' }; }
