@@ -117,7 +117,9 @@
     // Grenzo, Gonti: mana of any color may pay for the exiled card; this table doesn't restrict mana colors, so the permission changes nothing here
     t = t.replace(/(you may cast that card),? and you may spend mana as though it were mana of any (?:color|type) to cast that spell(?=\.|$)/g, '$1');
     t = t.replace(/(^|\. )for each ([^,.]+? destroyed this way), (?:you )?(create [^.]+? tokens?)(?=\.|$)/g, '$1$3 for each $2');   // Blood Money
-    t = t.replace(/\b(sacrifices? an? [a-z]+ with the greatest (?:power|mana value) among [a-z ]+?) that player controls\b/g, '$1 they control');   // Crackling Doom   // Hellkite Charger: both steps happen only if you paid   // Defense of the Heart: two steps, no "if you do"
+    t = t.replace(/\b(sacrifices? an? [a-z]+ with the greatest (?:power|mana value) among [a-z ]+?) that player controls\b/g, '$1 they control');
+    // Persistent Constrictor: "they lose 1 life and you put a -1/-1 counter on up to one target creature they control" is two steps
+    t = t.replace(/\bthey lose (\d+) life and you put (an? [+-]1\/[+-]1 counter on up to one target creature) they control\b/g, 'that player loses $1 life. put $2 that player controls');   // Crackling Doom   // Hellkite Charger: both steps happen only if you paid   // Defense of the Heart: two steps, no "if you do"
     t = t.replace(/\bthis (creature|spell|artifact|enchantment|land|permanent|equipment|aura|vehicle|planeswalker|card|battle|saga|class|siege|token|case|room|attraction|contraption|spacecraft|planet|emblem)\b/g, '~');
     return t.split('\n').map(s => s.trim().replace(/\s+\./g, '.')).filter(Boolean);
   }
@@ -619,7 +621,8 @@
     if (/^the greatest power among creatures you controlled as you cast ~$/.test(t)) return { castMaxPow: true };
     if (/^the amount of life you(?:'ve| have)? gained this turn$/.test(t)) return { gainedAmt: true };
     if ((m = /^the number of (experience|poison) counters you have$/.exec(t))) return { pCounter: m[1] };
-    if (/^the number of tokens you(?:'ve| have)? created this turn$/.test(t)) return { tokMadeTurn: true };   // Thalisse, Reverent Medium   // Toph, Earthbending Master   // Celestine, the Living Saint
+    if (/^the number of tokens you(?:'ve| have)? created this turn$/.test(t)) return { tokMadeTurn: true };
+    if (/^the amount of excess damage dealt to (?:that creature|it) this way$/.test(t)) return { excessDmg: true };   // Hell to Pay   // Thalisse, Reverent Medium   // Toph, Earthbending Master   // Celestine, the Living Saint
     // One with the Machine: "the greatest mana value among artifacts you control"
     if ((m = /^the greatest mana value among (.+)$/.exec(t))) { const g = readGroup(m[1]); return g && g !== 'you' && g.each !== 'player' ? { maxMv: g } : null; }
     if ((m = /^the greatest power among (.+)$/.exec(t))) { let g = readGroup(m[1]); if (!g) { const gs = readGroups(m[1]); if (gs && gs.length === 1) g = gs[0]; } return g && g !== 'you' && g.each !== 'player' ? { maxPower: g } : null; }
@@ -811,7 +814,7 @@
     if (/^the sacrificed creature was legendary$/.test(t)) return { sacLegend: true };
     if (/^(?:~|this creature) attacked this turn$/.test(t)) return { selfAttacked: true };
     // Sephiroth, Fabled SOLDIER: "if this is the fourth time this ability has resolved this turn"
-    if ((m = /^this is the (second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth) time this ability has resolved this turn$/.exec(t))) return { resolvedNth: ['second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'].indexOf(m[1]) + 2 };
+    if ((m = /^this is the (first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth) time this ability has resolved this turn$/.exec(t))) return { resolvedNth: ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'].indexOf(m[1]) + 1 };
     if (/^it had (?:one or more )?counters on it$/.test(t)) return { evHadCounters: true };
     // Nine-Lives Familiar: "if it had a revival counter on it" (last known information, CR 603.10a)
     if ((m = /^it had an? ([a-z]+|[+-]1\/[+-]1) counter on it$/.exec(t))) return { evHadCounter: m[1] };
@@ -1906,6 +1909,10 @@
     [/^you add ((?:\{[^}]+\})+)$/, (m) => [{ op: 'manaNote', text: 'add ' + m[1] }]],
     [/^scapeshift$/, () => [{ op: 'scapeshift' }]],
     [/^hexproof-modified$/, () => [{ op: 'hexModified' }]],
+    // Beacon of Immortality: "double target player's life total" (they gain life equal to their life total, CR 118.5)
+    [/^double (@t\d+|your)(?:'s)? life total$/, (m, ctx) => { const w = m[1] === 'your' ? { you: true } : readRef(m[1], ctx); return w ? [{ op: 'gainLife', who: w, amt: { lifeOf: w } }] : null; }],
+    // Shoreline Looter, threshold: "then discard a card unless there are seven or more cards in your graveyard" (checked as it resolves)
+    [/^(?:then )?discard a card unless (there are .+ in your graveyard)$/, (m) => { const c = parseCond(m[1]); return c ? [{ op: 'if', cond: c, ops: [], orElse: [{ op: 'discard', who: { you: true }, amt: { n: 1 }, random: false }] }] : null; }],
     // Starfall Invocation: "return a creature card put into your graveyard this way to the battlefield under your control"
     [/^return a creature card put into your graveyard this way to the battlefield under your control$/, () => [{ op: 'returnDestroyedOne' }]],
     [/^each player gains control of all creatures they own$/, () => [{ op: 'homeward' }]],
@@ -2309,6 +2316,8 @@
     }
     // Agitator Ant: each player may put two +1/+1 counters on a creature they control; each creature that got them is goaded
     if (/^each player may put two \+1\/\+1 counters on a creature they control\. goad each creature that had counters put on it this way$/.test(whole)) { eff.ops.push({ op: 'eachCountersGoad', n: 2 }); eff.status = 'auto'; return eff; }
+    // Belladonna Took: "you gain 1 life if this is the first time this ability has resolved this turn" reads as "if ..., you gain 1 life"
+    for (let si = 0; si < sents.length; si++) sents[si] = String(sents[si]).trim().replace(/^(.+?) if (this is the [a-z]+ time this ability has resolved this turn)$/, 'if $2, $1');
     // Orthion: "create five tokens that are copies of ... they gain haste": "they" are the new tokens
     for (let si = 1; si < sents.length; si++) if (/^they gain haste$/.test(String(sents[si]).trim()) && /^create .+ tokens that are copies of /.test(String(sents[si - 1]).trim())) sents[si] = 'it gains haste';
     // Silkguard: "auras, equipment, and modified creatures you control gain hexproof until end of turn" (checked as it resolves, after the counters)
@@ -2966,6 +2975,7 @@
     // Daxos, Blessed by the Sun: "whenever another creature you control enters or dies"
     [/^another (nontoken )?creature you control enters(?: the battlefield)? or dies$/, (m) => ({ event: ['etbOther', 'diesOther'], filter: { kind: 'creature', other: true, nontoken: !!m[1], ctrl: 'you' } })],
     // Vaultborn Tyrant: "whenever ~ or another creature with power 4 or greater you control enters"
+    [/^~ or another creature you control with toughness greater than its power enters(?: the battlefield)?$/, () => ({ event: ['etb', 'etbOther'], filter: { kind: 'creature', ctrl: 'you', touGtPow: true, other: true } })],   // Fecund Greenshell
     [/^~ or another creature you control with power (\d+) or greater enters(?: the battlefield)?$/, (m) => ({ event: ['etb', 'etbOther'], filter: { kind: 'creature', ctrl: 'you', powMin: +m[1], other: true } })],
     [/^~ or another creature with power (\d+) or greater you control enters(?: the battlefield)?$/, (m) => ({ event: ['etb', 'etbOther'], filter: { kind: 'creature', ctrl: 'you', powMin: +m[1], other: true } })],
     // Kaldra Compleat: "whenever this creature deals combat damage to a creature" ("that creature" is the one it damaged)
@@ -3918,6 +3928,8 @@
     if ((m = /^if you would gain life, you gain that much life plus (\d+) instead$/.exec(line))) return { kind: 'static', text: line, lifeGainPlus: +m[1], status: 'auto' };
     // Sulfuric Vortex, Erebos: life gain is stopped while this is out
     if ((m = /^(players|your opponents) can't gain life$/.exec(line))) return { kind: 'static', text: line, noGain: m[1] === 'players' ? 'all' : 'opp', status: 'auto' };
+    // Sulfuric Vortex: "if a player would gain life, that player gains no life instead" (the same result as "players can't gain life")
+    if (/^if a player would gain life, that player gains no life instead$/.test(line)) return { kind: 'static', text: line, noGain: 'all', status: 'auto' };
     if (/^if you would gain life, you gain twice that much life instead$/.test(line)) return { kind: 'static', text: line, lifeGainMult: 2, status: 'auto' };
     // Bloodletter of Aclazotz
     if (/^if an opponent would lose life during your turn, they lose twice that much life instead$/.test(line)) return { kind: 'static', text: line, oppLossMultYourTurn: 2, status: 'auto' };
@@ -4198,6 +4210,8 @@
     // Saryth: "other tapped creatures you control have deathtouch", "other untapped creatures you control have hexproof"
     if ((m = /^(other )?(tapped|untapped) creatures you control have (.+)$/.exec(line))) { const kws = kwSplit(m[3]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: !!m[1], p: 0, t: 0, kws, tapped: m[2] === 'tapped' }, status: 'auto' }; }
     // Teysa Karlov: "creature tokens you control have vigilance and lifelink"
+    // Gleaming Overseer: "zombie tokens you control have hexproof and menace" (tokens of one creature type)
+    if ((m = /^([a-z]+) tokens you control have (.+)$/.exec(line)) && !/^(?:creature|artifact|enchantment|land|other|nontoken)$/.test(m[1]) && !GROUP_NOT_SUB.has(m[1])) { const kws = kwSplit(m[2]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: false, subtype: m[1], color: null, p: 0, t: 0, kws, token: true }, status: 'auto' }; }
     if ((m = /^creature tokens you control have (.+)$/.exec(line))) { const kws = kwSplit(m[1]); if (kws.length) return { kind: 'static', text: line, buff: { who: 'mine', other: false, p: 0, t: 0, kws, token: true }, status: 'auto' }; }
     if (/^if a creature dying causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time$/.test(line)) return { kind: 'static', text: line, trigDoubleEv: { dies: true }, status: 'auto' };
     // Cyberdrive Awakener: "other artifact creatures you control have flying"; one creature type, card type or color

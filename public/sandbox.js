@@ -5795,6 +5795,8 @@ const Arena = (() => {
     if (a.sumMv) return a.sumMv.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).reduce((t, o) => { const c = cardByUid(o.uid); return t + (c && !c.faceDown ? (c.cmc || 0) : 0); }, 0), 0);
     if (a.maxTough) return fxCardsOf(fxGroup(a.maxTough, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); const pt = c ? effectivePT(c) : null; return Math.max(m, pt ? pt.toughness : 0); }, 0);
     if (a.castMaxPow) { const c = cardByUid(ctx.srcUid); return c && c._castMaxPow > 0 ? c._castMaxPow : 0; }
+    if (a.excessDmg) return ctx.excessDmg || 0;
+    if (a.lifeOf) { const o = fxRef(a.lifeOf, ctx)[0]; return o && o.kind === 'player' && P(o.seat) ? Math.max(0, +P(o.seat).life || 0) : 0; }   // Beacon of Immortality
     if (a.tokMadeTurn) { const p = P(ctx.controller); return p && p.tokenNTurn === state.turn ? (p.tokenN || 0) : 0; }
     if (a.pCounter) { const p = P(ctx.controller); return p ? (+(p.counters || {})[a.pCounter] || 0) : 0; }   // Toph: the experience counters you have
     if (a.gainedAmt) { const p = P(ctx.controller); return p && p.gainTurn === state.turn ? (p.gainAmt || 0) : 0; }
@@ -6245,7 +6247,11 @@ const Arena = (() => {
             return;
           }
         }
-        fxRef(op.to, ctx).forEach(o => fxDamage(o, op.divided ? Math.max(0, o.amt || 0) : n, dctx, srcTypes));
+        // Hell to Pay: excess damage is what's beyond lethal damage (CR 120.4a), deathtouch makes 1 lethal
+        const tos = fxRef(op.to, ctx); let exNeed = null, ld0 = dctx.lastDamage || 0;
+        if (tos.length === 1 && tos[0].uid) { const tc = cardByUid(tos[0].uid); const tf = tc && findCard(tc.uid); if (tc && tf && tf.zone === 'battlefield' && typesOf(tc).isCreature) exNeed = srcTypes && srcTypes.hasDeathtouch ? Math.min(1, Math.max(0, (+(effectivePT(tc) || {}).toughness || 0) - (tc.damage || 0))) : Math.max(0, (+(effectivePT(tc) || {}).toughness || 0) - (tc.damage || 0)); }
+        tos.forEach(o => fxDamage(o, op.divided ? Math.max(0, o.amt || 0) : n, dctx, srcTypes));
+        if (exNeed != null) ctx.excessDmg = Math.max(0, ((dctx.lastDamage || 0) - ld0) - exNeed);
         if (dctx !== ctx) { ctx.lastDamage = dctx.lastDamage; ctx.dealtPlayer = dctx.dealtPlayer; }
         return;
       }
@@ -12493,6 +12499,7 @@ const Arena = (() => {
         if (f.kw) { if (ev.lkiKw && ev.name !== 'etbOther') { if (!ev.lkiKw.includes(f.kw)) return false; } else { const c = cardByUid(ev.uid); if (!c || !typesOf(c)['has' + f.kw[0].toUpperCase() + f.kw.slice(1)]) return false; } }
         if (f.noKw) { if (ev.lkiKw && ev.name !== 'etbOther') { if (ev.lkiKw.includes(f.noKw)) return false; } else { const c = cardByUid(ev.uid); if (c && typesOf(c)['has' + f.noKw[0].toUpperCase() + f.noKw.slice(1)]) return false; } }
         if (f.powMin != null) { const c = cardByUid(ev.uid); const pt = c ? effectivePT(c) : null; if (!pt || pt.power < f.powMin) return false; }
+        if (f.touGtPow) { const c = cardByUid(ev.uid); const pt = c ? effectivePT(c) : null; if (!pt || !(pt.toughness > pt.power)) return false; }   // Fecund Greenshell
         if (f.powMax != null) { const c = cardByUid(ev.uid); const pt = c ? effectivePT(c) : null; if (!pt || pt.power > f.powMax) return false; }
         if (f.mvMax != null || f.mvMin != null) { const c = cardByUid(ev.uid); const mv = c ? (c.cmc || 0) : 0; if (!c || (f.mvMax != null && mv > f.mvMax) || (f.mvMin != null && mv < f.mvMin)) return false; }
         if (f.evolve) { const c = cardByUid(ev.uid), a = c && effectivePT(c), b = effectivePT(perm); if (!a || !b || !(a.power > b.power || a.toughness > b.toughness)) return false; }
