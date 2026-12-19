@@ -2119,6 +2119,12 @@
       eff.ops.push({ op: 'exile', to: { group: { each: 'creature', adj: ['attacking'], ofT: 0 } }, countN: true }, { op: 'search', who: { t: 0 }, amt: { exiledN: true }, dest: 'battlefield', tapped: true, filter: 'basic land', optional: true });
       eff.status = 'auto'; return eff;
     }
+    // Expel the Interlopers: "choose a number between 0 and 10. destroy all creatures with power greater than or equal to the chosen number"
+    { const ex = /^choose a number between (\d+) and (\d+)\. destroy all creatures with power greater than or equal to the chosen number$/.exec(whole);
+      if (ex) { eff.ops.push({ op: 'numberWrath', min: +ex[1], max: +ex[2] }); eff.status = 'auto'; return eff; } }
+    // Court of Cunning: "any number of target players each mill two cards. if you're the monarch, each of those players mills ten cards instead"
+    { const cc = /^any number of target players each mill (\w+) cards\. if you're the monarch, each of those players mills (\w+) cards instead$/.exec(whole);
+      if (cc && num(cc[1]) && num(cc[2])) { eff.targets.push({ kinds: ['player'], ctrl: null, adj: [], count: 'any', upTo: true }); eff.ops.push({ op: 'if', cond: { monarch: true }, ops: [{ op: 'mill', who: { t: 0 }, amt: { n: num(cc[2]) } }], orElse: [{ op: 'mill', who: { t: 0 }, amt: { n: num(cc[1]) } }] }); eff.status = 'auto'; return eff; } }
     // Sacrifice (the spell): "add an amount of {b} equal to the sacrificed creature's mana value" (the table keeps no mana pool, so the amount is told)
     { const am = /^add an amount of \{([wubrgc])\} equal to the sacrificed creature's mana value$/.exec(whole); if (am) { eff.ops.push({ op: 'manaAmt', amt: { sacrificedMv: true }, color: am[1].toUpperCase() }); eff.status = 'auto'; return eff; } }
     // Final Parting: "search your library for two cards. put one into your hand and the other into your graveyard. then shuffle"
@@ -3861,6 +3867,8 @@
     if (/^if an opponent would draw a card except the first one they draw in each of their draw steps, instead that player skips that draw and you draw a card$/.test(line)) return { kind: 'static', text: line, notionThief: true, status: 'auto' };
     // Rule of Law, Deafening Silence, Archon of Emeria: a per-turn spell cap (CR 101.2)
     if ((m = /^(each player|each opponent|your opponents|you) can't cast more than one (noncreature )?spell each turn$/.exec(line))) return { kind: 'static', text: line, spellCap: { who: m[1] === 'each player' ? 'each' : m[1] === 'you' ? 'you' : 'opp', n: 1, nonCreature: !!m[2] }, status: 'auto' };
+    // Ethersworn Canonist: "each player who has cast a nonartifact spell this turn can't cast additional nonartifact spells"
+    if (/^each player who has cast a nonartifact spell this turn can't cast additional nonartifact spells$/.test(line)) return { kind: 'static', text: line, spellCap: { who: 'each', n: 1, nonArtifact: true }, status: 'auto' };
     if (/^each opponent can't draw more than one card each turn$/.test(line)) return { kind: 'static', text: line, drawCapOpp: 1, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on a creature you control, twice that many \+1\/\+1 counters are put on (?:it|that creature) instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneMult: 2 }, status: 'auto' };
     // Courser of Kruphix, Mystic Forge, Bolas's Citadel, Future Sight (CR 401.5): the top of your library

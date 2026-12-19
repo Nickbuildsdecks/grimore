@@ -9437,6 +9437,24 @@ const Arena = (() => {
         log(`${escapeHtml(ctx.srcName)}: ${seat === 'me' ? 'you and permanents you control have' : pname(seat) + ' and their permanents have'} hexproof from ${[...colors].map(k => W[k]).join(' and from ')} until end of turn.`);
         return;
       }
+      case 'numberWrath': {
+        // Expel the Interlopers: the number is chosen as it resolves, then every creature with that much power or more is destroyed
+        const seat = ctx.controller; let n = op.min;
+        const crs = state.seats.flatMap(s2 => P(s2) && !P(s2).eliminated ? P(s2).zones.battlefield.filter(c => typesOf(c).isCreature).map(c => ({ c, mine: s2 === seat, pw: (effectivePT(c) || {}).power || 0 })) : []);
+        if (fxHuman(seat)) {
+          const opts = []; for (let k = op.min; k <= op.max; k++) opts.push(String(k));
+          const r = await ask({ title: `${ctx.srcName}: choose a number`, message: 'Every creature with power greater than or equal to it is destroyed.', fields: [{ key: 'v', type: 'select', label: 'Number', options: opts, value: String(op.max) }] });
+          n = r && r.v != null ? Math.max(op.min, Math.min(op.max, parseInt(r.v, 10) || 0)) : op.max;
+        } else {
+          // the computer picks the number that destroys the most of its opponents' creature power for the least of its own
+          let best = op.max + 1, bestV = 0;
+          for (let k = op.min; k <= op.max; k++) { const v = crs.reduce((s, x) => s + (x.pw >= k ? (x.mine ? -1.5 : 1) * Math.max(1, x.pw) : 0), 0); if (v > bestV) { bestV = v; best = k; } }
+          n = best > op.max ? op.max : best;
+        }
+        log(`${escapeHtml(ctx.srcName)}: ${pname(seat)} chose ${n}.`);
+        await fxRunOp({ op: 'destroy', to: { group: { each: 'creature', adj: [], powMin: n } } }, ctx);
+        return;
+      }
       case 'blockCapOpp': {
         // Mirri, Weatherlight Duelist: each opponent can't block with more than N creatures this combat (CR 509.1c)
         const opps = fxOppsOf(ctx.controller);
@@ -12269,7 +12287,7 @@ const Arena = (() => {
       const caps = fxStaticsWhere(st => st.spellCap && st.status === 'auto').filter(h => h.st.spellCap.who === 'each' || (h.st.spellCap.who === 'opp' ? fxOppsOf(h.seat).includes(seat) : String(h.seat) === String(seat)));
       if (caps.length) {
         const e = (state.fxCastLog || {})[seat]; const cur = e && e.turn === state.turn ? e : { all: 0, non: 0 };
-        const hit = caps.find(h => h.st.spellCap.nonCreature ? (!(card && typesOf(card).isCreature) && (cur.non || 0) >= h.st.spellCap.n) : (cur.all || 0) >= h.st.spellCap.n);
+        const hit = caps.find(h => h.st.spellCap.nonArtifact ? (!(card && typesOf(card).isArtifact) && (cur.nonArt || 0) >= h.st.spellCap.n) : h.st.spellCap.nonCreature ? (!(card && typesOf(card).isCreature) && (cur.non || 0) >= h.st.spellCap.n) : (cur.all || 0) >= h.st.spellCap.n);
         if (hit) return nm(hit.card);
       }
     }
@@ -12726,7 +12744,7 @@ const Arena = (() => {
   function fxCountCast(seat, types, colors, mv) {
     const log = state.fxCastLog || (state.fxCastLog = {});
     const e = log[seat] && log[seat].turn === state.turn ? log[seat] : (log[seat] = { turn: state.turn, all: 0, non: 0, cols: '' });
-    e.all++; e.mv = (e.mv || 0) + Math.max(0, +mv || 0); if (!types.includes('creature')) e.non++; if (types.includes('instant') || types.includes('sorcery')) e.is = (e.is || 0) + 1;
+    e.all++; e.mv = (e.mv || 0) + Math.max(0, +mv || 0); if (!types.includes('creature')) e.non++; if (!types.includes('artifact')) e.nonArt = (e.nonArt || 0) + 1; if (types.includes('instant') || types.includes('sorcery')) e.is = (e.is || 0) + 1;
     // every player's spells by turn, for "if no spells were cast last turn" (Innistrad werewolves)
     { const hh = state.fxCastByTurn || (state.fxCastByTurn = {}); const ht = hh[state.turn] || (hh[state.turn] = { all: 0, by: {} }); ht.all++; ht.by[seat] = (ht.by[seat] || 0) + 1; Object.keys(hh).forEach(k => { if (+k < state.turn - 2) delete hh[k]; }); }
     String(colors || '').replace(/[^WUBRG]/g, '').split('').forEach(k => { if (k && !(e.cols || '').includes(k)) e.cols = (e.cols || '') + k; });
