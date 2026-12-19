@@ -5302,7 +5302,9 @@ const Arena = (() => {
           if (st.self.kws) st.self.kws.forEach(k => g.kws.add(k));
           if (st.self.per) {
             const pr = st.self.per;
-            const n = (state.players[seat] ? state.players[seat].zones.battlefield : []).filter(o => !o.faceDown && (!pr.other || o.uid !== src.uid) && new RegExp(`\\b${pr.kind}\\b`, 'i').test(faceOf(o).typeLine || o.typeLine || '')).length;
+            // Relentless Rats: "for each other creature on the battlefield named ~" counts every player's permanents
+            const pool = pr.all ? Object.values(state.players).reduce((a, q) => a.concat(q && !q.eliminated ? q.zones.battlefield : []), []) : (state.players[seat] ? state.players[seat].zones.battlefield : []);
+            const n = pool.filter(o => !o.faceDown && (!pr.other || o.uid !== src.uid) && new RegExp(`\\b${pr.kind}\\b`, 'i').test(faceOf(o).typeLine || o.typeLine || '') && (!pr.named || (faceOf(o).name || o.name) === (faceOf(src).name || src.name))).length;
             g.p += pr.p * n; g.t += pr.t * n;
           }
         }

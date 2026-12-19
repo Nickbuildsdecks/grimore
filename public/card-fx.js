@@ -3718,6 +3718,8 @@
     if (/^(?:choose a background|friends forever|doctor's companion|~ can be your commander)$/.test(line)) return { kind: 'static', text: line, status: 'none' };
     // companion (CR 702.139): a deck-building condition, met or not before the game starts, like the companion keyword itself
     if (/^companion — .+$/.test(line)) return { kind: 'static', text: line, status: 'none' };
+    // Relentless Rats, Nazgûl: a deck-building rule (CR 100.2a), nothing happens in the game
+    if (/^a deck can have (?:any number of|up to [a-z]+) cards named ~$/.test(line)) return { kind: 'static', text: line, status: 'none' };
     // "~ has haste", "~ gets +2/+2 and has flying": used with "as long as" (CR 611.3a)
     { const KWS = 'flying|reach|deathtouch|lifelink|vigilance|haste|first strike|double strike|trample|indestructible|menace|hexproof|shroud';
       const kwl = `(?:${KWS})(?:(?:, | and |, and )(?:${KWS}))*`;
@@ -4014,6 +4016,10 @@
     // Maha, Its Feathers Night: layer 7b sets the toughness of the opponents' creatures (CR 613.4b)
     if ((m = /^creatures your opponents control have base toughness (\d+)$/.exec(line))) return { kind: 'static', text: line, baseTOpp: +m[1], status: 'auto' };
     if ((m = /^~ gets \+(\d+)\/\+(\d+) for each (aura and equipment|aura|equipment) attached to it$/.exec(line))) return { kind: 'static', text: line, self: { perAttached: { kinds: m[3].split(' and '), p: +m[1], t: +m[2] } }, status: 'auto' };
+    if ((m = /^~ gets \+(\d+)\/\+(\d+) for each other creature on the battlefield named ~$/.exec(line))) return { kind: 'static', text: line, self: { per: { p: +m[1], t: +m[2], kind: 'creature', other: true, all: true, named: true } }, status: 'auto' };   // Relentless Rats
+    // Rat Colony: "~ gets +1/+0 for each other rat you control" (one creature type)
+    if ((m = /^~ gets \+(\d+)\/\+(\d+) for each other ([a-z]+) you control$/.exec(line)) && !GROUP_NOT_SUB.has(m[3]) && !/^(?:artifact|creature|land|enchantment|equipment|aura|permanent|token)s?$/.test(m[3])) return { kind: 'static', text: line, self: { per: { p: +m[1], t: +m[2], kind: m[3], other: true } }, status: 'auto' };
+    if ((m = /^~ gets \+(\d+)\/\+(\d+) for each other ([a-z]+) on the battlefield$/.exec(line)) && !GROUP_NOT_SUB.has(m[3])) return { kind: 'static', text: line, self: { per: { p: +m[1], t: +m[2], kind: m[3], other: true, all: true } }, status: 'auto' };
     if ((m = /^~ gets \+(\d+)\/\+(\d+) for each (other )?(artifact|creature|land|enchantment|equipment|aura)s? you control$/.exec(line))) return { kind: 'static', text: line, self: { per: { p: +m[1], t: +m[2], kind: m[4], other: !!m[3] } }, status: 'auto' };
     // Psychosis Crawler, Maro (CR 604.3): a characteristic-defining ability
     // Mirror Box: "each legendary creature you control gets +1/+1" reads like "legendary creatures you control get +1/+1"
