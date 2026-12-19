@@ -611,6 +611,8 @@
     if ((m = /^the total mana value of (.+)$/.exec(t))) { const gs = readGroups(m[1]); return gs ? { sumMv: gs } : null; }
     // Lifestream's Blessing: counted as the spell is cast, not as it resolves
     if (/^the greatest power among creatures you controlled as you cast ~$/.test(t)) return { castMaxPow: true };
+    if (/^the amount of life you(?:'ve| have)? gained this turn$/.test(t)) return { gainedAmt: true };
+    if ((m = /^the number of (experience|poison) counters you have$/.exec(t))) return { pCounter: m[1] };   // Toph, Earthbending Master   // Celestine, the Living Saint
     // One with the Machine: "the greatest mana value among artifacts you control"
     if ((m = /^the greatest mana value among (.+)$/.exec(t))) { const g = readGroup(m[1]); return g && g !== 'you' && g.each !== 'player' ? { maxMv: g } : null; }
     if ((m = /^the greatest power among (.+)$/.exec(t))) { let g = readGroup(m[1]); if (!g) { const gs = readGroups(m[1]); if (gs && gs.length === 1) g = gs[0]; } return g && g !== 'you' && g.each !== 'player' ? { maxPower: g } : null; }
@@ -2914,7 +2916,9 @@
     const walk = (ops) => ops.forEach(o => { if (o._sent != null) { o.og = o._sent; delete o._sent; } ['ops', 'then', 'orElse'].forEach(k => o[k] && walk(o[k])); });
     walk(eff.ops);
     if (eff._optT) { eff.optTexts = eff._optT; delete eff._optT; }
-    if (ctx.x || (eff.targets || []).some(t => t && (t.mvMax === 'X' || t.mvMin === 'X'))) eff.x = true;
+    // Celestine: "target creature card with mana value x or less ..., where x is the amount of life you gained this turn" (counted as targets are chosen)
+    if (ctx.xIsLast) (eff.targets || []).forEach(t => { if (t && t.mvMax === 'X') t.mvMaxAmt = Object.assign({}, ctx.xIsLast); });
+    if (ctx.x || (eff.targets || []).some(t => t && ((t.mvMax === 'X' && !t.mvMaxAmt) || t.mvMin === 'X'))) eff.x = true;
     if (extra) Object.assign(eff, extra);
     // an unfinished "reveal until" (no destination for the card found, or for the rest) is still done by hand
     { const walk = (ops) => (ops || []).forEach(o => { if (o && o.op === 'revealUntil' && (!o.dest || !o.rest)) { if (!eff.unparsed.includes('(reveal until)')) eff.unparsed.push('(reveal until)'); } if (o) { walk(o.ops); walk(o.then); walk(o.orElse); } }); walk(eff.ops); }
@@ -3601,6 +3605,8 @@
       else { rest = cm[1]; condText = cm[2]; }
       // Primordial Hydra: "~ has trample as long as it has ten or more +1/+1 counters on it": "it" is ~ itself
       if (/^~ /.test(rest)) condText = condText.replace(/^it (has|is) /, '~ $1 ');
+      // Voice of the Blessed: "as long as ~ has four or more +1/+1 counters on it, it has flying and vigilance": "it" is ~ itself
+      else if (/^~ (?:has|is) /.test(condText) && /^it (?:has|gets) /.test(rest)) rest = rest.replace(/^it /, '~ ');
       const cond = parseCond(condText);
       const inner = cond && rest && !/ as long as /.test(rest) ? parseStatic(rest) : null;
       if (inner && inner.status === 'auto' && !inner.cond) return Object.assign({}, inner, { text: line, cond });

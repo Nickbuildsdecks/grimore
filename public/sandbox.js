@@ -5463,6 +5463,7 @@ const Arena = (() => {
   }
   // mentor: "target attacking creature with lesser power" compares with the source's power (CR 702.134a)
   function fxSpecNow(spec, srcUid) {
+    if (spec && spec.mvMaxAmt) { const f = findCard(srcUid); const n = fxAmount(spec.mvMaxAmt, { controller: f ? f.seat : 'me', srcUid, targets: [] }); return Object.assign({}, spec, { mvMax: Math.max(-1, +n || 0), mvMaxAmt: null }); }
     if (!spec || (!spec.powLtSrc && !spec.mvLeSrcPow)) return spec;
     const src = cardByUid(srcUid); const pt = src ? effectivePT(src) : null;
     // Alesha: mana value up to the source's power, checked as targets are chosen and again on resolution
@@ -5793,6 +5794,8 @@ const Arena = (() => {
     if (a.sumMv) return a.sumMv.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).reduce((t, o) => { const c = cardByUid(o.uid); return t + (c && !c.faceDown ? (c.cmc || 0) : 0); }, 0), 0);
     if (a.maxTough) return fxCardsOf(fxGroup(a.maxTough, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); const pt = c ? effectivePT(c) : null; return Math.max(m, pt ? pt.toughness : 0); }, 0);
     if (a.castMaxPow) { const c = cardByUid(ctx.srcUid); return c && c._castMaxPow > 0 ? c._castMaxPow : 0; }
+    if (a.pCounter) { const p = P(ctx.controller); return p ? (+(p.counters || {})[a.pCounter] || 0) : 0; }   // Toph: the experience counters you have
+    if (a.gainedAmt) { const p = P(ctx.controller); return p && p.gainTurn === state.turn ? (p.gainAmt || 0) : 0; }
     if (a.maxMv) return fxCardsOf(fxGroup(a.maxMv, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); return Math.max(m, c && !c.faceDown ? (+c.cmc || 0) : 0); }, 0);
     if (a.maxPower) return fxCardsOf(fxGroup(a.maxPower, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); const pt = c ? effectivePT(c) : null; return Math.max(m, pt ? pt.power : 0); }, 0);
     if (a.mvOf) {
