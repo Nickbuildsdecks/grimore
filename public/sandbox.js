@@ -1457,6 +1457,7 @@ const Arena = (() => {
       made.push(c);
     }
     log(`${pname(seat)} created ${qty} ${escapeHtml(def.name)} token${qty === 1 ? '' : 's'}${opts.tapped ? ' (tapped)' : ''}.`);
+    if (P(seat) && made.length) { P(seat).tokenN = (P(seat).tokenNTurn === state.turn ? P(seat).tokenN || 0 : 0) + made.length; P(seat).tokenNTurn = state.turn; }   // Thalisse: tokens you created this turn
     playAudioSound('creature_cast');
     requestRender();
     return made;
@@ -5794,6 +5795,7 @@ const Arena = (() => {
     if (a.sumMv) return a.sumMv.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).reduce((t, o) => { const c = cardByUid(o.uid); return t + (c && !c.faceDown ? (c.cmc || 0) : 0); }, 0), 0);
     if (a.maxTough) return fxCardsOf(fxGroup(a.maxTough, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); const pt = c ? effectivePT(c) : null; return Math.max(m, pt ? pt.toughness : 0); }, 0);
     if (a.castMaxPow) { const c = cardByUid(ctx.srcUid); return c && c._castMaxPow > 0 ? c._castMaxPow : 0; }
+    if (a.tokMadeTurn) { const p = P(ctx.controller); return p && p.tokenNTurn === state.turn ? (p.tokenN || 0) : 0; }
     if (a.pCounter) { const p = P(ctx.controller); return p ? (+(p.counters || {})[a.pCounter] || 0) : 0; }   // Toph: the experience counters you have
     if (a.gainedAmt) { const p = P(ctx.controller); return p && p.gainTurn === state.turn ? (p.gainAmt || 0) : 0; }
     if (a.maxMv) return fxCardsOf(fxGroup(a.maxMv, ctx)).reduce((m, o) => { const c = cardByUid(o.uid); return Math.max(m, c && !c.faceDown ? (+c.cmc || 0) : 0); }, 0);
@@ -6304,7 +6306,7 @@ const Arena = (() => {
           const dSeat = fxCtrlOf(o.uid);
           fxMoveTo(o, 'graveyard', op.noRegen ? { noRegen: 1 } : {});
           // Terastodon: which controllers had a permanent put into a graveyard this way
-          { const nf = findCard(o.uid); if (!isLocalSeat(dSeat) || (nf && nf.zone === 'graveyard')) (ctx.destroyedGy || (ctx.destroyedGy = [])).push(dSeat); }
+          { const nf = findCard(o.uid); if (!isLocalSeat(dSeat) || (nf && nf.zone === 'graveyard')) (ctx.destroyedGy || (ctx.destroyedGy = [])).push(dSeat); if (nf && nf.zone === 'graveyard' && nf.seat === ctx.controller) (ctx.destroyedMine || (ctx.destroyedMine = [])).push(o.uid); }   // Starfall Invocation: cards put into your graveyard this way
         });
         return;
       case 'exile': {
@@ -7198,6 +7200,19 @@ const Arena = (() => {
         pick.forEach(u => { const o = cardByUid(u); const f = o && findCard(u); if (!o || !f || f.zone !== 'battlefield' || f.seat !== seat) return; moveCard(u, o.owner || seat, 'graveyard', { silent: true }); fxSacrificed(seat, o); log(`${pname(seat)} sacrificed ${nm(o)}.`); k++; });
         if (k) drawCard(seat, k, { noCheckpoint: true });
         runSBA();
+        return;
+      }
+      case 'returnDestroyedOne': {
+        // Starfall Invocation: return a creature card put into your graveyard this way to the battlefield under your control
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const pool = (ctx.destroyedMine || []).map(u => findCard(u)).filter(f => f && f.zone === 'graveyard' && f.seat === seat && typesOf(f.card).isCreature).map(f => f.card);
+        if (!pool.length) { log(`${escapeHtml(ctx.srcName)}: no creature card went to your graveyard this way.`); return; }
+        let uid = pool.length === 1 ? pool[0].uid : null;
+        if (!uid && fxHuman(seat)) { const got = await fxPick({ title: `${ctx.srcName}: return a creature card put into your graveyard this way`, cards: pool.map(card => ({ card })), min: 1, max: 1, ok: 'Return it' }); uid = got && got[0] || null; }
+        if (!uid) uid = pool.slice().sort((a, b) => fxWorst(b, a))[0].uid;
+        const c = cardByUid(uid); if (!c) return;
+        moveCard(uid, seat, 'battlefield', { silent: true });
+        log(`${escapeHtml(ctx.srcName)}: ${nm(c)} returned to the battlefield under ${seat === 'me' ? 'your' : pname(seat) + "'s"} control.`);
         return;
       }
       case 'eachCountersGoad': {
@@ -11238,6 +11253,7 @@ const Arena = (() => {
     }
     if (cond.evWasCreature && !ctx.evWasCreature) return false;
     if (cond.evWasAttacking && !ctx.evWasAttacking) return false;
+    if (cond.evNotDecayed && ctx.evDecayed) return false;
     if (cond.evNoMana && !ctx.evNoMana) return false;
     if (cond.dealtPlayer && !ctx.dealtPlayer) return false;
     if (cond.flipWon != null && !!ctx.flipWon !== cond.flipWon) return false;
@@ -12511,7 +12527,8 @@ const Arena = (() => {
         return true;
       }
       case 'blockedOther': return ev.seat === seat && !(f.other && ev.uid === perm.uid);
-      case 'attackOther': { if (f.goaded) { const c = cardByUid(ev.uid); return !!c && !!(c.goaded && c.goaded.length); } if (f.oppAttacker) return fxOppsOf(seat).includes(ev.seat) && (!f.defYou || ev.defending === seat); if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.commander) { const c = cardByUid(ev.uid); if (!c || !c.isCommander) return false; } if (f.kind) { const c = cardByUid(ev.uid); if (!c || !new RegExp(`\\b${f.kind}s?\\b`).test(String(faceOf(c).typeLine || c.typeLine || '').toLowerCase())) return false; } if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } if (f.token || f.powMin != null) { const c = cardByUid(ev.uid); if (!c) return false; if (f.token && !c.isToken) return false; if (f.powMin != null) { const pt = effectivePT(c); if (!pt || pt.power < f.powMin) return false; } } return true; }
+      case 'attackOther': { if (f.goaded) { const c = cardByUid(ev.uid); return !!c && !!(c.goaded && c.goaded.length); } if (f.oppAttacker) return fxOppsOf(seat).includes(ev.seat) && (!f.defYou || ev.defending === seat); if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.commander) { const c = cardByUid(ev.uid); if (!c || !c.isCommander) return false; } if (f.enchOrEquip) { const c = cardByUid(ev.uid); if (!c || !state.seats.some(s2 => P(s2) && P(s2).zones.battlefield.some(a => a.attachedTo === c.uid && /\b(?:Aura|Equipment)\b/.test(String(faceOf(a).typeLine || a.typeLine || ''))))) return false; }   // Reyav: enchanted or equipped
+      if (f.kind) { const c = cardByUid(ev.uid); if (!c || !new RegExp(`\\b${f.kind}s?\\b`).test(String(faceOf(c).typeLine || c.typeLine || '').toLowerCase())) return false; } if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } if (f.token || f.powMin != null) { const c = cardByUid(ev.uid); if (!c) return false; if (f.token && !c.isToken) return false; if (f.powMin != null) { const pt = effectivePT(c); if (!pt || pt.power < f.powMin) return false; } } return true; }
       case 'targeted': {
         if (f.mineCreature) { const tc = cardByUid(ev.uid), tf = findCard(ev.uid); return !!(ev.spell && tc && tf && tf.zone === 'battlefield' && tf.seat === seat && typesOf(tc).isCreature); }   // Venerated Rotpriest
         if (!(ev.uid === perm.uid && (f.ability || ev.spell) && (!f.opp || ev.seat !== seat) && (!f.you || ev.seat === seat))) return false;
@@ -12717,7 +12734,7 @@ const Arena = (() => {
       return;
     }
     if (trig.once && perm._onceDone && perm._onceDone[trig.text] === state.turn) return;
-    if (trig.ifCond && !fxCond(trig.ifCond, { controller: seat, srcUid: perm.uid, targets: [], evCounters: ev.counters || null, evUid: ev.uid || null, evWasCreature: !!ev.wasCreature, evWasAttacking: !!ev.wasAttacking, evNoMana: !!ev.noMana, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), x: (ev.name === 'etb' || ev.name === 'castSelf') && ev.uid === perm.uid ? (ev.x || 0) : 0, caster: ev.seat || null, evLkiTough: ev.card && ev.card._lkiTough != null ? ev.card._lkiTough : null })) return;
+    if (trig.ifCond && !fxCond(trig.ifCond, { controller: seat, srcUid: perm.uid, targets: [], evCounters: ev.counters || null, evUid: ev.uid || null, evWasCreature: !!ev.wasCreature, evWasAttacking: !!ev.wasAttacking, evDecayed: !!(ev.card && (/\bdecayed\b/i.test(String(faceOf(ev.card).oracle || ev.card.oracle || '')) || (ev.card.eotKws || []).includes('decayed'))), evNoMana: !!ev.noMana, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), x: (ev.name === 'etb' || ev.name === 'castSelf') && ev.uid === perm.uid ? (ev.x || 0) : 0, caster: ev.seat || null, evLkiTough: ev.card && ev.card._lkiTough != null ? ev.card._lkiTough : null })) return;
     if (trig.ifClause && fxHuman(seat)) {
       const yes = await confirmDialog(`${name} triggered`, `Only if ${String(trig.ifClause).replace(/~/g, name)}. Is that true right now?`, 'Yes');
       if (!yes) return;

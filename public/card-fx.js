@@ -463,6 +463,12 @@
       if (mm[1]) grp.other = true; if (wc) grp.withCounter = wc; if (woc) grp.withoutCounter = woc; if (et) grp.enteredTurn = true;
       return grp;
     }
+    // Dwynen: "attacking elf you control", "attacking elves you control": a state and one creature type
+    if (!sub && (mm = /^(?:each )?(other )?(attacking|blocking|tapped|untapped) ([a-z]+) (you control|your opponents control|an opponent controls)$/.exec(g)) && !GROUP_NOT_SUB.has(mm[3]) && !/^non/.test(mm[3]) && !TYPE_PLURALS.test(mm[3]) && !/^(?:creatures?|permanents?|lands?|artifacts?|enchantments?|planeswalkers?|tokens?)$/.test(mm[3])) {
+      const grp = { each: 'creature', adj: [mm[2]], ctrl: mm[4] === 'you control' ? 'you' : 'opp', subtype: /s$/.test(mm[3]) ? singular(mm[3]) : mm[3] };
+      if (mm[1]) grp.other = true; if (wc) grp.withCounter = wc; if (woc) grp.withoutCounter = woc;
+      return grp;
+    }
     const grp0 = readGroup0(g);
     if (grp0 && typeof grp0 === 'object' && grp0.adj) { if (ne) grp0.notEnchanted = true; if (sub) grp0.subtype = sub; if (nsub) grp0.notSubtype = nsub; if (wc) grp0.withCounter = wc; if (woc) grp0.withoutCounter = woc; if (et) grp0.enteredTurn = true; }
     else if ((sub || nsub || wc || woc || et || ne) && grp0) return null;
@@ -612,7 +618,8 @@
     // Lifestream's Blessing: counted as the spell is cast, not as it resolves
     if (/^the greatest power among creatures you controlled as you cast ~$/.test(t)) return { castMaxPow: true };
     if (/^the amount of life you(?:'ve| have)? gained this turn$/.test(t)) return { gainedAmt: true };
-    if ((m = /^the number of (experience|poison) counters you have$/.exec(t))) return { pCounter: m[1] };   // Toph, Earthbending Master   // Celestine, the Living Saint
+    if ((m = /^the number of (experience|poison) counters you have$/.exec(t))) return { pCounter: m[1] };
+    if (/^the number of tokens you(?:'ve| have)? created this turn$/.test(t)) return { tokMadeTurn: true };   // Thalisse, Reverent Medium   // Toph, Earthbending Master   // Celestine, the Living Saint
     // One with the Machine: "the greatest mana value among artifacts you control"
     if ((m = /^the greatest mana value among (.+)$/.exec(t))) { const g = readGroup(m[1]); return g && g !== 'you' && g.each !== 'player' ? { maxMv: g } : null; }
     if ((m = /^the greatest power among (.+)$/.exec(t))) { let g = readGroup(m[1]); if (!g) { const gs = readGroups(m[1]); if (gs && gs.length === 1) g = gs[0]; } return g && g !== 'you' && g.each !== 'player' ? { maxPower: g } : null; }
@@ -680,7 +687,8 @@
     // Temple of Power
     if ((m = /^red sources you controlled dealt (\d+) or more noncombat damage this turn$/.exec(t))) return { redNcMin: +m[1] };
     if (/^it was a creature$/.test(t)) return { evWasCreature: true };
-    if (/^it was attacking$/.test(t)) return { evWasAttacking: true };   // Zurgo Stormrender: the token as it last existed
+    if (/^it was attacking$/.test(t)) return { evWasAttacking: true };
+    if (/^it didn't have decayed$/.test(t)) return { evNotDecayed: true };   // Wilhelt, the Rotcleaver   // Zurgo Stormrender: the token as it last existed
     // Proft's Eidetic Memory: "if you've drawn more than one card this turn"
     if ((m = /^you've drawn (more than one card|two or more cards|three or more cards|four or more cards) this turn$/.exec(t))) return { drewMin: m[1] === 'more than one card' ? 2 : num(m[1].split(' ')[0]) };
     // Vaultborn Tyrant: "when ~ dies, if it's not a token, ..." (the card that died, CR 603.10a)
@@ -1274,7 +1282,8 @@
     [/^(double|triple) (@t\d+|~)'s power( and toughness)?(?: until end of turn)?$/, (m, ctx) => { const to = readRef(m[2], ctx); return to ? [Object.assign({ op: 'pump', to, double: m[3] ? 'pt' : 'p', p: 0, t: 0, kws: [] }, m[1] === 'triple' ? { triple: true } : {})] : null; }],
     // Two-Handed Axe: "whenever equipped creature attacks, double its power until end of turn" (its: the equipped creature)
     [/^double its power( and toughness)? until end of turn$/, (m, ctx) => ctx.attachedAtk ? [{ op: 'pump', to: { attached: true }, double: m[1] ? 'pt' : 'p', p: 0, t: 0, kws: [] }] : null],
-    [/^double the power of (each creature you control|@t\d+|~)(?: until end of turn)?$/, (m, ctx) => { const to = readRef(m[1] === 'each creature you control' ? 'creatures you control' : m[1], ctx); return to ? [{ op: 'pump', to, double: 'p', p: 0, t: 0, kws: [] }] : null; }],
+    // Thrakkus the Butcher: "double the power of each dragon you control"
+    [/^double the power of (each [a-z]+ you control|@t\d+|~)(?: until end of turn)?$/, (m, ctx) => { const to = readRef(/^each /.test(m[1]) ? m[1].replace(/^each ([a-z]+) you control$/, '$1s you control') : m[1], ctx); return to ? [{ op: 'pump', to, double: 'p', p: 0, t: 0, kws: [] }] : null; }],
     // Season of Gathering: "choose artifact or enchantment. destroy all permanents of the chosen type."
     [/^destroychosen (artifact|creature|enchantment|land|planeswalker) (artifact|creature|enchantment|land|planeswalker)$/, (m) => [{ op: 'destroyChosenType', options: [m[1], m[2]] }]],
     [/^choose a creature type$/, (m, ctx) => { ctx.typeChosen = true; return [{ op: 'chooseType' }]; }],
@@ -1644,6 +1653,8 @@
     [/^tap (an|one|two|three|another) untapped (creature|artifact|land|permanent|artifact or creature|plains|island|swamp|mountain|forest)(?:e?s)? you control$/, (m) => [{ op: 'tapOwn', n: ({ an: 1, one: 1, another: 1, two: 2, three: 3 })[m[1]], kind: m[2], other: m[1] === 'another' }]],
     [/^exile (a|one|two|three|four|five|six|seven|eight|nine|ten) (?:(creature|land|artifact|instant or sorcery|nonland|permanent) )?cards? from your graveyard$/, (m) => [{ op: 'exileGyCard', n: m[1] === 'a' ? 1 : num(m[1]), kind: m[2] || null }]],
     // "sacrifice an artifact or creature", "sacrifice another creature or artifact": either kind will do
+    // Wilhelt, the Rotcleaver: "sacrifice a zombie" (one creature type)
+    [/^sacrifice (a|an|another) ([a-z]+)$/, (m) => /^(?:artifact|creature|enchantment|land|planeswalker|permanent|token|food|clue|treasure|map|battle|card|nonland)$/.test(m[2]) || GROUP_NOT_SUB.has(m[2]) ? null : [{ op: 'sacrifice', who: { you: true }, amt: { n: 1 }, kind: m[2], other: m[1] === 'another' }]],
     [/^sacrifice (a|an|another) (artifact|creature|enchantment|land|planeswalker) or (artifact|creature|enchantment|land|planeswalker)$/, (m) => [{ op: 'sacrifice', who: { you: true }, amt: { n: 1 }, kind: m[2] + ' or ' + m[3], other: m[1] === 'another' }]],
     [new RegExp(`^sacrifice (a|an|another|one|two|three|four|five|x|\\d+) (creatures?|artifacts?|lands?|permanents?|enchantments?|nonland permanents?|tokens?|foods?|clues?|treasures?|blood tokens?|maps?)$`), (m, ctx) => [{ op: 'sacrifice', who: { you: true }, amt: amount(m[1] === 'another' || m[1] === 'an' ? 'a' : m[1], ctx), kind: m[2].replace(/ tokens?$/, '').replace(/s$/, ''), other: m[1] === 'another' }]],
     [/^horn top$/, () => [{ op: 'topToHandIf', filter: 'creature', chosen: true, optional: true }]],
@@ -1895,6 +1906,8 @@
     [/^you add ((?:\{[^}]+\})+)$/, (m) => [{ op: 'manaNote', text: 'add ' + m[1] }]],
     [/^scapeshift$/, () => [{ op: 'scapeshift' }]],
     [/^hexproof-modified$/, () => [{ op: 'hexModified' }]],
+    // Starfall Invocation: "return a creature card put into your graveyard this way to the battlefield under your control"
+    [/^return a creature card put into your graveyard this way to the battlefield under your control$/, () => [{ op: 'returnDestroyedOne' }]],
     [/^each player gains control of all creatures they own$/, () => [{ op: 'homeward' }]],
     [/^(@t\d+|target player) peers into the abyss$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: w, amt: { halfLib: true } }, { op: 'loseLife', who: w, amt: { halfLife: true } }] : null; }],
     [/^(@t\d+|that player|you|each player|each opponent) loses? half (?:their|your) life, rounded up$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'loseLife', who: w, amt: { halfLife: true } }] : null; }],
@@ -2487,7 +2500,7 @@
       if (/^until your next turn, your opponents can't cast spells from anywhere other than their hands\.?$/.test(raw.trim())) { eff.ops.push({ op: 'oppHandOnly' }); continue; }
       // Angel's Grace (CR 104.3)
       { const lg = /^you can't lose the game this turn( and your opponents can't win the game this turn)?\.?$/.exec(raw.trim()); if (lg) { eff.ops.push({ op: 'cantLoseTurn', oppCantWin: !!lg[1] }); continue; } }
-      let s = raw.trim().replace(/^shuffle your library, then exile the top card$/, 'shuffle your library, then exile the top card of your library').replace(/^until end of turn, you don't lose this mana as steps and phases end$/, 'keep mana this turn').replace(/^until end of turn, each noncreature artifact you control becomes an artifact creature with base power and toughness (\d+)\/(\d+)$/, 'each noncreature artifact you control becomes a $1/$2 artifact creature until end of turn').replace(/^until end of turn, creatures you control have base power and toughness (x|\d+)\/(x|\d+)(?: and gain all creature types)?$/, 'until end of turn, creatures you control have base pt $1/$2').replace(/\bchoose a new target for (the|that) copy\b/g, 'choose new targets for $1 copy').replace(/^change the target of (target (?:instant or sorcery )?spell(?: or ability)?) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
+      let s = raw.trim().replace(/^(?:he|she) deals /, '~ deals ').replace(/^shuffle your library, then exile the top card$/, 'shuffle your library, then exile the top card of your library').replace(/^until end of turn, you don't lose this mana as steps and phases end$/, 'keep mana this turn').replace(/^until end of turn, each noncreature artifact you control becomes an artifact creature with base power and toughness (\d+)\/(\d+)$/, 'each noncreature artifact you control becomes a $1/$2 artifact creature until end of turn').replace(/^until end of turn, creatures you control have base power and toughness (x|\d+)\/(x|\d+)(?: and gain all creature types)?$/, 'until end of turn, creatures you control have base pt $1/$2').replace(/\bchoose a new target for (the|that) copy\b/g, 'choose new targets for $1 copy').replace(/^change the target of (target (?:instant or sorcery )?spell(?: or ability)?) with a single target\.?$/, 'choose new targets for $1').replace(/^for each opponent, create (.+?) tokens? that's tapped and attacking that player(?: or a planeswalker they control)?$/, 'create $1 token tapped and attacking each opponent');
       if (!s) continue;
       // "if this spell would be put into your graveyard, exile it instead" (CR 614.1a): it never reaches the graveyard from the stack
       if (/^if ~ would be put into (?:your|a|its owner's) graveyard, exile it instead$/.test(s)) { eff.exileSelf = true; continue; }
@@ -3309,6 +3322,7 @@
     [/^an opponent attacks you with (two|three) or more creatures$/, (m) => ({ event: ['youAttack'], filter: { opp: true, atMin: m[1] === 'three' ? 3 : 2 } })],
     [/^an opponent attacks (?:you|with creatures)(?:, if (two|three) or more of those creatures are attacking you(?: and\/or planeswalkers you control)?)?$/, (m) => ({ event: ['youAttack'], filter: { opp: true, atMin: m[1] === 'three' ? 3 : m[1] === 'two' ? 2 : 1 } })],
     [/^(another )?creature you control attacks$/, (m) => ({ event: ['attackOther'], filter: { other: !!m[1] } })],
+    [/^a creature you control that's enchanted or equipped attacks$/, () => ({ event: ['attackOther'], filter: { enchOrEquip: true } })],   // Reyav, Master Smith
     // Grazilaxx: "whenever a creature you control becomes blocked" (CR 509.1h)
     [/^an? (other )?creature you control becomes blocked$/, (m) => ({ event: ['blockedOther'], filter: { other: !!m[1] } })],
     // Kazuul: "whenever a creature an opponent controls attacks, if you're the defending player" (CR 506.2)
@@ -3996,6 +4010,8 @@
     // Murktide Regent: "~ enters with a +1/+1 counter on it for each instant and sorcery card exiled with it" (the cards it delved)
     if (/^~ enters(?: the battlefield)? with a \+1\/\+1 counter on it for each instant and sorcery card exiled with it$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'delveIS', kind: '+1/+1' }, status: 'auto' };
     // Ulamog, the Defiler
+    // Crystalline Crawler, converge: "~ enters with a +1/+1 counter on it for each color of mana spent to cast it" works like sunburst on a creature (CR 702.44)
+    if (/^~ enters(?: the battlefield)? with a \+1\/\+1 counter on it for each color of mana spent to cast it$/.test(line)) return { kind: 'static', text: line, sunburst: true, status: 'auto' };
     if (/^~ enters(?: the battlefield)? with a number of \+1\/\+1 counters on it equal to the greatest mana value among cards in exile$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'maxMvExile', kind: '+1/+1' }, status: 'auto' };
     if (/^~ has annihilator x, where x is the number of \+1\/\+1 counters on it$/.test(line)) return { kind: 'static', text: line, status: 'auto', addTrig: { kind: 'trigger', text: 'annihilator x', event: ['attack'], effect: { targets: [], ops: [{ op: 'sacrifice', who: { defending: true }, amt: { countersOn: '+1/+1' }, kind: 'permanent' }], unparsed: [], status: 'auto' }, status: 'auto' } };
     if (/^~ enters(?: the battlefield)? with a charge counter on it for each time it was kicked$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'kicked', kind: 'charge' }, status: 'auto' };
