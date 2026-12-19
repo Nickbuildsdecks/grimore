@@ -3114,6 +3114,7 @@
     // Pollywog Prodigy: "with mana value less than ~'s power" (read when the spell is cast)
     [/^an opponent casts a noncreature spell with mana value less than ~'s power$/, () => ({ event: ['oppCast'], filter: { not: 'creature', mvLtPower: true } })],
     // Up the Beanstalk: "whenever you cast a spell with mana value 5 or greater"
+    [/^you cast a colorless spell with mana value (\d+) or greater$/, (m) => ({ event: ['cast'], filter: { is: ['colorless'], mvMin: +m[1] } })],   // Sanctum of Ugin
     [/^(you cast|an opponent casts) a spell with mana value (\d+) or (greater|less)$/, (m) => ({ event: [m[1] === 'you cast' ? 'cast' : 'oppCast'], filter: m[3] === 'greater' ? { mvMin: +m[2] } : { mvMax: +m[2] } })],
     [/^a player casts a spell with mana value (\d+) or less$/, (m) => ({ event: ['cast', 'oppCast'], filter: { mvMax: +m[1] } })],
     [/^a player casts a spell$/, () => ({ event: ['cast', 'oppCast'], filter: {} })],
@@ -3708,6 +3709,8 @@
     }
     // deck-building rules only, nothing happens at the table (CR 702.124, 702.124j)
     if (/^(?:choose a background|friends forever|doctor's companion|~ can be your commander)$/.test(line)) return { kind: 'static', text: line, status: 'none' };
+    // companion (CR 702.139): a deck-building condition, met or not before the game starts, like the companion keyword itself
+    if (/^companion — .+$/.test(line)) return { kind: 'static', text: line, status: 'none' };
     // "~ has haste", "~ gets +2/+2 and has flying": used with "as long as" (CR 611.3a)
     { const KWS = 'flying|reach|deathtouch|lifelink|vigilance|haste|first strike|double strike|trample|indestructible|menace|hexproof|shroud';
       const kwl = `(?:${KWS})(?:(?:, | and |, and )(?:${KWS}))*`;
@@ -3733,6 +3736,8 @@
     // Fierce Guardianship, Deflecting Swat: free when you control a commander (mana is paid by hand)
     if (/^if you control a commander, you may cast (?:~|this spell) without paying its mana cost$/.test(line)) return { kind: 'static', text: line, freeIfCommander: true, status: 'none' };
     // Exploration Broodship: "once during each of your turns, you may cast a permanent spell from your graveyard by sacrificing a land in addition to paying its other costs"
+    // Lurrus of the Dream-Den: "once during each of your turns, you may cast a permanent spell with mana value 2 or less from your graveyard"
+    if ((m = /^once during each of your turns, you may cast a permanent spell with mana value (\d+) or less from your graveyard$/.exec(line))) return { kind: 'static', text: line, gyPermMvMax: +m[1], status: 'auto' };
     if (/^once during each of your turns, you may cast a permanent spell from your graveyard by sacrificing a land in addition to paying its other costs$/.test(line)) return { kind: 'static', text: line, gyPermSacLand: true, status: 'auto' };
     // Agatha's Soul Cauldron: creatures with +1/+1 counters share the exiled creature cards' activated abilities; mana of any color is paid by hand
     if (/^creatures you control with \+1\/\+1 counters on them have all activated abilities of all creature cards exiled with ~$/.test(line)) return { kind: 'static', text: line, grantActsExiled: { counter: '+1/+1' }, status: 'auto' };
@@ -4080,6 +4085,8 @@
     if ((m = /^each creature gets \+(\d+)\/\+(\d+) for each other creature on the battlefield that shares at least one creature type with it$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'all', other: false, p: +m[1], t: +m[2], kws: [], sharedTypes: true }, status: 'auto' };
     if ((m = /^creatures you control of the chosen type get \+(\d+)\/\+(\d+) for each (\w+) counter on ~$/.exec(line))) return { kind: 'static', text: line, buff: { who: 'mine', other: false, subtype: '@chosen', p: +m[1], t: +m[2], kws: [], perSrcCounter: m[3] }, status: 'auto' };
     // Talion, the Kindly Lord: "as ~ enters, choose a number between 1 and 10" (CR 614.12)
+    // Eclipsed Realms: "choose elemental, elf, faerie, giant, goblin, kithkin, merfolk, or treefolk" (a creature type from a list)
+    if ((m = /^as ~ enters(?: the battlefield)?, choose ((?:[a-z]+, )+or [a-z]+)$/.exec(line)) && !/\b(?:artifact|creature|enchantment|instant|sorcery|land|planeswalker|white|blue|black|red|green|brotherhood|enclave)\b/.test(m[1])) return { kind: 'static', text: line, chooseOnEnter: 'typeList', modes: m[1].replace(/,? or /, ', ').split(', ').map(x => x.trim()).filter(Boolean), status: 'auto' };
     if ((m = /^as ~ enters(?: the battlefield)?, choose a number between (\d+) and (\d+)$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: 'number', modes: [+m[1], +m[2]], status: 'auto' };
     if ((m = /^as (?:~|it) enters(?: the battlefield)?, choose an? (creature type|color|basic land type|card type|opponent|player)$/.exec(line))) return { kind: 'static', text: line, chooseOnEnter: m[1], status: 'auto' };
     if (/^(?:lands|creatures|artifacts|permanents|other creatures|nontoken creatures|each creature you control with a counter on it) (?:you control )?ha(?:ve|s) "\{t\}: add [^"]+\."?$|^each land is an? (?:plains|island|swamp|mountain|forest) in addition to its other land types$/.test(line)) return { kind: 'static', text: line, status: 'none' };
