@@ -5401,7 +5401,7 @@ const Arena = (() => {
     const pt = effectivePT(c);
     const attacking = state.attackers.has(c.uid) || !!(state.incoming && state.incoming.attackers.includes(c.uid)) || (P(seat) && (P(seat).attacking || []).some(x => x.uid === c.uid));
     const blocking = state.blocks.has(c.uid);
-    return { kind: 'card', card: c, types: t, ctrl: seat === forSeat ? 'you' : 'opp', zone, typeLine: fxTypeLine(c), colors: c.colors, power: pt ? pt.power : null, toughness: pt ? pt.toughness : null, mv: c.cmc || 0, kws: fxKwList(t), attacking, blocking, ctrlGy: P(seat) ? P(seat).zones.graveyard.length : 0 };
+    return { kind: 'card', card: c, types: t, ctrl: seat === forSeat ? 'you' : 'opp', zone, typeLine: fxTypeLine(c), colors: c.colors, power: pt ? pt.power : null, toughness: pt ? pt.toughness : null, mv: c.cmc || 0, kws: (zone === 'battlefield' && forSeat && seat !== forSeat && t.isCreature && fxStaticsOn(forSeat, 'oppNoHexWard').length) ? fxKwList(t).filter(k => k !== 'hexproof') : fxKwList(t), attacking, blocking, ctrlGy: P(seat) ? P(seat).zones.graveyard.length : 0 };
   }
   // modified: it has a counter on it, or is equipped, or is enchanted by an Aura its controller controls (CR 700.9)
   // every creature type (CR 205.3m), for changelings and Maskwood Nexus: "is every creature type" in every zone (CR 702.73a)
@@ -12452,7 +12452,7 @@ const Arena = (() => {
       case 'youSubCombatDamage': return ev.seat === seat && (!f.subs || (ev.subs || []).some(w => w === '*' || f.subs.includes(w)));
       case 'youArtCombatDamage': return ev.seat === seat;
       case 'youTrampleCombatDamage': return ev.seat === seat;
-      case 'srcDmg': if (trig.attached) return !!perm.attachedTo && perm.attachedTo === ev.uid; return ev.uid === perm.uid;
+      case 'srcDmg': if (f.combat && !ev.combat) return false; if (trig.attached) return !!perm.attachedTo && perm.attachedTo === ev.uid; return ev.uid === perm.uid;   // Umezawa's Jitte: combat damage only
       case 'dmgPlayer':
         // The Cabbage Merchant: "whenever a creature deals combat damage to you"
         if (f.cbToYou) return ev.damaged === seat && !!ev.combat;
@@ -13767,6 +13767,7 @@ const Arena = (() => {
         seen.add(o.uid);
         const f = findCard(o.uid);
         if (!f || f.zone !== 'battlefield' || f.card.faceDown || f.seat === it.controller) return;
+        if (typesOf(f.card).isCreature && fxStaticsOn(it.controller, 'oppNoHexWard').length) return;   // Nowhere to Run: ward of those creatures doesn't trigger
         fxWardCosts(f.card).forEach(cost => {
           if (isLocalSeat(f.seat)) {
             fxPushAbility(f.card, f.seat, { text: `ward — counter that spell or ability unless its controller pays ${cost}`, targets: [], ops: [{ op: 'ward', item: it.id, cost }], unparsed: [], status: 'auto' }, [], { kindLabel: 'ward trigger' });
@@ -14592,7 +14593,7 @@ const Arena = (() => {
     const sim = new Map();     // uid -> { dmg, dt, minus } added during this combat
     // "whenever ~ deals damage": one event per source with the total it dealt in this damage step (the queue flushes after it)
     const srcDm = {};
-    const srcDmgEv = (src, n) => { if (!src || n <= 0 || !isLocalSeat(seatOfC(src))) return; let qe = srcDm[src.uid]; if (!qe) { fxEvent('srcDmg', { uid: src.uid, seat: seatOfC(src), n: 0 }); qe = srcDm[src.uid] = fxQueue[fxQueue.length - 1]; } if (qe && qe.name === 'srcDmg' && qe.uid === src.uid) qe.n = (qe.n || 0) + n; };
+    const srcDmgEv = (src, n) => { if (!src || n <= 0 || !isLocalSeat(seatOfC(src))) return; let qe = srcDm[src.uid]; if (!qe) { fxEvent('srcDmg', { uid: src.uid, seat: seatOfC(src), n: 0, combat: true }); qe = srcDm[src.uid] = fxQueue[fxQueue.length - 1]; } if (qe && qe.name === 'srcDmg' && qe.uid === src.uid) qe.n = (qe.n || 0) + n; };
     const simOf = (c) => { let s = sim.get(c.uid); if (!s) { s = { dmg: 0, dt: false, minus: 0 }; sim.set(c.uid, s); } return s; };
     const ptOf = (c) => { const pt = effectivePT(c) || { power: 0, toughness: 0 }; const s = sim.get(c.uid); return { power: pt.power - (s ? s.minus : 0), toughness: pt.toughness - (s ? s.minus : 0) }; };
     const kwOf = (c) => { const t = typesOf(c); return { fs: t.hasFirstStrike || !!(c.counters && c.counters['first strike']), ds: t.hasDoubleStrike || !!(c.counters && c.counters['double strike']), dt: t.hasDeathtouch || !!(c.counters && c.counters.deathtouch), ll: t.hasLifelink || !!(c.counters && c.counters.lifelink), tr: t.hasTrample || !!(c.counters && c.counters.trample), inf: t.hasInfect, wit: t.hasWither, ind: t.hasIndestructible || !!(c.counters && c.counters.indestructible) }; };

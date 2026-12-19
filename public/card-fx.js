@@ -102,7 +102,7 @@
       const names = [name];
       if (name.includes(', ')) names.push(name.split(', ')[0]);
       const lead = name.split(/\s+(?:of|the)\s+/i)[0];
-      if (lead && lead !== name && lead.split(' ').length <= 2 && lead.length >= 4) names.push(lead);
+      if (lead && lead !== name && lead.split(' ').length <= 2 && lead.length >= 3) names.push(lead);
       names.sort((a, b) => b.length - a.length).forEach(n => { t = t.replace(new RegExp(`(^|[^\\w])${escRe(n)}(?![\\w])`, 'g'), '$1~'); });
     }
     t = t.toLowerCase().replace(/\bnon-human\b/g, 'nonhuman');
@@ -3183,6 +3183,8 @@
     // Spirit Link style: "whenever ~ deals damage" to anything (CR 510.2: combat damage to all its recipients is one event)
     [/^~ deals damage$/, () => ({ event: ['srcDmg'] })],
     [/^(?:equipped|enchanted) creature deals damage$/, () => ({ event: ['srcDmg'], attached: true })],
+    [/^(?:equipped|enchanted) creature deals combat damage$/, () => ({ event: ['srcDmg'], attached: true, filter: { combat: true } })],   // Umezawa's Jitte
+    [/^~ deals combat damage$/, () => ({ event: ['srcDmg'], filter: { combat: true } })],
     [/^(?:equipped|enchanted) creature dies$/, () => ({ event: ['attachedDies'] })],
     // Grafted Exoskeleton: "whenever ~ becomes unattached from a permanent, sacrifice that permanent"
     [/^~ becomes unattached from a permanent$/, () => ({ event: ['unattached'] })],
@@ -3927,6 +3929,8 @@
     // Alhammarret's Archive, Boon Reflection, Rhox Faithmender: life you gain is doubled (CR 614.1a)
     if ((m = /^if you would gain life, you gain that much life plus (\d+) instead$/.exec(line))) return { kind: 'static', text: line, lifeGainPlus: +m[1], status: 'auto' };
     // Sulfuric Vortex, Erebos: life gain is stopped while this is out
+    // Nowhere to Run: opponents' creatures can be targeted as though they didn't have hexproof, and their ward doesn't trigger (CR 702.11b, 702.21a)
+    if (/^creatures your opponents control can be the targets of spells and abilities as though they didn't have hexproof\. ward abilities of those creatures don't trigger$/.test(line)) return { kind: 'static', text: line, oppNoHexWard: true, status: 'auto' };
     if ((m = /^(players|your opponents) can't gain life$/.exec(line))) return { kind: 'static', text: line, noGain: m[1] === 'players' ? 'all' : 'opp', status: 'auto' };
     // Sulfuric Vortex: "if a player would gain life, that player gains no life instead" (the same result as "players can't gain life")
     if (/^if a player would gain life, that player gains no life instead$/.test(line)) return { kind: 'static', text: line, noGain: 'all', status: 'auto' };
