@@ -651,6 +651,8 @@
     if (/^card in your hand$/.test(t)) return { hand: true };
     if ((m = /^(?:(creature|land|artifact|enchantment|instant|sorcery|permanent|instant and sorcery|instant and\/or sorcery|instant or sorcery) )?card in your graveyard$/.exec(t))) return { gyCards: m[1] ? m[1].split(/ and\/or | and | or /) : true };
     if (/^opponent you have$/.test(t)) return { opponents: true };
+    // Otharri: "for each experience counter you have" (counters on you, CR 122.1)
+    if ((m = /^(experience|poison|energy|rad|ticket) counter you have$/.exec(t))) return { pCounter: m[1] };
     // Chromatic Orrery: "draw a card for each color among permanents you control"
     if (/^color among permanents you control$/.test(t)) return { colorsAmong: true };
     if (/^creature that died this turn$/.test(t)) return { diedN: true };
@@ -2182,6 +2184,8 @@
     }
     // Thickest in the Thicket: "put x +1/+1 counters on target creature, where x is that creature's power" (its power as the ability resolves, CR 608.2h)
     if (/^put x \+1\/\+1 counters on target creature, where x is that creature's power$/.test(whole)) { eff.targets.push({ kinds: ['creature'], ctrl: null, adj: [], count: 1 }); eff.ops.push({ op: 'counters', kind: '+1/+1', amt: { powerOf: { t: 0 } }, to: { t: 0 } }); eff.status = 'auto'; return eff; }
+    // Descendants' Path: reveal the top card; a creature card sharing a creature type with your creature may be cast free; otherwise it goes to the bottom
+    if (/^reveal the top card of your library\. if it's a creature card that shares a creature type with a creature you control, you may cast it without paying its mana cost\. if you don't cast it, put it on the bottom of your library$/.test(whole)) { eff.ops.push({ op: 'descPath' }); eff.status = 'auto'; return eff; }
     // Fraying Sanity: the enchanted player mills as many cards as were put into their graveyard this turn
     if (/^enchanted player mills x cards, where x is the number of cards put into their graveyard from anywhere this turn$/.test(whole)) { eff.ops.push({ op: 'mill', who: { cursedPlayer: true }, amt: { gyInTurnCursed: true } }); eff.status = 'auto'; return eff; }
     // Gilded Drake: exchange control with up to one opposing creature, or sacrifice it; the ability resolves even if its target became illegal (CR 608.2b exception written on the card)
@@ -2697,6 +2701,8 @@
       if (raw === '@winds lands') { const lo = eff.ops[eff.ops.length - 1]; if (lo && lo.op === 'exile' && lo.to && !lo.optional) { eff.ops[eff.ops.length - 1] = { op: 'exileThenLands', to: lo.to }; continue; } eff.unparsed.push('for each creature exiled this way, its controller searches their library for a basic land card'); continue; }
       // Taunt from the Rampart: "goad all creatures your opponents control. until your next turn, those creatures can't block" (both end at your next turn, CR 701.15a)
       { const lo = eff.ops[eff.ops.length - 1]; if (lo && lo.op === 'goad' && lo.each && lo.each.opp && /^until your next turn, those creatures can't block$/.test(s)) { lo.cantBlock = true; continue; } }
+      // Tablet of Discovery: "mill a card. you may play that card this turn" (from the graveyard, this turn only, CR 611.2)
+      { const lo = eff.ops[eff.ops.length - 1]; if (lo && lo.op === 'mill' && lo.who && lo.who.you && lo.amt && lo.amt.n === 1 && /^you may play that card this turn$/.test(s)) { eff.ops.push({ op: 'playMilled' }); continue; } }
       // Containment Construct: "you may exile that card from your graveyard. if you do, you may play that card this turn" (CR 611.2)
       { const lo = eff.ops[eff.ops.length - 1], pm = /^if you do, you may (play|cast) (?:that card|it) this turn$/.exec(s);
         if (pm && lo && lo.op === 'exile' && lo.optional && lo.to && lo.to.ev) { eff.ops.pop(); const ask = eff._lastText; delete lo.optional; delete lo.og; delete lo._sent; lo.track = true; eff.ops.push({ op: 'ifDo', ops: [lo], then: [Object.assign({ op: 'playExiled' }, pm[1] === 'cast' ? { castOnly: true } : {})], optional: true, ask }); continue; } }

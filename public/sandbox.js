@@ -889,7 +889,7 @@ const Arena = (() => {
     if (toZone !== 'stack') delete c.splitHalf;
     if (fromZone === 'battlefield' && toZone !== 'battlefield') { delete c.harnessed; delete c.prepared; }
     if (fromZone === 'battlefield' && toZone !== 'battlefield' && c.pairedWith) { const pr = cardByUid(c.pairedWith); if (pr && pr.pairedWith === c.uid) delete pr.pairedWith; delete c.pairedWith; }   // soulbond ends (CR 702.95e)
-    if (fromZone === 'graveyard' && toZone !== 'graveyard') { delete c.fbGrantTurn; delete c._discTurn; }
+    if (fromZone === 'graveyard' && toZone !== 'graveyard') { delete c.fbGrantTurn; delete c._discTurn; delete c.gyPlayTurn; }
     // where a spell was cast from, for "if you didn't cast it from your hand" (Chainer, Nightmare Adept)
     if (toZone === 'stack') c._stackFrom = fromZone;
     else if (toZone === 'battlefield') { c._castFromHand = !!(fromZone === 'stack' && c._wasCast && c._stackFrom === 'hand'); delete c._stackFrom; }   // a new object (CR 400.7): granted flashback ends
@@ -7339,6 +7339,25 @@ const Arena = (() => {
           fxMillUntilLocal(o.seat, escapeHtml(ctx.srcName));
         }
         return;
+      case 'descPath': {
+        // Descendants' Path: reveal the top card; cast it free if it's a creature card sharing a creature type with a creature you control (CR 601.2), else bottom
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const top = P(seat).zones.library[0]; if (!top) return;
+        log(`${pname(seat)} revealed ${nm(top)} from the top of ${seat === 'me' ? 'your' : 'their'} library.`);
+        const crs = P(seat).zones.battlefield.filter(x => !x.faceDown && typesOf(x).isCreature);
+        const fits = typesOf(top).isCreature && crs.some(x => fxSharesCreatureType(top, x));
+        let cast = false;
+        if (fits) {
+          const go = fxHuman(seat) ? await confirmDialog(escapeHtml(ctx.srcName), `${escapeHtml(top.name)} shares a creature type with a creature you control. Cast it without paying its mana cost?`, 'Cast it') : true;
+          if (go) { await fxCast(top, seat, { fromZone: 'library', free: true }); const f = findCard(top.uid); cast = !f || f.zone !== 'library'; }
+        }
+        if (!cast) fxTopCardMove(seat, top.uid, 'bottom');
+        return;
+      }
+      case 'playMilled':
+        // Tablet of Discovery: the milled card may be played from the graveyard this turn
+        (ctx.milled || []).forEach(u => { const c = cardByUid(u); const f = findCard(u); if (c && f && f.zone === 'graveyard') { c.gyPlayTurn = state.turn; log(`${pname(ctx.controller)} may play ${nm(c)} from ${ctx.controller === 'me' ? 'your' : 'their'} graveyard this turn.`); } });
+        return;
       case 'mill':
         for (const o of fxPlayersOf(fxRef(op.who, ctx))) {
           const half = op.amt && op.amt.halfLib, down = half && op.amt.down;
@@ -13619,7 +13638,18 @@ const Arena = (() => {
     log(`${pname(seat)} exiled ${n} card${n === 1 ? '' : 's'} from the top of their library (total mana value ${sum})${names.length && names.length <= 12 ? ': ' + names.join(', ') : ''}.`);
     return n;
   }
-  function fxGraveItems(c, seat) { return fxMuldItems(c, seat).concat(fxBroodItems(c, seat), fxLurrusItems(c, seat), fxGyCastItems(c, seat), fxGraveItems0(c, seat)); }
+  // Tablet of Discovery: a card that may be played from your graveyard this turn (normal timing and costs)
+  function fxGyPlayItems(c, seat) {
+    if (seat !== 'me' || !fxOn() || c.gyPlayTurn !== state.turn) return [];
+    const t = typesOf(c); const p = me();
+    if (t.isLand) return [{ label: 'Play this land from your graveyard', fn: () => {
+      if (!rulesGate(isMyTurn() && MAIN_PHASES.includes(state.phase) && state.stack.length === 0, 'Lands are played during your main phase with an empty stack.', '305.2')) return;
+      if (!rulesGate(p.landsThisTurn < 1, "You've already played a land this turn.", '305.2')) return;
+      checkpoint(`Play ${c.name}`); p.landsThisTurn++; c._played = true; delete c.gyPlayTurn; moveCard(c.uid, 'me', 'battlefield'); fxLandPlayedFrom(c.uid, 'graveyard');
+    } }];
+    return [{ label: 'Cast from your graveyard', fn: () => fxCastFrom(c, 'graveyard', {}) }];
+  }
+  function fxGraveItems(c, seat) { return fxGyPlayItems(c, seat).concat(fxMuldItems(c, seat)).concat(fxBroodItems(c, seat), fxLurrusItems(c, seat), fxGyCastItems(c, seat), fxGraveItems0(c, seat)); }
   // Lurrus of the Dream-Den: once during each of your turns per Lurrus, a permanent spell with mana value 2 or less from your graveyard (CR 601.2)
   function fxLurrusItems(c, seat) {
     if (seat !== 'me' || !fxOn() || !isMyTurn()) return [];
