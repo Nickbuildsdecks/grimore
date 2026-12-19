@@ -5869,6 +5869,8 @@ const Arena = (() => {
     if (pow) {
       const objs = fxRef(pow, ctx);
       const o = objs[0];
+      // Lifeblood Hydra: "when ~ dies ... equal to its power" uses its power as it last existed on the battlefield (CR 608.2h)
+      if (pow.self && o && o.zone && o.zone !== 'battlefield') { const sc = cardByUid(o.uid); if (sc && (a.toughnessOf ? sc._lkiTough != null : sc._lkiPow != null)) return a.toughnessOf ? sc._lkiTough : sc._lkiPow; }
       const lk = o && o.uid && ctx.lki && ctx.lki[o.uid];
       if (lk) return a.toughnessOf ? lk.toughness : lk.power;
       const c = o && o.uid ? cardByUid(o.uid) : null;
@@ -7350,6 +7352,7 @@ const Arena = (() => {
         if (fits) {
           const go = fxHuman(seat) ? await confirmDialog(escapeHtml(ctx.srcName), `${escapeHtml(top.name)} shares a creature type with a creature you control. Cast it without paying its mana cost?`, 'Cast it') : true;
           if (go) { await fxCast(top, seat, { fromZone: 'library', free: true }); const f = findCard(top.uid); cast = !f || f.zone !== 'library'; }
+          if (!cast) log(`${pname(seat)} didn't cast ${nm(top)}${go ? '' : ' (declined)'}.`);
         }
         if (!cast) fxTopCardMove(seat, top.uid, 'bottom');
         return;

@@ -2184,6 +2184,8 @@
     }
     // Thickest in the Thicket: "put x +1/+1 counters on target creature, where x is that creature's power" (its power as the ability resolves, CR 608.2h)
     if (/^put x \+1\/\+1 counters on target creature, where x is that creature's power$/.test(whole)) { eff.targets.push({ kinds: ['creature'], ctrl: null, adj: [], count: 1 }); eff.ops.push({ op: 'counters', kind: '+1/+1', amt: { powerOf: { t: 0 } }, to: { t: 0 } }); eff.status = 'auto'; return eff; }
+    // Lifeblood Hydra: "you gain life and draw cards equal to its power" (its power as it last existed, CR 608.2h)
+    if (/^you gain life and draw cards equal to (?:its|~'s) power$/.test(whole)) { eff.ops.push({ op: 'gainLife', who: { you: true }, amt: { powerOf: { self: true } } }, { op: 'draw', who: { you: true }, amt: { powerOf: { self: true } } }); eff.status = 'auto'; return eff; }
     // Descendants' Path: reveal the top card; a creature card sharing a creature type with your creature may be cast free; otherwise it goes to the bottom
     if (/^reveal the top card of your library\. if it's a creature card that shares a creature type with a creature you control, you may cast it without paying its mana cost\. if you don't cast it, put it on the bottom of your library$/.test(whole)) { eff.ops.push({ op: 'descPath' }); eff.status = 'auto'; return eff; }
     // Fraying Sanity: the enchanted player mills as many cards as were put into their graveyard this turn
@@ -3382,6 +3384,8 @@
     [/^you attack a player with one or more equipped creatures$/, () => ({ event: ['youAttack'], filter: { player: true, equippedAtPlayer: true } })],
     // Anim Pakal: "whenever you attack with one or more non-gnome creatures"
     [/^you attack with one or more non-([a-z]+) creatures$/, (m) => ({ event: ['youAttack'], filter: { nonSub: m[1] } })],
+    // Hermes, Overseer of Elpis: "whenever you attack with one or more birds"
+    [/^you attack with one or more ([a-z]+?)s$/, (m) => GROUP_NOT_SUB.has(m[1]) || /^(?:creature|artifact|token|permanent|land)$/.test(m[1]) ? null : ({ event: ['youAttack'], filter: { withSub: m[1] } })],
     // Duelist's Heritage: any player's attack
     [/^one or more creatures attack$/, () => ({ event: ['youAttack'], filter: { anyone: true } })],
     [/^~ attacks with another creature with greater power$/, () => ({ event: ['attack'], filter: { withGreater: true } })],
