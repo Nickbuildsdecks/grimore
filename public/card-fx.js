@@ -263,6 +263,7 @@
     [/^ with mana value (\d+) or less/, (s, m) => { s.mvMax = +m[1]; }],
     [/^ with mana value (\d+) or greater/, (s, m) => { s.mvMin = +m[1]; }],
     [/^ with mana value x or less/, (s) => { s.mvMax = 'X'; }],
+    [/^ that has an activated ability with \{t\} in its cost/, (s) => { s.tapAb = true; }],
     // The Mycosynth Gardens: "target nontoken artifact you control with mana value X"
     [/^ with mana value x(?! or)/, (s) => { s.mvMin = 'X'; s.mvMax = 'X'; }],
     [/^ with lesser mana value( than (that|the) (artifact|creature|card|permanent|land|enchantment))?/, (s) => { s.mvLessEv = true; }],
@@ -1575,7 +1576,8 @@
     }],
     // Herd Heirloom: "until end of turn, target creature gains trample and \"whenever this creature ...\"" (a granted triggered ability, CR 613.1f)
     // Fake Your Own Death: "target creature gets +2/+0 and gains \"when this creature dies, ...\"" (the pump and the ability share the duration)
-    [/^(?:until end of turn, )?(@t\d+|it|that creature) (?:gets ([+-]\d+)\/([+-]\d+) and )?gains? (?:(.+?),? and )?"((?:when|whenever|at) [^"]+?)\.?"( until end of turn)?$/, (m, ctx) => {
+    // Vorpal Sword: "until end of turn, ~ gains "whenever equipped creature deals combat damage to a player, that player loses the game.""
+    [/^(?:until end of turn, )?(@t\d+|it|that creature|~) (?:gets ([+-]\d+)\/([+-]\d+) and )?gains? (?:(.+?),? and )?"((?:when|whenever|at) [^"]+?)\.?"( until end of turn)?$/, (m, ctx) => {
       if (!/^until end of turn, /.test(m[0]) && !m[6]) return null;
       const r = readRef(m[1], ctx); if (!r) return null;
       const qa = analyze({ name: 'Granted', typeLine: 'Creature', oracle: m[5] + '.' });
@@ -4033,6 +4035,8 @@
     // Murktide Regent: "~ enters with a +1/+1 counter on it for each instant and sorcery card exiled with it" (the cards it delved)
     if (/^~ enters(?: the battlefield)? with a \+1\/\+1 counter on it for each instant and sorcery card exiled with it$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'delveIS', kind: '+1/+1' }, status: 'auto' };
     // Ulamog, the Defiler
+    // Prime Speaker Zegana: "~ enters with x +1/+1 counters on it, where x is the greatest power among other creatures you control" (counted as it enters)
+    if ((m = /^~ enters(?: the battlefield)? with x \+1\/\+1 counters on it, where x is (.+)$/.exec(line))) { const cnt = readCount(m[1], {}); if (cnt) return { kind: 'static', text: line, entersWith: { n: { amt: cnt }, kind: '+1/+1' }, status: 'auto' }; }
     // Crystalline Crawler, converge: "~ enters with a +1/+1 counter on it for each color of mana spent to cast it" works like sunburst on a creature (CR 702.44)
     if (/^~ enters(?: the battlefield)? with a \+1\/\+1 counter on it for each color of mana spent to cast it$/.test(line)) return { kind: 'static', text: line, sunburst: true, status: 'auto' };
     if (/^~ enters(?: the battlefield)? with a number of \+1\/\+1 counters on it equal to the greatest mana value among cards in exile$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'maxMvExile', kind: '+1/+1' }, status: 'auto' };
@@ -5019,6 +5023,8 @@
     if (spec.ctrl && obj.ctrl !== spec.ctrl) return false;
     const card = obj.card || {};
     if (spec.commander && !card.isCommander) return false;
+    // Magewright's Stone: "creature that has an activated ability with {t} in its cost"
+    if (spec.tapAb) { const fc = card.flipped && card.faces && card.faces[1] ? Object.assign({}, card, card.faces[1]) : card; const a = analyze({ name: fc.name || card.name, typeLine: fc.typeLine || card.typeLine || '', oracle: fc.oracle != null ? fc.oracle : (card.oracle || card.oracleText || '') }); if (!a || !(a.activated || []).some(x => x.cost && x.cost.tap)) return false; }
     if (spec.noCounters && Object.values(card.counters || {}).some(v => v > 0)) return false;
     if (spec.withoutCounter && (card.counters || {})[spec.withoutCounter] > 0) return false;   // Wave Goodbye
     if (spec.withCounter && !(spec.withCounter === '*' ? Object.entries(card.counters || {}).some(([k, v]) => k !== 'loyalty' ? v > 0 : v > 0) : (card.counters || {})[spec.withCounter] > 0)) return false;
