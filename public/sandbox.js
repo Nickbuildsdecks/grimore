@@ -7200,6 +7200,33 @@ const Arena = (() => {
         runSBA();
         return;
       }
+      case 'eachCountersGoad': {
+        // Agitator Ant: each player may put N +1/+1 counters on a creature they control, then each of those creatures is goaded (CR 701.15)
+        const me0 = ctx.controller, n = op.n || 2;
+        for (const s2 of state.seats) {
+          const q = P(s2); if (!q || q.eliminated) continue;
+          if (!isLocalSeat(s2)) { fxRemote({ kind: 'player', seat: s2 }, 'antPick', { n, by: escapeHtml(ctx.srcName) }); continue; }
+          const pool = q.zones.battlefield.filter(c => typesOf(c).isCreature);
+          if (!pool.length) continue;
+          let uid = null;
+          if (fxHuman(s2)) { const got = await fxPick({ title: `${ctx.srcName}: you may put ${n} +1/+1 counters on a creature you control`, sub: 'That creature is goaded.', cards: pool.map(card => ({ card })), min: 0, max: 1, ok: 'Put them there' }); uid = got && got[0] || null; }
+          else if (s2 !== me0) uid = pool.slice().sort((a, b) => fxWorst(a, b))[0].uid;   // an AI opponent takes the counters on its weakest creature
+          if (!uid) { log(`${pname(s2)} put no counters with ${escapeHtml(ctx.srcName)}.`); continue; }
+          const c = pool.find(x => x.uid === uid); if (!c) continue;
+          fxCountersLocal(c, '+1/+1', n); fxGoadLocal(c, me0, false);
+          log(`${pname(s2)} put ${n} +1/+1 counters on ${nm(c)}, and it's goaded.`);
+        }
+        requestRender();
+        return;
+      }
+      case 'hexModified': {
+        // Silkguard: your Auras, Equipment and modified creatures (counter, Equipment or your Aura, CR 700.9) gain hexproof until end of turn
+        const seat = ctx.controller; if (!isLocalSeat(seat)) return;
+        const got = P(seat).zones.battlefield.filter(c => { const ty = typesOf(c); const tl = String(faceOf(c).typeLine || c.typeLine || ''); return /\b(Aura|Equipment)\b/.test(tl) || (ty.isCreature && fxIsModified(c, seat)); });
+        got.forEach(c => fxPumpLocal(c, 0, 0, ['hexproof']));
+        log(`${escapeHtml(ctx.srcName)}: ${got.length ? got.map(c => nm(c)).join(', ') + (got.length === 1 ? ' gains' : ' gain') : 'nothing gains'} hexproof until end of turn.`);
+        return;
+      }
       case 'sacAnyReturn': {
         // Lich-Knights' Conquest: sacrifice any number of artifacts, enchantments and/or tokens, then return that many creature cards from your graveyard
         const seat = ctx.controller; if (!isLocalSeat(seat)) return;
@@ -13911,6 +13938,7 @@ const Arena = (() => {
       case 'counterUnless': if (loc.zone === 'stack') { const n = int(d.n, 0, 99); fxCounterUnless({ kind: 'card', uid: card.uid }, loc, n, { srcUid: null }); advise(`${who}'s ${escapeHtml(str(d.by, 80))}: pay {${n}} or ${nm(card)} is countered.`, 'warning'); } return;
       case 'chaos': fxChaosLocal(card).then(t => done(t)); return;
       case 'manifest': { const got = fxManifestLocal('me'); done(got ? 'you manifested the top card of your library.' : 'your library is empty.'); return; }
+      case 'antPick': { const n = int(d.n, 1, 9); const pool = P('me').zones.battlefield.filter(c => typesOf(c).isCreature); if (!pool.length) return; (async () => { const got = await fxPick({ title: `${who}: you may put ${n} +1/+1 counters on a creature you control`, sub: 'That creature is goaded.', cards: pool.map(card => ({ card })), min: 0, max: 1, ok: 'Put them there' }); const c = got && got[0] ? cardByUid(got[0]) : null; if (!c || !pool.includes(c)) return; fxCountersLocal(c, '+1/+1', n); fxGoadLocal(c, slot, false); done(`you put ${n} +1/+1 counters on ${nm(c)}, and it's goaded.`); })(); return; }
       case 'mustAttack': { state.fxMustAttack = { turn: state.turn, seats: ['me'] }; fxDirty(); requestRender(); done('your creatures attack this turn if able.'); return; }
       case 'shield': { const n = int(d.n, 0, 99); if (!n) return; if (d.u != null) { if (!card || loc.zone !== 'battlefield') return; fxAddShield(card, n, !!d.all); done(d.all ? `all damage to ${nm(card)} this turn will be prevented.` : `the next ${n} damage to ${nm(card)} this turn will be prevented.`); } else { fxAddShield(me(), n, !!d.all); done(`the next ${n} damage to you this turn will be prevented.`); } return; }
       case 'poison': { const n = int(d.n, 0, 99); me().counters.poison = (me().counters.poison || 0) + n; runSBA(); done(`${n} poison counter${n === 1 ? '' : 's'} on you.`); return; }

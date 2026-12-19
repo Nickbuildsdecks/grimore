@@ -1212,7 +1212,7 @@
     [new RegExp(`^(@t\\d+|that player) scries ${NUM}$`), (m, ctx) => { const who = readRef(m[1], ctx); return who ? [{ op: 'scry', who, amt: amount(m[2], ctx) }] : null; }],
     [new RegExp(`^(@t\\d+|that player) scrydraw ${NUM}$`), (m, ctx) => { const who = readRef(m[1], ctx); return who ? [{ op: 'scry', who, amt: amount(m[2], ctx), thenDraw: 1 }] : null; }],
     // Twinferno: a delayed trigger on your next instant or sorcery spell this turn (CR 603.7)
-    [/^when you cast your next instant or sorcery spell this turn, copy that spell$/, () => [{ op: 'nextSpellCopy', is: ['instant', 'sorcery'] }]],
+    [/^when you (?:cast your next|next cast an) instant or sorcery spell this turn, copy that spell$/, () => [{ op: 'nextSpellCopy', is: ['instant', 'sorcery'] }]],   // Sword of Wealth and Power: "when you next cast an ..."
     [new RegExp(`^surveil ${NUM}$`), (m, ctx) => [{ op: 'surveil', amt: amount(m[1], ctx) }]],
     // life
     // Heliod's Intervention: "target player gains twice x life"
@@ -1894,6 +1894,7 @@
     // Priest of Forgotten Gods: "you add {B}{B}" mid-ability; the table keeps no mana pool, so it says what to add
     [/^you add ((?:\{[^}]+\})+)$/, (m) => [{ op: 'manaNote', text: 'add ' + m[1] }]],
     [/^scapeshift$/, () => [{ op: 'scapeshift' }]],
+    [/^hexproof-modified$/, () => [{ op: 'hexModified' }]],
     [/^each player gains control of all creatures they own$/, () => [{ op: 'homeward' }]],
     [/^(@t\d+|target player) peers into the abyss$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'draw', who: w, amt: { halfLib: true } }, { op: 'loseLife', who: w, amt: { halfLife: true } }] : null; }],
     [/^(@t\d+|that player|you|each player|each opponent) loses? half (?:their|your) life, rounded up$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'loseLife', who: w, amt: { halfLife: true } }] : null; }],
@@ -2293,6 +2294,10 @@
       const px = /^you may pay \{x\}\. when you do, (?:~|he|she|it|they) deals x damage to (target player|target opponent|any target|target creature)$/.exec(whole);
       if (px) { const sub = parseEffect('~ deals x damage to ' + px[1]); if (sub.status === 'auto') { eff.ops.push({ op: 'ifDo', ops: [{ op: 'payXAny' }], reflex: Object.assign(sub, { text: '~ deals x damage to ' + px[1] }), optional: true, ask: 'pay {x}' }); eff.status = 'auto'; return eff; } }
     }
+    // Agitator Ant: each player may put two +1/+1 counters on a creature they control; each creature that got them is goaded
+    if (/^each player may put two \+1\/\+1 counters on a creature they control\. goad each creature that had counters put on it this way$/.test(whole)) { eff.ops.push({ op: 'eachCountersGoad', n: 2 }); eff.status = 'auto'; return eff; }
+    // Silkguard: "auras, equipment, and modified creatures you control gain hexproof until end of turn" (checked as it resolves, after the counters)
+    for (let si = 1; si < sents.length; si++) if (/^auras, equipment, and modified creatures you control gain hexproof until end of turn$/.test(String(sents[si]).trim())) sents[si] = 'hexproof-modified';
     // Lich-Knights' Conquest: sacrifice any number of artifacts, enchantments and/or tokens, then return that many creature cards
     if (/^sacrifice any number of artifacts, enchantments, and\/or tokens\. return that many creature cards from your graveyard to the battlefield$/.test(whole)) { eff.ops.push({ op: 'sacAnyReturn' }); eff.status = 'auto'; return eff; }
     // Sephiroth, One-Winged Angel: "you may sacrifice any number of other creatures. if you do, draw that many cards"
@@ -3213,6 +3218,7 @@
     // Selfless Squire: "whenever damage that would be dealt to you is prevented" (evAmt: how much)
     [/^damage that would be dealt to you is prevented$/, () => ({ event: ['youPrevented'] })],
     [/^an opponent loses life$/, () => ({ event: ['lifeLoss'], filter: { opp: true } })],
+    [/^one or more opponents lose life$/, () => ({ event: ['lifeLoss'], filter: { opp: true } })],   // Emet-Selch (its "do this only once each turn" keeps it to one)
     [/^an opponent loses life for the first time during each of their turns$/, () => ({ event: ['lifeLoss'], filter: { opp: true, firstOwnTurn: true } })],
     [/^you lose life$/, () => ({ event: ['lifeLoss'] })],
     // City of Traitors: playing a land, not other ways of putting one onto the battlefield (CR 305.1)
