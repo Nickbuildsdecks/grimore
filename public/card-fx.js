@@ -1176,6 +1176,8 @@
     [/^create twice (x|that many) (.+)$/, (m, ctx) => { const ops = subOps('create ' + m[1] + ' ' + m[2], ctx); return ops && ops.length === 1 && ops[0].op === 'tokens' ? [ops[0], Object.assign({}, ops[0])] : null; }],
     // Urza's Bauble: "look at a card at random in target player's hand"
     [/^look at a card at random in (@t\d+)'s hand$/, (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: 'revealHand', who: w, look: true, random: true }] : null; }],
+    // Brokers Ascendancy: "put a +1/+1 counter on each creature you control and a loyalty counter on each planeswalker you control"
+    [/^put a \+1\/\+1 counter on each creature you control and a loyalty counter on each planeswalker you control$/, () => [{ op: 'counters', to: { group: { each: 'creature', adj: [], ctrl: 'you' } }, kind: '+1/+1', amt: { n: 1 } }, { op: 'counters', to: { group: { each: 'planeswalker', adj: [], ctrl: 'you' } }, kind: 'loyalty', amt: { n: 1 } }]],
     // Hornet Nest: "create that many 1/1 green insect creature tokens with flying and deathtouch"
     [/^create that many (.+?) tokens?(?: with (.+))?$/, (m, ctx) => { if (!ctx.evAmt) return null; const r = readTokens('a ' + m[1] + ' token', m[2]); if (!r || r.ptX) return null; const o = { op: 'tokens', amt: { evAmt: true }, tapped: !!r.tapped }; if (r.named) o.named = r.named; else o.def = r.def; return [o]; }],
     // Allosaurus Shepherd: "until end of turn, each elf creature you control has base power and toughness 5/5 and becomes a dinosaur in addition to its other creature types"
@@ -1380,6 +1382,8 @@
     [/^bottomdraw (\d+)$/, (m) => [{ op: 'bottomDraw', plus: +m[1] }]],
     [/^put all creature cards from all graveyards onto the battlefield under your control$/, () => [{ op: 'massReanimate', kind: 'creature' }]],
     // Bloodline Bidding: "return all creature cards of the chosen type from your graveyard to the battlefield"
+    // Raise the Past: "return all creature cards with mana value 2 or less from your graveyard to the battlefield"
+    [/^return all creature cards with mana value (\d+) or less from your graveyard to the battlefield$/, (m) => [{ op: 'massReanimate', kind: 'creature', mine: true, mvMax: +m[1] }]],
     [/^return all creature cards of the chosen type from your graveyard to the battlefield$/, (m, ctx) => ctx.typeChosen ? [{ op: 'massReanimate', kind: 'creature', mine: true, subtype: '@chosen' }] : null],
     [/^exile the top card of each (player|opponent)'s library$/, (m, ctx) => { ctx.last = 'exiled'; return [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }]; }],
     [/^exile the top card of each (player|opponent)'s library, then you may cast any number of spells from among (?:(?:the )?cards exiled this way|those cards|them) without paying their mana costs$/, (m) => [{ op: 'exileTop', who: { group: { each: m[1] } }, amt: { n: 1 } }, { op: 'castExiledFree' }]],
@@ -3277,6 +3281,8 @@
     [/^a creature you control( of the chosen type)? (enters or attacks|enters|attacks)$/, (m) => ({ event: (/enters/.test(m[2]) ? ['etbOther'] : []).concat(/attacks/.test(m[2]) ? ['attackOther'] : []), filter: { kind: 'creature', ctrl: 'you', chosen: !!m[1] } })],
     // Bloodline Pretender: "whenever another creature you control of the chosen type enters"
     [/^another creature you control of the chosen type (enters|attacks)$/, (m) => ({ event: m[1] === 'enters' ? ['etbOther'] : ['attackOther'], filter: { kind: 'creature', ctrl: 'you', chosen: true, other: true } })],
+    // Venerated Rotpriest: "whenever a creature you control becomes the target of a spell"
+    [/^a creature you control becomes the target of a spell$/, () => ({ event: ['targeted'], filter: { mineCreature: true } })],
     // Goldspan Dragon: "whenever ~ attacks or becomes the target of a spell"
     [/^~ attacks or becomes the target of a spell$/, () => ({ event: ['attack', 'targeted'] })],
     // Giggling Skitterspike: "whenever ~ attacks, blocks, or becomes the target of a spell"
@@ -3394,6 +3400,8 @@
     const lm = /^([+-]?\d+|[+-]?x)$/.exec(cost.trim());
     if (lm) { c.loyalty = lm[1].toLowerCase() === 'x' || /x/.test(lm[1]) ? 'X' : parseInt(lm[1], 10); return c; }
     cost = cost.replace(/remove \w+ counters? from among (?:other )?[a-z, ]+? you control/, q => q.replace(/, /g, ' ; '));
+    // Khalni Heart Expedition: "remove three quest counters from ~ and sacrifice it" (two costs, CR 602.2b)
+    cost = cost.replace(/^(remove \w+ [a-z+\-\/0-9]+ counters? from ~) and sacrifice (?:it|~)$/, '$1, sacrifice ~');
     for (let part of cost.split(/,\s*/)) {
       part = part.replace(/ ; /g, ', ');
       part = part.trim();
@@ -3869,6 +3877,8 @@
     if ((m = /^(each player|each opponent|your opponents|you) can't cast more than one (noncreature )?spell each turn$/.exec(line))) return { kind: 'static', text: line, spellCap: { who: m[1] === 'each player' ? 'each' : m[1] === 'you' ? 'you' : 'opp', n: 1, nonCreature: !!m[2] }, status: 'auto' };
     // Ethersworn Canonist: "each player who has cast a nonartifact spell this turn can't cast additional nonartifact spells"
     if (/^each player who has cast a nonartifact spell this turn can't cast additional nonartifact spells$/.test(line)) return { kind: 'static', text: line, spellCap: { who: 'each', n: 1, nonArtifact: true }, status: 'auto' };
+    // Meekstone: "creatures with power 3 or greater don't untap during their controllers' untap steps"
+    if ((m = /^creatures with power (\d+) or greater don't untap during their controllers' untap steps$/.exec(line))) return { kind: 'static', text: line, meekPow: +m[1], status: 'auto' };
     if (/^each opponent can't draw more than one card each turn$/.test(line)) return { kind: 'static', text: line, drawCapOpp: 1, status: 'auto' };
     if (/^if one or more \+1\/\+1 counters would be put on a creature you control, twice that many \+1\/\+1 counters are put on (?:it|that creature) instead$/.test(line)) return { kind: 'static', text: line, repl: { plusOneMult: 2 }, status: 'auto' };
     // Courser of Kruphix, Mystic Forge, Bolas's Citadel, Future Sight (CR 401.5): the top of your library

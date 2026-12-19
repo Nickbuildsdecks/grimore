@@ -1342,12 +1342,20 @@ const Arena = (() => {
       return (g.adj || []).every(a => a === 'nontoken' ? !c.isToken : a === 'token' ? !!c.isToken : true);
     }));
   }
+  // Meekstone: "creatures with power N or greater don't untap during their controllers' untap steps"
+  function fxMeekNoUntap(c) {
+    if (!FX || !fxOn() || !c || !typesOf(c).isCreature) return false;
+    const ms = state.seats.flatMap(s2 => P(s2) ? P(s2).zones.battlefield : []).map(x => !x.faceDown && ((fxOf(x) || {}).statics || []).find(st => st.meekPow != null && st.status === 'auto')).filter(Boolean);
+    if (!ms.length) return false;
+    const pw = (effectivePT(c) || {}).power || 0;
+    return ms.some(st => pw >= st.meekPow);
+  }
   function untapAll(seat = 'me', silent) {
     if (!silent) checkpoint('Untap all');
     let n = 0; const un = [];
     P(seat).zones.battlefield.forEach(c => {
       if (c._skipUntap) { c._skipUntap = false; return; }
-      if (c.tapped && !c.doesntUntap && !typesOf(c).noUntap) { c.tapped = false; n++; un.push(c); }
+      if (c.tapped && !c.doesntUntap && !typesOf(c).noUntap && !fxMeekNoUntap(c)) { c.tapped = false; n++; un.push(c); }
     });
     fxNoteUntap(un);
     if (!silent) { log(`Untapped ${n} permanent${n === 1 ? '' : 's'}.`); playAudioSound('untap'); }
@@ -4113,7 +4121,7 @@ const Arena = (() => {
       p.zones.battlefield.forEach(c => {
         c.sick = false;
         if (c._skipUntap) { c._skipUntap = false; return; }
-        if (!c.doesntUntap && !typesOf(c).noUntap && c.tapped) { c.tapped = false; aiUn.push(c); }
+        if (!c.doesntUntap && !typesOf(c).noUntap && c.tapped && !fxMeekNoUntap(c)) { c.tapped = false; aiUn.push(c); }
       });
       fxNoteUntap(aiUn);
       p.landsThisTurn = -fxExtraLands(seat);
@@ -8738,7 +8746,7 @@ const Arena = (() => {
         const chT = op.subtype === '@chosen' ? String(ctx.chosenType || '').toLowerCase().replace(/[^a-z]/g, '').replace(/ves$/, 'f').replace(/(?<!s)s$/, '') : null;
         if (op.subtype === '@chosen' && !chT) return;
         const ofType = (c, s0) => !chT || FX.targetOk({ kinds: ['creature'], adj: [], subtype: chT, zone: 'graveyard' }, fxObjOf(c, s0, 'graveyard', seat), 0) || /\bchangeling\b/i.test(String(faceOf(c).oracle || c.oracle || ''));
-        state.seats.forEach(s0 => { const p = P(s0); if (!p || (op.mine && s0 !== seat)) return; p.zones.graveyard.filter(c => typesOf(c).isCreature && ofType(c, s0)).forEach(c => (isLocalSeat(s0) ? back : away).push({ c, s0 })); });
+        state.seats.forEach(s0 => { const p = P(s0); if (!p || (op.mine && s0 !== seat)) return; p.zones.graveyard.filter(c => typesOf(c).isCreature && ofType(c, s0) && (op.mvMax == null || (c.cmc || 0) <= op.mvMax)).forEach(c => (isLocalSeat(s0) ? back : away).push({ c, s0 })); });   // Raise the Past: mana value 2 or less
         back.forEach(({ c }) => moveCard(c.uid, seat, 'battlefield', { silent: true }));
         log(`${escapeHtml(ctx.srcName)}: ${back.length} creature card${back.length === 1 ? '' : 's'} returned to the battlefield under ${seat === 'me' ? 'your' : pname(seat) + "'s"} control${back.length ? ': ' + back.map(x => nm(x.c)).join(', ') : ''}.`);
         if (away.length) toast(`Put the creature cards from other players' graveyards onto your battlefield by hand: ${away.map(x => x.c.name).join(', ')}.`, 'info');
@@ -12434,6 +12442,7 @@ const Arena = (() => {
       case 'blockedOther': return ev.seat === seat && !(f.other && ev.uid === perm.uid);
       case 'attackOther': { if (f.goaded) { const c = cardByUid(ev.uid); return !!c && !!(c.goaded && c.goaded.length); } if (f.oppAttacker) return fxOppsOf(seat).includes(ev.seat) && (!f.defYou || ev.defending === seat); if (ev.seat !== seat || (f.other && ev.uid === perm.uid)) return false; if (f.commander) { const c = cardByUid(ev.uid); if (!c || !c.isCommander) return false; } if (f.kind) { const c = cardByUid(ev.uid); if (!c || !new RegExp(`\\b${f.kind}s?\\b`).test(String(faceOf(c).typeLine || c.typeLine || '').toLowerCase())) return false; } if (f.chosen) { const c = cardByUid(ev.uid); if (!c || !fxIsChosenType(faceOf(c).typeLine || c.typeLine, perm)) return false; } if (f.token || f.powMin != null) { const c = cardByUid(ev.uid); if (!c) return false; if (f.token && !c.isToken) return false; if (f.powMin != null) { const pt = effectivePT(c); if (!pt || pt.power < f.powMin) return false; } } return true; }
       case 'targeted': {
+        if (f.mineCreature) { const tc = cardByUid(ev.uid), tf = findCard(ev.uid); return !!(ev.spell && tc && tf && tf.zone === 'battlefield' && tf.seat === seat && typesOf(tc).isCreature); }   // Venerated Rotpriest
         if (!(ev.uid === perm.uid && (f.ability || ev.spell) && (!f.opp || ev.seat !== seat) && (!f.you || ev.seat === seat))) return false;
         // valiant: only the first time each turn one of your spells or abilities targets it
         if (f.firstEachTurn) { const first = !(perm._tgtYou && perm._tgtYou.turn === state.turn && perm._tgtYou.ev !== ev); if (!perm._tgtYou || perm._tgtYou.turn !== state.turn) perm._tgtYou = { turn: state.turn, ev }; return first && perm._tgtYou.ev === ev; }
