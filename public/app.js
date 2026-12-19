@@ -601,6 +601,9 @@ window.handleLogout = async function() {
   }
 };
 
+// Read the server's GOOGLE_CLIENT_ID ahead of the click, so the sign-in popup opens inside the click itself
+try { fetch('/api/config/google').then(r => (r.ok ? r.json() : null)).then(j => { if (j && typeof j.clientId === 'string' && j.clientId.includes('.apps.googleusercontent.com') && !window.GOOGLE_CLIENT_ID) window.GOOGLE_CLIENT_ID = j.clientId; }).catch(() => {}); } catch (e) {}
+
 window.triggerGoogleSignIn = function() {
   const clientId = (window.GOOGLE_CLIENT_ID && window.GOOGLE_CLIENT_ID.includes('.apps.googleusercontent.com'))
     ? window.GOOGLE_CLIENT_ID

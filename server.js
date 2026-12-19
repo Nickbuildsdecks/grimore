@@ -7215,6 +7215,12 @@ app.get('/api/auth/me', (req, res) => {
   }
 });
 
+// Google sign-in: the page uses the client id set in GOOGLE_CLIENT_ID, so a new sign-in key needs no code change.
+// A client id is public by design (it is sent to Google from the browser); no secret is used or exposed.
+app.get('/api/config/google', (req, res) => {
+  res.json({ clientId: googleClientId || null });
+});
+
 // Affiliate monetization config
 app.get('/api/config/affiliates', (req, res) => {
   res.json({
