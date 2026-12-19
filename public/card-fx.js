@@ -1229,13 +1229,13 @@
     // life
     // Heliod's Intervention: "target player gains twice x life"
     [/^(you|@t\d+|that player|each opponent) (gains?|loses?) twice x life$/, (m, ctx) => { const w = readRef(m[1], ctx); ctx.x = true; return w ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: { x: true, mul: 2 } }] : null; }],
-    [new RegExp(`^(you|@t\\d+|each player|each opponent|that player|defending player|its controller|enchanted creature's controller) (gains?|loses?) ${NUM} life$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: amount(m[3], ctx) }] : null; }],
+    [new RegExp(`^(you|@t\\d+|each player|each opponent|that player|defending player|its controller|enchanted creature's controller|that creature's controller) (gains?|loses?) ${NUM} life$`), (m, ctx) => { const w = readRef(m[1], ctx); return w ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: amount(m[3], ctx) }] : null; }],
     [/^(you|its controller|that player|that creature's controller|that permanent's controller|@t\d+) gains? life equal to (?:its|that creature's|the exiled creature's) (power|toughness)$/, (m, ctx) => { const w = readRef(m[1], ctx); return w && ctx.last ? [{ op: 'gainLife', who: w, amt: { [m[2] + 'Of']: ctx.last === 'ev' ? { ev: true } : ctx.last === 'self' ? { self: true } : { t: +ctx.last.slice(1) } } }] : null; }],
     // poison counters on players (CR 122.1f): "each opponent gets two poison counters", Etali: "they get that many poison counters"
     [new RegExp(`^(you|@t\\d+|each player|each opponent|that player|defending player|they|its controller) gets? (${NUM}|that many) poison counters?$`), (m, ctx) => { const w = readRef(m[1] === 'they' ? 'that player' : m[1], ctx); const a = m[2] === 'that many' ? (ctx.evAmt ? { evAmt: true } : null) : amount(m[2], ctx); return w && a ? [{ op: 'poison', who: w, amt: a }] : null; }],
     // Painful Quandary, Torment-style punishers: "loses N life unless they discard a card / sacrifice a ..."
     [/^(each opponent|each player|@t\d+|that player) loses (\w+) life unless (?:they|that player) (?:(sacrifices? an? (nonland permanent|creature|permanent|artifact|enchantment|land)(?: of their choice)?)(?: or )?)?(discards? (a card|two cards|three cards))?$/, (m, ctx) => { if (!m[3] && !m[5]) return null; const w = readRef(m[1], ctx); const a = amount(m[2], ctx); return w && a && typeof a.n === 'number' ? [Object.assign({ op: 'punish', who: w, life: a.n, sacKind: m[4] || null, discard: !!m[5] }, m[6] && m[6] !== 'a card' ? { discardN: num(m[6].split(' ')[0]) } : {})] : null; }],
-    [/^(each opponent|@t\d+|that player) loses (\w+) life and you gain (\w+) life$/, (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx), b = amount(m[3], ctx); return w && a && b ? [{ op: 'loseLife', who: w, amt: a }, { op: 'gainLife', who: { you: true }, amt: b }] : null; }],
+    [/^(each opponent|@t\d+|that player|that creature's controller) loses (\w+) life and you gain (\w+) life$/, (m, ctx) => { const w = readRef(m[1], ctx); const a = amount(m[2], ctx), b = amount(m[3], ctx); return w && a && b ? [{ op: 'loseLife', who: w, amt: a }, { op: 'gainLife', who: { you: true }, amt: b }] : null; }],
     [/^(?:~ )?deals damage equal to the sacrificed creature's power to (.+)$/, (m, ctx) => { const to = readRef(m[1], ctx); return to ? [{ op: 'damage', amt: { sacrificedPower: true }, to, src: { self: true } }] : null; }],
     [/^(you|its controller|@t\d+|that player) (gains?|loses?) life equal to (?:its|that permanent's|that card's|that creature's|the exiled card's|the exiled permanent's|the destroyed creature's|that spell's|the sacrificed creature's) mana value$/, (m, ctx) => { const w = readRef(m[1], ctx); const of = ctx.last && ctx.last !== 'self' && ctx.last[0] === 'T' ? { t: +ctx.last.slice(1) } : null; return w && of ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: { mvOf: of } }] : null; }],
     [/^(you|its controller|@t\d+|that player|each opponent) (gains?|loses?) life equal to (.+)$/, (m, ctx) => { const w = readRef(m[1], ctx); const a = readCount(m[3], ctx); return w && a ? [{ op: /gain/.test(m[2]) ? 'gainLife' : 'loseLife', who: w, amt: a }] : null; }],
@@ -1911,6 +1911,9 @@
     [/^you add ((?:\{[^}]+\})+)$/, (m) => [{ op: 'manaNote', text: 'add ' + m[1] }]],
     [/^scapeshift$/, () => [{ op: 'scapeshift' }]],
     [/^hexproof-modified$/, () => [{ op: 'hexModified' }]],
+    // Tasha's Hideous Laughter
+    [/^each opponent exiles cards from the top of their library until that player has exiled cards with total mana value (\d+) or greater$/, (m) => [{ op: 'exileUntilMv', n: +m[1] }]],
+    [/^(?:it|~) deals damage to each player equal to the number of nonbasic lands that player controls$/, () => [{ op: 'dmgEachNonbasic' }]],   // Sunspine Lynx
     // Beacon of Immortality: "double target player's life total" (they gain life equal to their life total, CR 118.5)
     [/^double (@t\d+|your)(?:'s)? life total$/, (m, ctx) => { const w = m[1] === 'your' ? { you: true } : readRef(m[1], ctx); return w ? [{ op: 'gainLife', who: w, amt: { lifeOf: w } }] : null; }],
     // Shoreline Looter, threshold: "then discard a card unless there are seven or more cards in your graveyard" (checked as it resolves)
@@ -2318,6 +2321,8 @@
     }
     // Agitator Ant: each player may put two +1/+1 counters on a creature they control; each creature that got them is goaded
     if (/^each player may put two \+1\/\+1 counters on a creature they control\. goad each creature that had counters put on it this way$/.test(whole)) { eff.ops.push({ op: 'eachCountersGoad', n: 2 }); eff.status = 'auto'; return eff; }
+    // Finale of Glory: "if x is 10 or more, also create ..." (the "also" adds nothing)
+    for (let si = 1; si < sents.length; si++) sents[si] = String(sents[si]).trim().replace(/^(if [^,]+, )also /, '$1');
     // Belladonna Took: "you gain 1 life if this is the first time this ability has resolved this turn" reads as "if ..., you gain 1 life"
     for (let si = 0; si < sents.length; si++) sents[si] = String(sents[si]).trim().replace(/^(.+?) if (this is the [a-z]+ time this ability has resolved this turn)$/, 'if $2, $1');
     // Orthion: "create five tokens that are copies of ... they gain haste": "they" are the new tokens
@@ -3068,6 +3073,7 @@
     [/^an? (?!creature\b|modified\b)([a-z]+) you control deals combat damage to a player(?: or planeswalker)?$/, (m) => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { sub: m[1] } })],
     // Curiosity Crafter: "whenever a creature token you control deals combat damage to a player"
     [/^a creature token you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { token: true } })],
+    [/^a nontoken creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { nontoken: true } })],   // Impostor Syndrome
     [/^a modified creature you control deals combat damage to a player$/, () => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { modified: true } })],
     // Fynn, the Fangbearer: "a creature you control with deathtouch deals combat damage to a player"
     [/^a creature you control with (deathtouch|flying|lifelink|trample|menace|vigilance|reach|haste|first strike|double strike) deals combat damage to a player$/, (m) => ({ event: ['combatDamagePlayer'], anyMine: true, filter: { withKw: m[1] } })],
@@ -3347,6 +3353,7 @@
     // Grazilaxx: "whenever a creature you control becomes blocked" (CR 509.1h)
     [/^an? (other )?creature you control becomes blocked$/, (m) => ({ event: ['blockedOther'], filter: { other: !!m[1] } })],
     // Kazuul: "whenever a creature an opponent controls attacks, if you're the defending player" (CR 506.2)
+    [/^a creature attacks you or a planeswalker you control$/, () => ({ event: ['attackOther'], filter: { oppAttacker: true, defYou: true } })],   // Revenge of Ravens
     [/^a creature an opponent controls attacks, if you're the defending player$/, () => ({ event: ['attackOther'], filter: { oppAttacker: true, defYou: true } })],
     [/^a creature an opponent controls attacks$/, () => ({ event: ['attackOther'], filter: { oppAttacker: true } })],
     // Kolaghan: "whenever a Dragon you control attacks"
@@ -3938,6 +3945,7 @@
     // Sulfuric Vortex, Erebos: life gain is stopped while this is out
     // Nowhere to Run: opponents' creatures can be targeted as though they didn't have hexproof, and their ward doesn't trigger (CR 702.11b, 702.21a)
     if (/^creatures your opponents control can be the targets of spells and abilities as though they didn't have hexproof\. ward abilities of those creatures don't trigger$/.test(line)) return { kind: 'static', text: line, oppNoHexWard: true, status: 'auto' };
+    if (/^damage can't be prevented$/.test(line)) return { kind: 'static', text: line, noPrevent: true, status: 'auto' };   // Sunspine Lynx
     if ((m = /^(players|your opponents) can't gain life$/.exec(line))) return { kind: 'static', text: line, noGain: m[1] === 'players' ? 'all' : 'opp', status: 'auto' };
     // Sulfuric Vortex: "if a player would gain life, that player gains no life instead" (the same result as "players can't gain life")
     if (/^if a player would gain life, that player gains no life instead$/.test(line)) return { kind: 'static', text: line, noGain: 'all', status: 'auto' };

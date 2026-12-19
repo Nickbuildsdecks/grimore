@@ -3431,8 +3431,10 @@ const Arena = (() => {
   // "you gain protection from everything" (The One Ring): no damage, no targeting (CR 702.16)
   function fxProtected(seat) { return !!(P(seat) && P(seat).prot); }
   // Riot Control for the turn, or Glacial Chasm while it's out: all damage to this player is prevented (CR 615)
+  // Sunspine Lynx: "damage can't be prevented" while it's on the battlefield, as well as for a turn (Skullcrack)
+  function fxNoPrevNow() { return state.fxNoPrevTurn === state.turn || (typeof fxOn === 'function' && fxOn() && fxStaticsWhere(st => !!st.noPrevent && st.status === 'auto').length > 0); }
   function fxPlayerNoDmg(seat) {
-    const p = P(seat); if (!p || !fxOn() || state.fxNoPrevTurn === state.turn) return false;
+    const p = P(seat); if (!p || !fxOn() || fxNoPrevNow()) return false;
     if (p.isRemote) return !!p.noDmgLive;
     return p.noDmgTurn === state.turn || fxStaticsOn(seat, 'preventYou').length > 0;
   }
@@ -6000,7 +6002,7 @@ const Arena = (() => {
   // get damage marked (or -1/-1 counters from infect and wither), planeswalkers lose loyalty.
   // a prevention shield on a player or permanent: the next N damage this turn is prevented (CR 615.7). Returns how much it stops.
   function fxShield(holder, n, consume) {
-    if (state.fxNoPrevTurn === state.turn) return 0;   // CR 615.12
+    if (fxNoPrevNow()) return 0;   // CR 615.12
     const sh = holder && holder.prevShield;
     if (sh && sh.all && sh.turn === state.turn && n > 0) return n;   // "prevent all damage that would be dealt to it this turn"
     if (!sh || sh.turn !== state.turn || !(sh.n > 0) || !(n > 0)) return 0;
@@ -6011,7 +6013,7 @@ const Arena = (() => {
   // Deflecting Palm: prevent the chosen source's next damage to this player; with reflect, deal that much to the source's controller
   function fxPalmCheck(seat, srcUid, n) {
     const p = P(seat); const sh = p && p.palmShield;
-    if (!sh || sh.turn !== state.turn || !srcUid || sh.src !== srcUid || state.fxNoPrevTurn === state.turn || !(n > 0)) return 0;
+    if (!sh || sh.turn !== state.turn || !srcUid || sh.src !== srcUid || fxNoPrevNow() || !(n > 0)) return 0;
     delete p.palmShield;
     log(`${escapeHtml(sh.by)}: ${n} damage from ${escapeHtml(sh.srcName)} to ${pname(seat)} was prevented.`);
     if (sh.reflect) {
@@ -6025,21 +6027,21 @@ const Arena = (() => {
   // Iroas: damage to an attacking creature whose controller has the shield is prevented (CR 615)
   // Caduceus, Staff of Hermes: 'has "prevent all damage that would be dealt to this creature"' (CR 615)
   function fxDmgImmune(c) {
-    if (!c || !FX || state.fxNoPrevTurn === state.turn) return false;
+    if (!c || !FX || fxNoPrevNow()) return false;
     if (isRemoteUid(c.uid)) return !!(c.kwWire && c.kwWire.includes('preventalldamage'));
     const g = fxGrants().get(c.uid); return !!(g && g.kws.has('preventalldamage') && !g.lose.has('preventalldamage'));
   }
   function fxGuardAtk(c, seat) {
-    if (!c || state.fxNoPrevTurn === state.turn || !fxIsAttacking(c, seat)) return false;
+    if (!c || fxNoPrevNow() || !fxIsAttacking(c, seat)) return false;
     return fxStaticsWhere(st => st.guardAttackers && st.guardAttackers.all && st.status === 'auto').some(h => String(h.seat) === String(seat));
   }
   // Crystal Barricade: noncombat damage to (other) creatures its controller controls is prevented (CR 615)
   function fxGuardNonCombat(c, seat) {
-    if (!c || state.fxNoPrevTurn === state.turn) return false;
+    if (!c || fxNoPrevNow()) return false;
     return fxStaticsWhere(st => st.guardNonCombat && st.status === 'auto').some(h => String(h.seat) === String(seat) && !(h.st.guardNonCombat.other && h.card.uid === c.uid));
   }
   function fxDmgToCounters(victim, n, apply) {
-    if (!(n > 0) || !victim || !fxOn() || state.fxNoPrevTurn === state.turn) return 0;
+    if (!(n > 0) || !victim || !fxOn() || fxNoPrevNow()) return 0;
     const f = findCard(victim.uid); if (!f || f.zone !== 'battlefield' || !isLocalSeat(f.seat) || !typesOf(victim).isCreature) return 0;
     const hit = fxStaticsWhere(st => !!st.dmgToCounters && st.status === 'auto').find(h => h.seat === f.seat && !(h.st.dmgToCounters.other && h.card.uid === victim.uid));
     if (!hit) return 0;
@@ -6049,7 +6051,7 @@ const Arena = (() => {
   function fxAddShield(holder, n, all) { const sh = holder.prevShield && holder.prevShield.turn === state.turn ? holder.prevShield : { turn: state.turn, n: 0 }; sh.n += n; if (all) sh.all = true; holder.prevShield = sh; }
   // Obscuring Haze: a creature whose controller is an opponent of a player who cast it this turn deals no damage
   function fxHazed(src, srcSeat) {
-    if (!src || state.fxNoPrevTurn === state.turn) return false;
+    if (!src || fxNoPrevNow()) return false;
     const f = findCard(src.uid); if (!f || f.zone !== 'battlefield' || !typesOf(f.card).isCreature) return false;
     const sSeat = srcSeat != null ? srcSeat : f.seat;
     return state.seats.some(s => P(s) && P(s).hazeTurn === state.turn && String(s) !== String(sSeat));
@@ -6059,9 +6061,9 @@ const Arena = (() => {
     if (ctx && ctx.srcUid && fxHazed(cardByUid(ctx.srcUid))) { log(`${n} damage from ${escapeHtml(ctx.srcName || 'a creature')} was prevented.`); return 0; }
     { const vf = o.kind === 'player' ? null : findCard(o.uid); n = fxDmgRepl(n, ctx && ctx.srcUid ? cardByUid(ctx.srcUid) : null, ctx && ctx.controller, o.kind === 'player' ? o.seat : vf ? vf.seat : null, false, o.kind === 'player'); }
     const infect = !!(srcTypes && srcTypes.hasInfect), wither = !!(srcTypes && srcTypes.hasWither), dt = !!(srcTypes && srcTypes.hasDeathtouch);
-    if (o.kind === 'player' && fxProtected(o.seat) && state.fxNoPrevTurn !== state.turn) { log(`${n} damage to ${pname(o.seat)} was prevented: protection from everything.`); return 0; }
+    if (o.kind === 'player' && fxProtected(o.seat) && !fxNoPrevNow()) { log(`${n} damage to ${pname(o.seat)} was prevented: protection from everything.`); return 0; }
     if (o.kind === 'player' && fxPlayerNoDmg(o.seat)) { log(`${n} damage to ${pname(o.seat)} was prevented.`); if (n > 0) fxEvent('youPrevented', { seat: o.seat, amt: n }); return 0; }   // Selfless Squire: "whenever damage that would be dealt to you is prevented"
-    if (o.kind === 'player' && ctx && ctx.srcUid && state.fxNoPrevTurn !== state.turn && fxPlayerProtFrom(o.seat, cardByUid(ctx.srcUid))) { log(`${n} damage to ${pname(o.seat)} was prevented: protection.`); return 0; }
+    if (o.kind === 'player' && ctx && ctx.srcUid && !fxNoPrevNow() && fxPlayerProtFrom(o.seat, cardByUid(ctx.srcUid))) { log(`${n} damage to ${pname(o.seat)} was prevented: protection.`); return 0; }
     fxBeam(ctx, o);
     { const lf = o.kind === 'player' ? (isLocalSeat(o.seat) ? P(o.seat) : null) : (() => { const x = findCard(o.uid); return x && x.zone === 'battlefield' && isLocalSeat(x.seat) ? x.card : null; })();
       const pv = fxShield(lf, n, true);
@@ -6079,7 +6081,7 @@ const Arena = (() => {
       const f = findCard(o.uid);
       if (!f || f.zone !== 'battlefield') return 0;
       const psrc = ctx && ctx.srcUid ? cardByUid(ctx.srcUid) : null;
-      if (psrc && fxProtFrom(f.card, psrc) && state.fxNoPrevTurn !== state.turn) { log(`${n} damage to ${nm(f.card)} was prevented: protection.`); return 0; }   // 702.16e
+      if (psrc && fxProtFrom(f.card, psrc) && !fxNoPrevNow()) { log(`${n} damage to ${nm(f.card)} was prevented: protection.`); return 0; }   // 702.16e
       if (fxGuardAtk(f.card, f.seat) || fxDmgImmune(f.card) || fxGuardNonCombat(f.card, f.seat)) { log(`${n} damage to ${nm(f.card)} was prevented.`); return 0; }
       if (fxDmgToCounters(f.card, n, true)) return 0;
       if (!isLocalSeat(f.seat)) fxRemote(o, 'damage', { n, dt: dt ? 1 : 0, inf: infect || wither ? 1 : 0 });
@@ -7238,6 +7240,21 @@ const Arena = (() => {
           log(`${pname(s2)} put ${n} +1/+1 counters on ${nm(c)}, and it's goaded.`);
         }
         requestRender();
+        return;
+      }
+      case 'exileUntilMv': {
+        // Tasha's Hideous Laughter: each opponent exiles from the top of their library until the exiled cards' mana values total N or more
+        for (const s2 of fxOppsOf(ctx.controller)) {
+          if (!P(s2) || P(s2).eliminated) continue;
+          if (!isLocalSeat(s2)) { fxRemote({ kind: 'player', seat: s2 }, 'exileUntilMv', { n: op.n }); continue; }
+          fxExileUntilMvLocal(s2, op.n);
+        }
+        return;
+      }
+      case 'dmgEachNonbasic': {
+        // Sunspine Lynx: damage to each player equal to the number of nonbasic lands that player controls
+        const sc = cardByUid(ctx.srcUid); const st = sc ? typesOf(sc) : null;
+        state.seats.forEach(s2 => { const q = P(s2); if (!q || q.eliminated) return; const n = q.zones.battlefield.filter(c => { const t = typesOf(c); return t.isLand && !t.isBasic; }).length; if (n > 0) fxDamage({ kind: 'player', seat: s2 }, n, ctx, st); });
         return;
       }
       case 'hexModified': {
@@ -12427,7 +12444,7 @@ const Arena = (() => {
         // Toski: any creature you control; Kutzil: only one whose power is above its base power
         // training: another attacking creature has greater power (CR 702.149a)
         if (f.withGreater) { if (ev.uid !== perm.uid) return false; const mp = (effectivePT(perm) || { power: 0 }).power; return [...state.attackers.keys()].some(u => u !== perm.uid && cardByUid(u) && ((effectivePT(cardByUid(u)) || { power: 0 }).power > mp)); }
-        if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.commander && !(cardByUid(ev.uid) || {}).isCommander) return false; if (f.opp && (!ev.damaged || ev.damaged === seat)) return false; if (f.modified && !fxIsModified(cardByUid(ev.uid), seat)) return false; if (f.withKw) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || !typesOf(c)[KW_FLAG[f.withKw]]) return false; } if (f.plusCounter && !(((cardByUid(ev.uid) || {}).counters || {})['+1/+1'] > 0)) return false; if (f.token) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || !c.isToken) return false; } if (f.sub) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || !(new RegExp('\\b' + f.sub + '\\b', 'i').test(fxTypeLine(c)) || /\bchangeling\b/i.test(faceOf(c).oracle || ''))) return false; } if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
+        if (trig.anyMine) { if (ev.seat !== seat) return false; if (f.commander && !(cardByUid(ev.uid) || {}).isCommander) return false; if (f.opp && (!ev.damaged || ev.damaged === seat)) return false; if (f.modified && !fxIsModified(cardByUid(ev.uid), seat)) return false; if (f.withKw) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || !typesOf(c)[KW_FLAG[f.withKw]]) return false; } if (f.nontoken) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || c.isToken) return false; } if (f.plusCounter && !(((cardByUid(ev.uid) || {}).counters || {})['+1/+1'] > 0)) return false; if (f.token) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || !c.isToken) return false; } if (f.sub) { const c = cardByUid(ev.uid) || (ev.lki && ev.lki.card); if (!c || !(new RegExp('\\b' + f.sub + '\\b', 'i').test(fxTypeLine(c)) || /\bchangeling\b/i.test(faceOf(c).oracle || ''))) return false; } if (f.pumped) { const c = cardByUid(ev.uid), pt = c && effectivePT(c); if (!pt || !(pt.power > pt.base.power)) return false; } return true; }
         return ev.uid === perm.uid;
       case 'dealtDmg': return ev.uid === perm.uid;
       case 'dealtDmgOther': if (f.attached) { const me0 = cardByUid(perm.uid); return !!me0 && me0.attachedTo === ev.uid; }   // Pain for All: "whenever enchanted creature is dealt damage"
@@ -12757,7 +12774,7 @@ const Arena = (() => {
       log(`${nm(perm)} is exerted. It won't untap during its controller's next untap step.`);
       if (!(trig.effect.ops || []).length) return;
     }
-    const extra = { evLkiTough: ev.card && ev.card._lkiTough != null ? ev.card._lkiTough : null, evBatch: ev.batchUids || null, evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evWasAttacking: !!ev.wasAttacking, evNoMana: !!ev.noMana, x: (ev.name === 'etb' || ev.name === 'castSelf') && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, castIS: ev.nIS || 0, evMv: ev.mv || 0, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), evAmt: ev.amt || ev.n || (ev.batchUids ? ev.batchUids.length : 0), evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: ev.name === 'attacksPlayer' ? ev.seat || null : ev.name === 'oppUnblockedYou' ? ev.attSeat || null : ev.name === 'youAttack' && trig.filter && trig.filter.otherNotYou ? ev.seat || null : trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped' || ev.name === 'landPlayed' || ev.name === 'oppDiscard' || ev.name === 'tappedManaAny') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
+    const extra = { evLkiTough: ev.card && ev.card._lkiTough != null ? ev.card._lkiTough : null, evBatch: ev.batchUids || null, evCounters: ev.counters || null, evWasCreature: !!ev.wasCreature, evWasAttacking: !!ev.wasAttacking, evNoMana: !!ev.noMana, x: (ev.name === 'etb' || ev.name === 'castSelf') && ev.uid === perm.uid ? (ev.x || 0) : 0, castN: ev.nAll || 0, castIS: ev.nIS || 0, evMv: ev.mv || 0, evSpent: ev.spent != null ? ev.spent : (ev.noMana ? 0 : (ev.mv || 0)), evAmt: ev.amt || ev.n || (ev.batchUids ? ev.batchUids.length : 0), evUid: ev.evTarget || ((ev.name === 'attachedDies' || ev.name === 'attachedExiled') ? ev.dead || null : ev.alone || ev.uid || null), caster: ev.name === 'attacksPlayer' ? ev.seat || null : ev.name === 'oppUnblockedYou' ? ev.attSeat || null : ev.name === 'youAttack' && trig.filter && trig.filter.otherNotYou ? ev.seat || null : trig.filter && trig.filter.cursed ? perm.enchantedPlayer || null : trig.active ? ev.active || null : ev.seat && (ev.name === 'cast' || ev.name === 'oppCast' || ev.name === 'oppDraw' || ev.name === 'draw' || ev.name === 'lifeLoss' || ev.name === 'lifeGain' || ev.name === 'sacrifice' || ev.name === 'diesOther' || ev.name === 'cardToGy' || ev.name === 'etbOther' || ev.name === 'targeted' || ev.name === 'untapped' || ev.name === 'landPlayed' || ev.name === 'oppDiscard' || ev.name === 'tappedManaAny' || ev.name === 'attackOther') ? ev.seat : null, damagedPlayer: ev.damaged || null, defending: ev.defending || null, attacker: ev.name === 'youAttack' ? ev.seat || null : null, kindLabel: trig.keyword ? `(${trig.text})` : 'trigger' };
     // Phyrexian Obliterator: "that source's controller"
     if (ev.name === 'dealtDmg' && ev.srcSeat && P(ev.srcSeat)) extra.caster = ev.srcSeat;
     // a modal trigger chooses its modes as it goes on the stack (CR 700.2b)
@@ -13557,6 +13574,12 @@ const Arena = (() => {
     }
     return [];
   }
+  function fxExileUntilMvLocal(seat, total) {
+    const p = P(seat); if (!p) return 0; let sum = 0, n = 0; const names = [];
+    while (sum < total && p.zones.library.length) { const top = p.zones.library[0]; moveCard(top.uid, seat, 'exile', { silent: true }); sum += top.isToken ? 0 : (+top.cmc || 0); n++; names.push(nm(top)); }
+    log(`${pname(seat)} exiled ${n} card${n === 1 ? '' : 's'} from the top of their library (total mana value ${sum})${names.length && names.length <= 12 ? ': ' + names.join(', ') : ''}.`);
+    return n;
+  }
   function fxGraveItems(c, seat) { return fxMuldItems(c, seat).concat(fxBroodItems(c, seat), fxLurrusItems(c, seat), fxGyCastItems(c, seat), fxGraveItems0(c, seat)); }
   // Lurrus of the Dream-Den: once during each of your turns per Lurrus, a permanent spell with mana value 2 or less from your graveyard (CR 601.2)
   function fxLurrusItems(c, seat) {
@@ -13986,6 +14009,7 @@ const Arena = (() => {
       case 'counterUnless': if (loc.zone === 'stack') { const n = int(d.n, 0, 99); fxCounterUnless({ kind: 'card', uid: card.uid }, loc, n, { srcUid: null }); advise(`${who}'s ${escapeHtml(str(d.by, 80))}: pay {${n}} or ${nm(card)} is countered.`, 'warning'); } return;
       case 'chaos': fxChaosLocal(card).then(t => done(t)); return;
       case 'manifest': { const got = fxManifestLocal('me'); done(got ? 'you manifested the top card of your library.' : 'your library is empty.'); return; }
+      case 'exileUntilMv': { const n = fxExileUntilMvLocal('me', int(d.n, 1, 99)); done(`you exiled ${n} card${n === 1 ? '' : 's'} from the top of your library.`); return; }
       case 'antPick': { const n = int(d.n, 1, 9); const pool = P('me').zones.battlefield.filter(c => typesOf(c).isCreature); if (!pool.length) return; (async () => { const got = await fxPick({ title: `${who}: you may put ${n} +1/+1 counters on a creature you control`, sub: 'That creature is goaded.', cards: pool.map(card => ({ card })), min: 0, max: 1, ok: 'Put them there' }); const c = got && got[0] ? cardByUid(got[0]) : null; if (!c || !pool.includes(c)) return; fxCountersLocal(c, '+1/+1', n); fxGoadLocal(c, slot, false); done(`you put ${n} +1/+1 counters on ${nm(c)}, and it's goaded.`); })(); return; }
       case 'mustAttack': { state.fxMustAttack = { turn: state.turn, seats: ['me'] }; fxDirty(); requestRender(); done('your creatures attack this turn if able.'); return; }
       case 'shield': { const n = int(d.n, 0, 99); if (!n) return; if (d.u != null) { if (!card || loc.zone !== 'battlefield') return; fxAddShield(card, n, !!d.all); done(d.all ? `all damage to ${nm(card)} this turn will be prevented.` : `the next ${n} damage to ${nm(card)} this turn will be prevented.`); } else { fxAddShield(me(), n, !!d.all); done(`the next ${n} damage to you this turn will be prevented.`); } return; }
@@ -14585,7 +14609,7 @@ const Arena = (() => {
   function resolveCombat(attSeat, attackerUids, targets, blocks, opts = {}) {
     const np0 = state.fxNoPrevTurn, np = FX && fxOn() && fxStaticsWhere(st => st.noPrevCombat && st.status === 'auto').length > 0;
     if (np) state.fxNoPrevTurn = state.turn;
-    try { return resolveCombat0(attSeat, attackerUids, targets, blocks, opts); } finally { if (np && state.fxNoPrevTurn === state.turn && np0 !== state.turn) state.fxNoPrevTurn = np0; }
+    try { return resolveCombat0(attSeat, attackerUids, targets, blocks, opts); } finally { if (np && fxNoPrevNow() && np0 !== state.turn) state.fxNoPrevTurn = np0; }
   }
   // Thorn Elemental, Zilortha: may this creature assign its combat damage as though it weren't blocked?
   function fxAsUnblocked(c) {
@@ -14634,7 +14658,7 @@ const Arena = (() => {
     const blockerSeat = (b) => { const f = findCard(b.uid); return f ? f.seat : null; };
 
     // one point of combat damage from src to a creature (both halves agree on the copy)
-    const fog0 = state.fogTurn === state.turn && state.fxNoPrevTurn !== state.turn;
+    const fog0 = state.fogTurn === state.turn && !fxNoPrevNow();
     const fogEx = fog0 && state.fogExcept && state.fogExcept.turn === state.turn ? state.fogExcept.sub : null;
     // Arachnogenesis: creatures of the excepted type still deal combat damage
     const fogged = (src) => fxHazed(src) || (fog0 && !(fogEx && src && (() => { const subs = fxCreatureSubs(src); return subs === '*' || subs.has(fogEx); })()));
@@ -14648,7 +14672,7 @@ const Arena = (() => {
       n = fxDmgRepl(n, src, seatOfC(src), seatOfC(victim), true);
       if (isLocalSeat(seatOfC(victim))) { n -= fxShield(victim, n, apply); if (n <= 0) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; } }
       // Dolmen Gate: combat damage to the attacking player's attacking creatures is prevented
-      if (state.fxNoPrevTurn !== state.turn && String(seatOfC(victim)) === String(attSeat) && fxStaticsWhere(st => st.guardAttackers && st.status === 'auto').some(h => String(h.seat) === String(attSeat) && (!h.st.guardAttackers.kind || (h.st.guardAttackers.kind === 'token' ? !!victim.isToken : new RegExp(`\\b${h.st.guardAttackers.kind}\\b`).test(String(faceOf(victim).typeLine || victim.typeLine || '').toLowerCase()))))) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; }
+      if (!fxNoPrevNow() && String(seatOfC(victim)) === String(attSeat) && fxStaticsWhere(st => st.guardAttackers && st.status === 'auto').some(h => String(h.seat) === String(attSeat) && (!h.st.guardAttackers.kind || (h.st.guardAttackers.kind === 'token' ? !!victim.isToken : new RegExp(`\\b${h.st.guardAttackers.kind}\\b`).test(String(faceOf(victim).typeLine || victim.typeLine || '').toLowerCase()))))) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; }
       if (!noCD(src) && !noCD(victim) && !fxDmgImmune(victim) && !fxProtFrom(victim, src) && fxDmgToCounters(victim, n, apply)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented and becomes +1/+1 counters`); return false; }
       if (noCD(src) || noCD(victim) || fxDmgImmune(victim)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented`); return false; }
       if (fxProtFrom(victim, src)) { lines.push(`${nm(src)}'s damage to ${nm(victim)} is prevented by protection`); return false; }
@@ -14668,7 +14692,7 @@ const Arena = (() => {
       if (n <= 0 || !P(def) || fogged(a)) return;
       const fy = P(def).fogYou;
       if (fxPlayerNoDmg(def)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`); if (n > 0 && isLocalSeat(def)) fxEvent('youPrevented', { seat: def, amt: n }); return; }
-      if (fy && fy.turn === state.turn && state.fxNoPrevTurn !== state.turn) {
+      if (fy && fy.turn === state.turn && !fxNoPrevNow()) {
         lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`);
         if (fy.each && isLocalSeat(def) && doDef) fxMakeTokens(fy.each, n, def);
         return;
@@ -14676,7 +14700,7 @@ const Arena = (() => {
       n = fxDmgRepl(n, a, seatOfC(a), def, true);
       if (noCD(a)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`); return; }
       if (fxProtected(def)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented`); return; }
-      if (state.fxNoPrevTurn !== state.turn && fxPlayerProtFrom(def, a)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented: protection`); return; }
+      if (!fxNoPrevNow() && fxPlayerProtFrom(def, a)) { lines.push(`${nm(a)}'s damage to ${pname(def)} is prevented: protection`); return; }
       if (isLocalSeat(def)) { const pv = fxShield(P(def), n, true); if (pv) { n -= pv; lines.push(`${pv} of ${nm(a)}'s damage to ${pname(def)} is prevented`); if (n <= 0) return; } }
       if (isLocalSeat(def)) { const pv = fxPalmCheck(def, a.uid, n); if (pv) { n -= pv; lines.push(`${pv} of ${nm(a)}'s damage to ${pname(def)} is prevented`); if (n <= 0) return; } }
       if (doAtt && !ycd.has(def)) { ycd.add(def); fxEvent('youCombatDamage', { seat: attSeat, damaged: def }); }
