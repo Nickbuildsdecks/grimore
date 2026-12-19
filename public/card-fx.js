@@ -1101,6 +1101,8 @@
     [/^(@t\d+) creates a token that's a copy of (it|~)$/, (m, ctx) => { const who = readRef(m[1], ctx); return who ? [{ op: 'copyToken', to: { self: true }, amt: { n: 1 }, who }] : null; }],
     [/^create a token that's a copy of (@t\d+|it|~), except it's an artifact$/, (m, ctx) => { const to = readRef(m[1], ctx); if (!to) return null; ctx.last = 'created'; return [{ op: 'copyToken', to, amt: { n: 1 }, addTypes: ['artifact'] }]; }],
     [/^(?:@t\d+'s owner|its owner) puts it on (?:the )?(top|bottom) of (?:their|its) library$/, (m, ctx) => ctx.last ? [{ op: 'tuck', to: { t: +ctx.last.slice(1) }, bottom: m[1] !== 'top' }] : null],
+    // Repulsive Mutation: "unless its controller pays mana equal to the greatest power among creatures you control" (counted on resolution)
+    [/^counter (@t\d+) unless its controller pays mana equal to (.+)$/, (m, ctx) => { const r = readRef(m[1], ctx); const n = readCount(m[2], ctx); return r && n ? [{ op: 'counter', to: r, unless: { amt: n } }] : null; }],
     [/^counter (@t\d+)(?: unless its controller pays \{(\d+|x)\})?$/, (m, ctx) => { const r = readRef(m[1], ctx); return r ? [{ op: 'counter', to: r, unless: m[2] ? (m[2] === 'x' ? 'X' : +m[2]) : null }] : null; }],
     // pump and keywords until end of turn
     [/^(.+?) gets? ([+-]\d+|[+-]x)\/([+-]\d+|[+-]x)(?: and gains? (.+?))? until end of turn$/, (m, ctx) => {
@@ -1819,6 +1821,8 @@
     [/^exchange control of (@t\d+) and (@t\d+)$/, (m, ctx) => { const a = readRef(m[1], ctx), b = readRef(m[2], ctx); return a && b ? [{ op: 'exchangeControl', a, b }] : null; }],
     // Legion Warboss: "that token gains haste until end of turn and attacks this combat if able"
     [/^(?:it|that token|the token|those tokens|they) gains? haste until end of turn and attacks? this combat if able$/, (m, ctx) => ctx.last === 'created' ? [{ op: 'pump', to: { created: true }, p: 0, t: 0, kws: ['haste'] }, { op: 'flagEOT', to: { created: true }, flag: 'mustAttack' }] : null],
+    // Howlsquad Heavy: "that token attacks this combat if able" (its haste comes from elsewhere)
+    [/^(?:it|that token|the token|those tokens|they) attacks? this combat if able$/, (m, ctx) => ctx.last === 'created' ? [{ op: 'flagEOT', to: { created: true }, flag: 'mustAttack' }] : null],
     // Insurrection: "untap all creatures and gain control of them until end of turn. they gain haste until end of turn."
     [/^untap-and-steal-all-creatures$/, (m, ctx) => { ctx._allCr = true; return [{ op: 'untap', to: { group: { each: 'creature', adj: [], ctrl: 'you' } } }, { op: 'control', to: { group: { each: 'creature', adj: [] } }, eot: true, untap: true, haste: true }]; }],
     [/^they gain haste until end of turn$/, (m, ctx) => ctx._allCr ? [{ op: 'pump', to: { group: { each: 'creature', adj: [], ctrl: 'you' } }, p: 0, t: 0, kws: ['haste'] }] : null],
@@ -2149,6 +2153,8 @@
     for (let si = 0; si < sents.length; si++) sents[si] = sents[si].replace(/^((?:until end of turn, )?~ becomes an? .+ creature with "[^"]+?)\.?" it's still a land$/, '$1."');
     // Momentous Fall: "you draw cards equal to the sacrificed creature's power, then you gain life equal to its toughness"
     for (let si = 0; si < sents.length; si++) { const mf = /^(you draw cards equal to the sacrificed creature's power), then (you gain life equal to) its toughness$/.exec(sents[si]); if (mf) sents.splice(si, 1, mf[1], `${mf[2]} the sacrificed creature's toughness`); }
+    // Parasitic Impetus: "whenever enchanted creature attacks, its controller loses 2 life ..." (its: the enchanted creature's)
+    if (ctx.attachedAtk) for (let si = 0; si < sents.length; si++) sents[si] = sents[si].replace(/^its controller (loses|gains) /, "enchanted creature's controller $1 ");
     // Thrasios: "scry 1, then reveal the top card of your library"
     for (let si = 0; si < sents.length; si++) { const tr = /^(scry \d+), then (reveal the top card of your library)$/.exec(sents[si]); if (tr) sents.splice(si, 1, tr[1], tr[2]); }
     // Urabrask's Forge: "put an oil counter on ~, then create an x/1 ... token ..., where x is the number of oil counters on ~" (in order, so the new counter is counted)
@@ -2483,6 +2489,8 @@
         // "you lose life equal to its mana value", "each opponent loses X life and you gain X life, where X is that card's mana value"
         // Promise of Loyalty: each player keeps one creature with a vow counter, and it can't attack the caster while the counter stays
         // The Eternal Wanderer: you choose a creature for each player; each player sacrifices the rest of their creatures
+        // Aetherspouts: each attacking creature's owner picks top or bottom of their own library
+        if (/^for each attacking creature, its owner puts it on their choice of the top or bottom of their library$/.test(s)) { eff.ops.push({ op: 'tuck', to: { group: { each: 'creature', adj: ['attacking'] } }, ownerPick: true }); continue; }
         if (/^for each player, choose a creature that player controls$/.test(s)) { eff.ops.push({ op: 'keepChosenEach', kind: 'creature' }); continue; }
         if (/^each player sacrifices all creatures they control not chosen this way$/.test(s) && eff.ops.some(o => o.op === 'keepChosenEach')) continue;
         if (/^each player puts a vow counter on a creature they control and sacrifices the rest$/.test(s)) { eff.ops.push({ op: 'keepEachType', who: { group: { each: 'player' } }, types: ['creature'], only: true, counter: 'vow', vow: true }); continue; }

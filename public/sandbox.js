@@ -6526,7 +6526,14 @@ const Arena = (() => {
       case 'tuck': {
         for (const o of fxCardsOf(fxRef(op.to, ctx))) {
           let bottom = !!op.bottom;
-          if (op.choose) {
+          if (op.ownerPick) {
+            const f = findCard(o.uid); if (!f) continue;
+            if (!isLocalSeat(f.seat)) { fxRemote(o, 'library', { pick: 1 }); continue; }
+            const own = f.card.owner || f.seat;
+            if (fxHuman(own)) { const v = await ask({ title: `${ctx.srcName}: put your ${nm(f.card)} where?`, ok: 'Put it there', fields: [{ key: 'w', type: 'select', label: 'Your library', options: [{ label: 'On top', value: 'top' }, { label: 'On the bottom', value: 'bottom' }] }] }); bottom = !!v && v.w === 'bottom'; }
+            else bottom = false;   // the AI keeps its creature on top to draw it again
+            log(`${pname(own)} put ${nm(f.card)} on the ${bottom ? 'bottom' : 'top'} of their library.`);
+          } else if (op.choose) {
             const f = findCard(o.uid); if (!f) continue;
             if (fxHuman(ctx.controller)) { const v = await ask({ title: `${ctx.srcName}: put ${nm(f.card)} where?`, ok: 'Put it there', fields: [{ key: 'w', type: 'select', label: 'Library', options: [{ label: 'On top', value: 'top' }, { label: 'On the bottom', value: 'bottom' }] }] }); bottom = !v || v.w !== 'top'; }
             else bottom = f.seat !== ctx.controller;
@@ -6668,7 +6675,7 @@ const Arena = (() => {
           const tfx = fxOf(f.card);
           if (op.ifColor && !String(f.card.colors || '').includes(op.ifColor)) { log(`${nm(f.card)} isn't the right color, so it isn't countered.`); return; }
           if (fxUncounterable(f.card, f.seat)) { log(`${nm(f.card)} can't be countered.`); return; }
-          const n = op.unless === 'X' ? (ctx.x || 0) : op.unless;
+          const n = op.unless === 'X' ? (ctx.x || 0) : (op.unless && typeof op.unless === 'object') ? fxAmount(op.unless.amt, ctx) : op.unless;
           if (n != null) { fxCounterUnless(o, f, n, ctx); return; }
           fxBeam(ctx, o);
           if (!f.card.isAbility) fxEvent('countered', { uid: o.uid, seat: ctx.controller });   // Baral: a spell or ability you control counters a spell
@@ -13862,7 +13869,7 @@ const Arena = (() => {
       case 'unexile': if (loc.zone !== 'exile') return; moveCard(card.uid, card.owner || 'me', 'battlefield', { silent: true }); done(`returned ${nm(card)} to the battlefield.`); return;
       case 'flicker': fxFlickerLocal(card, 'me', !!d.tp, null); done(`exiled ${nm(card)} and returned it to the battlefield.`); return;
       case 'hand': moveCard(card.uid, card.owner || 'me', 'hand', { silent: true }); done(`returned ${nm(card)} to your hand.`); return;
-      case 'library': moveCard(card.uid, card.owner || 'me', 'library', { silent: true, toBottom: !!d.bottom }); done(`put ${nm(card)} on the ${d.bottom ? 'bottom' : 'top'} of your library.`); return;
+      case 'library': if (d.pick) { (async () => { const v = await ask({ title: `${who}: put your ${nm(card)} where?`, ok: 'Put it there', fields: [{ key: 'w', type: 'select', label: 'Your library', options: [{ label: 'On top', value: 'top' }, { label: 'On the bottom', value: 'bottom' }] }] }); const bot = !!v && v.w === 'bottom'; const g = findCard(card.uid); if (!g || g.zone !== 'battlefield') return; moveCard(card.uid, card.owner || 'me', 'library', { silent: true, toBottom: bot }); done(`put ${nm(card)} on the ${bot ? 'bottom' : 'top'} of your library.`); })(); return; } moveCard(card.uid, card.owner || 'me', 'library', { silent: true, toBottom: !!d.bottom }); done(`put ${nm(card)} on the ${d.bottom ? 'bottom' : 'top'} of your library.`); return;
       case 'pump': fxPumpLocal(card, int(d.p, -99, 99), int(d.t, -99, 99), Array.isArray(d.k) ? d.k.slice(0, 6).map(x => str(x, 80)).filter(fxKwOk) : []); done(`changed ${nm(card)} until end of turn.`); return;
       case 'goad': fxGoadLocal(card, slot, !!d.cantBlock); done(`goaded ${nm(card)}.`); return;
       case 'rmCounters': { const plan = d.plan && typeof d.plan === 'object' ? d.plan : {}; let any = 0; Object.keys(plan).slice(0, 8).forEach(k => { const kind = str(k, 18); const n = Math.min(int(plan[k], 0, 99), (card.counters || {})[kind] || 0); if (!n) return; card.counters[kind] -= n; if (!card.counters[kind]) delete card.counters[kind]; any += n; }); done(`removed ${any} counter${any === 1 ? '' : 's'} from ${nm(card)}.`); runSBA(); return; }
