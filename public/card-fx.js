@@ -84,6 +84,8 @@
     return null;
   }
   function keywordLine(line) {
+    // Silver-Fur Master: "ninjutsu abilities you activate cost {1} less to activate" is a static ability, not the keyword
+    if (/^ninjutsu abilities you activate cost/.test(line)) return null;
     // A line made only of keywords ("flying, haste", "ward {2}", "protection from black and from red")
     if (/^(?:escape|flashback)—.*, /.test(line)) { const w = keywordOf(line); return w ? [w] : null; }
     const parts = line.split(/[,;](?![^{]*\})\s*/).map(s => s.trim()).filter(Boolean);
@@ -1140,6 +1142,8 @@
     [new RegExp(`^(?:you )?draws? ${NUM} cards?$`), (m, ctx) => [{ op: 'draw', who: { you: true }, amt: amount(m[1], ctx) }]],
     // Hydroid Krasis: "you gain half x life and draw half x cards. round down each time"
     [/^gain-draw-half-x down$/, (m, ctx) => { ctx.x = true; return [{ op: 'gainLife', who: { you: true }, amt: { x: true, half: 'down' } }, { op: 'draw', who: { you: true }, amt: { x: true, half: 'down' } }]; }],
+    // Fraying Sanity: "enchanted player mills x cards, where x is the number of cards put into their graveyard from anywhere this turn"
+    [/^enchanted player mills x cards, where x is the number of cards put into their graveyard from anywhere this turn$/, () => [{ op: 'mill', who: { cursedPlayer: true }, amt: { gyInTurnCursed: true } }]],
     // Farmer Cotton: "create x 1/1 white halfling creature tokens and x food tokens"
     [/^create x (.+? tokens?) and x (.+? tokens?)$/, (m, ctx) => { const a = parseEffect('create x ' + m[1]), b = parseEffect('create x ' + m[2]); if (![a, b].every(e => e && e.ops.length && !(e.unparsed && e.unparsed.length) && e.ops.every(o => o.amt && o.amt.x))) return null; ctx.x = true; return a.ops.concat(b.ops); }],
     // The Goose Mother: "create half x food tokens, rounded up"
@@ -1317,7 +1321,7 @@
     // Kumano Faces Kakkazan II: "when you cast your next creature spell this turn, that creature enters with an additional +1/+1 counter on it"
     [/^when you (?:cast your next creature spell|next cast a creature spell) this turn, that creature enters with an additional \+1\/\+1 counter on it$/, () => [{ op: 'nextCreaturePlus', n: 1 }]],
     // Summon: Fenrir III: "draw a card if you control the creature with the greatest power or tied for the greatest power"
-    [/^draw a card if you control the creature with the greatest power or tied for the greatest power$/, () => [{ op: 'if', cond: { youGreatestPower: true }, ops: [{ op: 'draw', who: { you: true }, amt: { n: 1 } }] }]],
+    [/^draw (a card|two cards|three cards) if you control the creature with the greatest power or tied for the greatest power$/, (m) => [{ op: 'if', cond: { youGreatestPower: true }, ops: [{ op: 'draw', who: { you: true }, amt: { n: m[1] === 'a card' ? 1 : m[1] === 'two cards' ? 2 : 3 } }] }]],
     // Kumano Faces Kakkazan, Sweltering Suns-style: "~ deals 1 damage to each opponent and each planeswalker they control"
     // Crackle with Power: "~ deals five times x damage to each of up to x targets"
     [/^(?:~|it) deals (two|three|four|five) times x damage to (?:each of (?:up to (?:one|two|three|four|five|x) )?)?(@t\d+)$/, (m, ctx) => {
@@ -2176,6 +2180,10 @@
       eff.ops.push({ op: 'exile', to: { group: { each: 'creature', adj: ['attacking'], ofT: 0 } }, countN: true }, { op: 'search', who: { t: 0 }, amt: { exiledN: true }, dest: 'battlefield', tapped: true, filter: 'basic land', optional: true });
       eff.status = 'auto'; return eff;
     }
+    // Thickest in the Thicket: "put x +1/+1 counters on target creature, where x is that creature's power" (its power as the ability resolves, CR 608.2h)
+    if (/^put x \+1\/\+1 counters on target creature, where x is that creature's power$/.test(whole)) { eff.targets.push({ kinds: ['creature'], ctrl: null, adj: [], count: 1 }); eff.ops.push({ op: 'counters', kind: '+1/+1', amt: { powerOf: { t: 0 } }, to: { t: 0 } }); eff.status = 'auto'; return eff; }
+    // Fraying Sanity: the enchanted player mills as many cards as were put into their graveyard this turn
+    if (/^enchanted player mills x cards, where x is the number of cards put into their graveyard from anywhere this turn$/.test(whole)) { eff.ops.push({ op: 'mill', who: { cursedPlayer: true }, amt: { gyInTurnCursed: true } }); eff.status = 'auto'; return eff; }
     // Gilded Drake: exchange control with up to one opposing creature, or sacrifice it; the ability resolves even if its target became illegal (CR 608.2b exception written on the card)
     if (/^exchange control of ~ and up to one target creature an opponent controls\. if you don't or can't make an exchange, sacrifice ~\. this ability still resolves if its target becomes illegal$/.test(whole)) {
       eff.targets.push({ kinds: ['creature'], ctrl: 'opp', adj: [], count: 1, upTo: true });
@@ -4090,6 +4098,12 @@
     // Crystalline Crawler, converge: "~ enters with a +1/+1 counter on it for each color of mana spent to cast it" works like sunburst on a creature (CR 702.44)
     if (/^~ enters(?: the battlefield)? with a \+1\/\+1 counter on it for each color of mana spent to cast it$/.test(line)) return { kind: 'static', text: line, sunburst: true, status: 'auto' };
     if (/^~ enters(?: the battlefield)? with a number of \+1\/\+1 counters on it equal to the greatest mana value among cards in exile$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'maxMvExile', kind: '+1/+1' }, status: 'auto' };
+    // Silver-Fur Master: "ninjutsu abilities you activate cost {1} less to activate" (only the generic part, CR 601.2f)
+    if ((m = /^ninjutsu abilities you activate cost \{(\d+)\} less to activate$/.exec(line))) return { kind: 'static', text: line, ninjutsuLess: +m[1], status: 'auto' };
+    // Silver-Fur Master: "other ninja and rogue creatures you control get +1/+1"
+    if ((m = /^other ([a-z]+) and ([a-z]+) creatures you control get \+(\d+)\/\+(\d+)$/.exec(line)) && !GROUP_NOT_SUB.has(m[1]) && !GROUP_NOT_SUB.has(m[2])) return { kind: 'static', text: line, buff: { who: 'mine', other: true, subAny: [m[1], m[2]], p: +m[3], t: +m[4], kws: [] }, status: 'auto' };
+    // Firebending Student: "firebending x, where x is ~'s power" (whenever it attacks, add X {R} until end of combat)
+    if (/^firebending x, where x is ~'s power$/.test(line)) return { kind: 'static', text: line, status: 'auto', addTrig: { kind: 'trigger', text: 'firebending x', event: ['attack'], effect: { targets: [], ops: [{ op: 'manaNote', text: 'add {r}', perAmt: { powerOf: { self: true } }, until: 'end of combat' }], unparsed: [], status: 'auto' }, status: 'auto' } };
     if (/^~ has annihilator x, where x is the number of \+1\/\+1 counters on it$/.test(line)) return { kind: 'static', text: line, status: 'auto', addTrig: { kind: 'trigger', text: 'annihilator x', event: ['attack'], effect: { targets: [], ops: [{ op: 'sacrifice', who: { defending: true }, amt: { countersOn: '+1/+1' }, kind: 'permanent' }], unparsed: [], status: 'auto' }, status: 'auto' } };
     if (/^~ enters(?: the battlefield)? with a charge counter on it for each time it was kicked$/.test(line)) return { kind: 'static', text: line, entersWith: { n: 'kicked', kind: 'charge' }, status: 'auto' };
     // Twenty-Toed Toad: "your maximum hand size is twenty" (CR 402.2)

@@ -1060,6 +1060,8 @@ const Arena = (() => {
     if (toZone === 'graveyard' && fxOn() && isLocalSeat(toSeat) && !c.isToken) { const gfx = fxOf(c); const gt = gfx && (gfx.triggers || []).find(t => (t.event || []).includes('toGraveSelf')); if (gt) queueMicrotask(() => fxPutTrigger(c, toSeat, gt, { name: 'toGraveSelf', seat: toSeat, uid: c.uid }).then(() => { if (state.stack.length) fxAfterStackChange(); }).catch(e => console.warn(e))); }
     if (toZone === 'battlefield' && fromZone !== 'battlefield') fxOnEnter(c, toSeat, fromZone);
     else fxDirty();
+    // Fraying Sanity: count the cards put into each player's graveyard from anywhere this turn
+    if (toZone === 'graveyard' && fromZone !== 'graveyard' && !c.isToken && !c.isAbility && P(toSeat)) { const gp = P(toSeat); if (!gp._gyIn || gp._gyIn.turn !== state.turn) gp._gyIn = { turn: state.turn, n: 0 }; gp._gyIn.n++; }
     // Syr Konrad, Desecrated Tomb: a card reaching a graveyard from somewhere other than the battlefield, or leaving one
     if (toZone === 'graveyard' && fromZone !== 'battlefield' && fromZone !== 'graveyard') fxEvent('toGyOther', { uid: c.uid, seat: toSeat, typeLine: fxTypeLine(c) });
     if (toZone === 'graveyard' && fromZone !== 'battlefield' && fromZone !== 'graveyard' && !c.isToken && !c.isAbility) fxEvent('cardToGy', { uid: c.uid, seat: toSeat, typeLine: fxTypeLine(c) });
@@ -5256,6 +5258,7 @@ const Arena = (() => {
             if (colC && !String(c.colors || '').includes(colC)) return;
             if (b.token && !c.isToken) return;
             if (b.legendary && !/\blegendary\b/i.test(fxTypeLine(c))) return;   // Gold-Forged Thopteryx
+            if (b.subAny && !b.subAny.some(w => new RegExp(`\\b${w}s?\\b`, 'i').test(fxTypeLine(c)) || /\bchangeling\b/i.test(String(faceOf(c).oracle || c.oracle || '')))) return;   // Silver-Fur Master: Ninja or Rogue
             if (b.ownCommander && !(c.isCommander && (c.owner || s2) === seat)) return;
             if (b.tapped === true && !c.tapped) return;
             if (b.nontoken && c.isToken) return;
@@ -5760,6 +5763,8 @@ const Arena = (() => {
     const me = P(ctx.controller);
     // Toph, the Blind Bandit: the number of +1/+1 counters on lands you control
     if (a.countersOnGrp) return a.countersOnGrp.groups.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).reduce((t, o) => { const c = cardByUid(o.uid); return t + ((c && c.counters && +c.counters[a.countersOnGrp.kind]) || 0); }, 0), 0);
+    // Fraying Sanity: cards put into the enchanted player's graveyard from anywhere this turn
+    if (a.gyInTurnCursed) { const sc = cardByUid(ctx.srcUid); const gp = sc && sc.enchantedPlayer && P(sc.enchantedPlayer); return gp && gp._gyIn && gp._gyIn.turn === state.turn ? gp._gyIn.n : 0; }
     if (a.count) return a.count.reduce((s, g) => s + fxCardsOf(fxGroup(g, ctx)).length + (g.each === 'opponent' || g.each === 'player' ? fxGroup(g, ctx).length : 0), 0);
     if (a.hand) return me ? me.zones.hand.length : 0;
     if (a.oppGyCards) return fxOppsOf(ctx.controller).reduce((s, o) => s + (P(o) ? P(o).zones.graveyard.length : 0), 0);
@@ -5898,6 +5903,8 @@ const Arena = (() => {
     // Final Showdown: the permanent chosen as it resolved
     if (r.chosenPerm) { const f = ctx.chosenPerm && findCard(ctx.chosenPerm); return f && f.zone === 'battlefield' ? [{ kind: 'card', uid: f.card.uid, seat: f.seat, zone: 'battlefield' }] : []; }
     // Brainstealer Dragon: the owner of the permanent that entered
+    // Fraying Sanity: the player enchanted by the source
+    if (r.cursedPlayer) { const sc = cardByUid(ctx.srcUid); const ep = sc && sc.enchantedPlayer; return ep && P(ep) && !P(ep).eliminated ? [{ kind: 'player', seat: ep }] : []; }
     if (r.evOwner) { const oc = ctx.evUid && cardByUid(ctx.evUid); const ow = oc && oc.owner; return ow && P(ow) && !P(ow).eliminated ? [{ kind: 'player', seat: ow }] : []; }
     if (r.chosenPlayer) { const s = ctx.srcUid ? cardByUid(ctx.srcUid) : null; const k = s && s.chosenSeat; return k && P(k) && !P(k).eliminated ? [{ kind: 'player', seat: k }] : []; }
     if (r.damagedPlayer) return ctx.damagedPlayer ? [{ kind: 'player', seat: ctx.damagedPlayer }] : [];
@@ -10102,6 +10109,8 @@ const Arena = (() => {
       // falls through
       case 'manaNote': {                            // Frontier Siege: the table keeps no mana pool, so say what to add
         const src = cardByUid(ctx.srcUid); let mtxt = String(op.text || '').replace(/^add /, '').toUpperCase();
+        // Firebending Student: "add X {R}", X counted as the ability resolves (CR 608.2h)
+        if (op.perAmt) { const k = Math.max(0, fxAmount(op.perAmt, ctx) || 0); if (!k) return; mtxt = mtxt.repeat(k); }
         log(`${pname(ctx.controller)} ${ctx.controller === 'me' ? 'add' : 'adds'} ${escapeHtml(mtxt)}${src ? ` (${nm(src)})` : ''}.`);
         if (fxHuman(ctx.controller)) toast(`Add ${escapeHtml(mtxt)} to your mana ${op.until ? 'until ' + escapeHtml(op.until) : 'for this phase'}.`);
         return;
@@ -13328,7 +13337,10 @@ const Arena = (() => {
       const unblocked = [...state.attackers.keys()].filter(u => !blocked.has(u) && (findCard(u) || {}).seat === 'me' && (findCard(u) || {}).zone === 'battlefield');
       if (!unblocked.length) return;
       const ninjas = [];
-      const look = (c, zone) => { const fx = fxOf(c); if (!fx) return; const k = fx.keywords.find(k2 => (k2.name === 'ninjutsu' && zone === 'hand') || k2.name === 'commander ninjutsu'); if (k && k.param) ninjas.push({ c, zone, cost: String(k.param).toUpperCase(), kw: k.name }); };
+      // Silver-Fur Master: ninjutsu costs {1} less for each (only the generic part, CR 601.2f)
+      const njLess = fxStaticsWhere(st => !!st.ninjutsuLess).filter(h => h.seat === 'me').reduce((s, h) => s + h.st.ninjutsuLess, 0);
+      const njCost = (cs) => { if (!njLess) return cs; let left = njLess; return cs.replace(/\{(\d+)\}/, (x, d) => { const n = Math.max(0, +d - left); left = 0; return n ? `{${n}}` : ''; }) || '{0}'; };
+      const look = (c, zone) => { const fx = fxOf(c); if (!fx) return; const k = fx.keywords.find(k2 => (k2.name === 'ninjutsu' && zone === 'hand') || k2.name === 'commander ninjutsu'); if (k && k.param) ninjas.push({ c, zone, cost: njCost(String(k.param).toUpperCase()), kw: k.name }); };
       me0.zones.hand.forEach(c => look(c, 'hand'));
       (me0.zones.command || []).forEach(c => look(c, 'command'));
       if (!ninjas.length) return;
